@@ -213,7 +213,7 @@ void main() {
     // bevelled inner lip, knurled rubber ring, outer roll-off
     float lip = smoothstep(0.004, 0.012, w) * smoothstep(0.036, 0.020, w);
     float glint = exp(-pow((w - 0.0155) / 0.0035, 2.0));
-    float ring2 = exp(-pow((w - 0.052) / 0.004, 2.0));
+    float ring2 = exp(-pow((w - 0.086) / 0.004, 2.0));
     float grain = noise(bodyP * 340.0) * 0.5 + noise(bodyP * 120.0) * 0.5;
     vec3 body = vec3(0.010, 0.0105, 0.011) + envc * 0.030 * skyLit * (0.7 + 0.6 * grain);
     body += envc * lip * 0.10 * key;
@@ -223,7 +223,7 @@ void main() {
     body *= 1.0 - 0.55 * roll;
     body += envc * 0.045 * pow(key, 2.0) * exp(-pow((w - 0.09) / 0.022, 2.0));
     // engraving
-    vec2 euv = vec2(1.0 - (ang + 2.6179939) / 2.0943951, (w - 0.058) / 0.044);   // -150°..-30°, reads left to right along the lower rim
+    vec2 euv = vec2(1.0 - (ang + 2.6179939) / 2.0943951, 1.0 - (w - 0.040) / 0.040);   // -150°..-30°, reads left to right along the lower rim, tops towards the glass
     if (ang < -0.5236 && ang > -2.6179 && euv.y > 0.0 && euv.y < 1.0) {
       float t = texture2D(tEngrave, vec2(1.0 - euv.x, euv.y)).r;
       body = mix(body, vec3(0.30, 0.31, 0.30) * (0.16 + 0.84 * smoothstep(0.0, 0.45, dot(envc, vec3(0.33)) * 1.6)), t * 0.75);
@@ -232,10 +232,10 @@ void main() {
     float d = w - 0.155;
     vec2 sd = bodyP / uScale;
     vec2 t1 = abs(sd - vec2(1.17, 0.015)) - vec2(0.17, 0.17), t2 = abs(sd - vec2(-1.17, 0.015)) - vec2(0.19, 0.205);
-    float d1 = length(max(t1, 0.0)) + min(max(t1.x, t1.y), 0.0) - 0.02, d2 = length(max(t2, 0.0)) + min(max(t2.x, t2.y), 0.0) - 0.02;
+    float d1 = length(max(t1, 0.0)) + min(max(t1.x, t1.y), 0.0) - 0.035, d2 = length(max(t2, 0.0)) + min(max(t2.x, t2.y), 0.0) - 0.02;
     float drum = min(d1, d2);
     float cover = 1.0 - smoothstep(-0.05, 0.035, d);
-    float cover2 = 1.0 - smoothstep(-0.055, 0.045, drum);
+    float cover2 = 1.0 - smoothstep(-0.075, 0.06, drum);
     vec3 far_ = periphery(p, 0.075) * mix(0.62, 0.40, smoothstep(0.9, 1.9, length(p)));
     vec3 drumC = vec3(0.012) + envc * 0.05 * smoothstep(-0.2, 0.22, sd.y) * (0.85 + 0.15 * sin(sd.y * 190.0) * smoothstep(0.02, -0.06, drum));
     // soft contact shade around the housing

@@ -11,11 +11,12 @@ const meta = {}; const missing = [];
 async function one(t) {
   const dir = `${SRC}/${t.id}`, diff = find(dir, 'diff'), nor = find(dir, 'nor'), arm = find(dir, 'arm'), rough = find(dir, 'rough'), ao = find(dir, 'ao'), disp = find(dir, 'disp');
   if (!diff || !nor || !(arm || rough) || !disp) { missing.push(t.key); return; }
-  const st = await sharp(diff).stats();
+  const graded = (i) => (t.grade ? i.modulate({ brightness: t.grade[0], saturation: t.grade[1], hue: t.grade[2] }) : i);
+  const st = await sharp(await graded(sharp(diff).resize(256, 256)).png().toBuffer()).stats();
   const lin = st.channels.slice(0, 3).map((c) => Math.pow(c.mean / 255, 2.2));
   meta[t.key] = { size: t.size, metres: t.metres, surface: t.surface, average: lin.map((x) => +x.toFixed(4)), source: t.id };
   if (!force && existsSync(`${OUT}/${t.key}_r.webp`)) return;
-  await sharp(diff).resize(t.size, t.size).webp({ quality: 82 }).toFile(`${OUT}/${t.key}_d.webp`);
+  await graded(sharp(diff).resize(t.size, t.size)).webp({ quality: 82 }).toFile(`${OUT}/${t.key}_d.webp`);
   await sharp(nor).resize(t.size, t.size).removeAlpha().webp({ quality: 86, smartSubsample: true }).toFile(`${OUT}/${t.key}_n.webp`);
   const s = Math.min(t.size, 1024), [a, r, h] = await Promise.all([arm ? grey(arm, s, 0) : ao ? grey(ao, s, 0) : Buffer.alloc(s * s, 255), arm ? grey(arm, s, 1) : grey(rough, s, 0), grey(disp, s, 0)]);
   // stretch the height map so that height blending works the same for every set

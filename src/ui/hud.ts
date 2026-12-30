@@ -21,6 +21,7 @@ export class Hud {
   private readonly arrow: HTMLElement;
   private readonly heart: HTMLElement;
   private readonly breathBar: HTMLElement;
+  private readonly noticeBar: HTMLElement;
   private readonly breathArc: SVGElement;
   private readonly prompts: HTMLElement;
   private readonly objective: HTMLElement;
@@ -38,6 +39,7 @@ export class Hud {
   private windKey = NaN;
   private beatKey = NaN;
   private breathKey = NaN;
+  private noticeKey = NaN;
   private lastObjective = '';
   private objectiveUntil = 0;
   private lastLabel: string | undefined = '';
@@ -48,13 +50,12 @@ export class Hud {
 
   constructor() {
     this.root = el(`<div class="hud" data-mode="hip" aria-hidden="true">
-      <div class="binoc-mask"></div>
       <div class="dot"></div>
-      <svg class="breath-arc" viewBox="0 0 200 200" fill="none"><path class="track" d="M34.900 165.100A92 92 0 0 1 8 100" pathLength="100"/><path class="fill" d="M34.900 165.100A92 92 0 0 1 8 100" pathLength="100"/></svg>
+      <svg class="breath-arc" viewBox="0 0 200 200" fill="none"><path class="track" d="M8 100A92 92 0 0 1 34.900 34.900" pathLength="100"/><path class="fill" d="M8 100A92 92 0 0 1 34.900 34.900" pathLength="100"/></svg>
       <div class="objective"><p></p></div>
       <div class="status">
         <div class="time"></div>
-        <div class="alarm"><span class="alarm-text suspicious-text">They heard something</span><span class="alarm-text alarmed-text">Target alarmed</span><span class="escape"></span></div>
+        <div class="alarm"><span class="alarm-text suspicious-text">Someone is about to notice you</span><span class="notice-bar"><i></i></span><span class="alarm-text alarmed-text">Target alarmed</span><span class="escape"></span></div>
         <div class="masked">Noise covers your shot</div>
       </div>
       <div class="self">
@@ -69,11 +70,11 @@ export class Hud {
         <div class="dial">
           <div class="dial-row"><small>Elevation</small><b class="elev"></b><span class="set sol-elev"></span></div>
           <div class="dial-row"><small>Windage</small><b class="wdg"></b><span class="set sol-wdg"></span></div>
+          <p class="dial-hint"><kbd>G</kbd>Dial it in</p>
         </div>
         <div class="zoom"><b></b></div>
       </div>
       <div class="spot">
-        <div class="bracket"></div>
         <div class="spot-read"><b class="spot-range"></b><span class="spot-incline"></span><span class="spot-bearing"></span></div>
         <p class="spot-empty">Press F to range</p>
       </div>
@@ -83,7 +84,7 @@ export class Hud {
     </div>`);
     const q = (s: string): HTMLElement => pick(this.root, s);
     this.stance = q('.stance'); this.roundsBox = q('.rounds'); this.arrow = q('.arrow'); this.heart = q('.heart');
-    this.breathBar = q('.bar i'); this.breathArc = pick<SVGElement>(this.root, '.breath-arc .fill');
+    this.breathBar = q('.bar i'); this.noticeBar = q('.notice-bar i'); this.breathArc = pick<SVGElement>(this.root, '.breath-arc .fill');
     this.prompts = q('.prompts'); this.objective = q('.objective'); this.objectiveText = q('.objective p');
     this.marker = q('.marker'); this.rangeLabel = q('.range-label');
     const incline = (k: number): string => (k === 0 ? 'Level' : `${Math.abs(k)}° ${k > 0 ? 'up' : 'down'}`);
@@ -130,7 +131,7 @@ export class Hud {
     const { player: p, rifle: r, range } = s;
     const { c, f } = this;
 
-    const mode = p.usingSpotter ? 'spotter' : p.aimBlend > 0.6 ? 'scope' : 'hip';
+    const mode = p.usingSpotter ? 'spotter' : p.aimBlend > 0.88 ? 'scope' : 'hip';
     if (mode !== this.mode) { this.mode = mode; this.root.dataset.mode = mode; }
 
     if (p.stance !== this.lastStance) {
@@ -199,6 +200,8 @@ export class Hud {
     f.time.set(s.timeLeft !== null);
     if (s.timeLeft !== null) { c.time.set(Math.ceil(s.timeLeft)); f.timeLow.set(s.timeLeft < 30); }
     f.suspicious.set(s.alarm === 'suspicious');
+    const nk = Math.round(s.suspicion * 50);
+    if (nk !== this.noticeKey) { this.noticeKey = nk; this.noticeBar.style.transform = `scaleX(${nk / 50})`; }
     f.alarmed.set(s.alarm === 'alarmed');
     f.escape.set(s.alarm === 'alarmed' && s.escapeLeft !== null);
     if (s.escapeLeft !== null) c.escape.set(Math.max(0, Math.round(s.escapeLeft * 10)));

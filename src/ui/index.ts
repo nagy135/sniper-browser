@@ -59,6 +59,8 @@ class GameUi implements Ui {
     this.intel.addEventListener('click', (e) => { if ((e.target as Element).closest('[data-act="close-intel"]')) this.toggleIntel(false); });
     // Capture phase, so a key the menu uses never reaches the game.
     window.addEventListener('keydown', (e) => this.onKey(e), { capture: true });
+    // Pointer lock can drop a moment before the window reports the blur.
+    window.addEventListener('blur', () => { if (this.current === 'pause' && performance.now() - this.shownAt < 600) this.loseFocus(); });
     if (!webgl2()) this.block('webgl');
     else if (touchOnly()) this.block('touch');
   }
@@ -83,7 +85,7 @@ class GameUi implements Ui {
     this.toggleIntel(false);
     this.loadBar = this.loadLabel = null;
     if (screen === 'hud' && from !== 'pause') this.hudView.reset();
-    if (screen !== 'hud') this.cam.set(null);
+    if (screen !== 'hud') this.killCam(null);
     if (screen !== 'hud' && screen !== 'pause') this.clearSubtitle();
 
     const m = this.mission;
@@ -108,10 +110,15 @@ class GameUi implements Ui {
     if ((screen === 'briefing' || screen === 'loading') && m) this.menu.prepend(this.picture(m, 1600, 900));
     if (screen === 'settings') this.fillSettings();
     if (screen === 'loading') this.setupLoading();
-    if (screen === 'pause') this.menu.classList.toggle('lost-focus', !document.hasFocus());
+    if (screen === 'pause' && from === 'hud' && !document.hasFocus()) { this.loseFocus(); return; }
     if (screen === 'debrief') this.countScore();
-    const focus = this.menu.querySelector<HTMLElement>(this.menu.classList.contains('lost-focus') ? '.refocus' : '[data-autofocus]');
+    const focus = this.menu.querySelector<HTMLElement>('[data-autofocus]');
     focus?.focus({ preventScroll: true });
+  }
+
+  private loseFocus(): void {
+    this.menu.classList.add('lost-focus');
+    pick(this.menu, '.refocus').focus({ preventScroll: true });
   }
 
   /* ---- navigation ---- */
@@ -142,8 +149,8 @@ class GameUi implements Ui {
       case 'resume': this.actions.resume(); break;
       case 'retry': this.actions.retry(); break;
       case 'next': this.actions.nextMission(); break;
-      case 'quit': this.actions.quitToMenu(); break;
-      case 'to-missions': this.actions.quitToMenu(); this.selected = m?.id ?? ''; this.show('missions'); break;
+      case 'quit': this.selected = m?.id ?? ''; this.actions.quitToMenu(); break;
+      case 'to-missions': this.selected = m?.id ?? ''; this.actions.quitToMenu(); if (this.current !== 'missions') this.show('missions'); break;
       case 'intel': this.toggleIntel(true); break;
       case 'back': this.goBack(); break;
     }
@@ -323,6 +330,7 @@ class GameUi implements Ui {
   hitMarker(kind: Parameters<Ui['hitMarker']>[0]): void { this.hudView.hit(kind); }
 
   killCam(data: Parameters<Ui['killCam']>[0]): void {
+    if (this.current !== 'hud') data = null; // the game may still be running the shot behind the debrief
     this.cam.set(data);
     this.root.classList.toggle('in-killcam', data !== null);
   }

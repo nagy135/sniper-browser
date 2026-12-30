@@ -19,7 +19,7 @@ const LOOKS: Record<string, StillLook> = {
   snow: { sky: '#dfe6ec', horizon: '#f5f7f9', glow: '#ffffff', ground: '#c3ccd4', seed: 12, sunX: 0.5, sunY: 0.2 },
 };
 const view = document.getElementById('view') as HTMLCanvasElement;
-view.width = Math.min(1920, innerWidth); view.height = Math.min(1200, innerHeight);
+view.width = innerWidth; view.height = innerHeight;
 paintStill(view, LOOKS[bg] ?? LOOKS.dark);
 if (screen === 'scope') {
   const c = view.getContext('2d');
@@ -79,7 +79,7 @@ const progress: Progress = q.has('new') ? { completed: {}, unlocked: ['m01'] } :
   unlocked: ['m01', 'm02', 'm03'],
 };
 const result = (success: boolean): MissionResult => ({
-  missionId: 'm02', success, reason: success ? 'One shot, and the party went on for another minute.' : 'You shot a guest. The host left by the stairs.', time: 187,
+  missionId: 'm02', success, reason: success ? 'Target down. The party went on for another minute.' : 'You shot a guest. The host left by the stairs.', time: 187,
   shots: [{ range: 312, flightTime: 0.41, impactVelocity: 684, drop: 0.86, windDrift: 0.07, magnification: 10, stance: 'crouch', heldBreath: true, heartRate: 71, zone: 'head', outcome: success ? 'target' : 'civilian' }],
   detected: !success, rating: success ? 2 : 0, score: success ? 3920 : 0,
   breakdown: success ? [
@@ -89,6 +89,13 @@ const result = (success: boolean): MissionResult => ({
   extra: [{ label: 'Guests watched', value: '11 of 30' }],
 });
 
+if (q.has('long')) {
+  const b = missions[1].brief;
+  b.situation.push('The river path is closed for the festival, so nobody will come up the tower stairs. The bells ring on the hour and will cover a single shot.');
+  b.target.name = 'Konstantin Oberländer-Vasić'; b.target.tells.push('Never sits down, even when the others do');
+  b.intel.push({ label: 'Guards', value: 'Two at the terrace door, one on the stairs' }); b.hints.push('The bells give you about eight seconds of cover on the hour.');
+  missions[1].codename = 'Last Toast at Vell';
+}
 const root = document.getElementById('ui') as HTMLElement;
 const ui = createUi();
 const log = (name: string) => (...a: unknown[]): void => { console.info('action', name, ...a); };
@@ -110,8 +117,8 @@ const state: HudState = {
   rifle: { phase: 'ready', phaseT: 0, phaseDuration: 0, rounds: 4, magazineSize: 5, chambered: true, reserve: 5, elevationMil: 1.2, windageMil: 0, zeroRange: 200, shotsFired: 1, sinceShot: 10 },
   wind: { speed: 2.4, relativeDeg: 70 },
   range: q.has('norange') ? null : { distance: 312, inclineDeg: -4, bearingDeg: 47, at: 0 },
-  objective: 'Find the host among the guests', timeLeft: busy ? 173 : null, alarm, escapeLeft: alarm === 'alarmed' ? 8.4 : null,
-  solution: { elevationMil: 1.4, windageMil: -0.3 },
+  objective: 'Find the host among the guests', timeLeft: busy ? 173 : null, alarm, suspicion: alarm === 'suspicious' ? 0.6 : 0, escapeLeft: alarm === 'alarmed' ? 8.4 : null,
+  solution: q.has('ghost') ? null : { elevationMil: 1.4, windageMil: -0.3 },
   prompts: busy ? [{ key: 'F', text: 'Range' }, { key: 'Shift', text: 'Hold breath' }] : [], fps: 60, noiseMask: q.has('masked') ? 1 : 0,
 };
 

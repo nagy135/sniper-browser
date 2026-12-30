@@ -150,7 +150,7 @@ export async function loadSky(key: SkyKey, options: { rotationDeg?: number; inte
   const info = SKY_INFO[key]; if (!info) throw new Error(`Unknown sky "${key}"`);
   const [environment, map] = await Promise.all([
     once(`hdr:${key}`, async () => { const t = await new HDRLoader().loadAsync(`${kit.base}/hdri/${key}.hdr`); t.mapping = THREE.EquirectangularReflectionMapping; return t; }),
-    once(`sky:${key}`, async () => { const t = await textureLoader.loadAsync(`${kit.base}/hdri/${key}_sky.webp`); t.colorSpace = THREE.NoColorSpace; t.wrapS = THREE.RepeatWrapping; t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; t.magFilter = THREE.LinearFilter; return t; }),
+    once(`sky:${key}`, async () => { const t = await textureLoader.loadAsync(`${kit.base}/hdri/${key}_sky.jpg`); t.colorSpace = THREE.NoColorSpace; t.wrapS = THREE.RepeatWrapping; t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; t.magFilter = THREE.LinearFilter; return t; }),
   ]);
   const material = new THREE.ShaderMaterial({
     uniforms: { map: { value: map }, peak: { value: info.peak }, bottom: { value: THREE.MathUtils.degToRad(info.bottom) }, rot: { value: 0 }, intensity: { value: options.intensity ?? 1 }, horizon: { value: new THREE.Vector4(1, 1, 1, 0) }, horizonHeight: { value: 0.12 }, texel: { value: new THREE.Vector2(1 / (map.image as { width: number }).width, 1 / (map.image as { height: number }).height) } },

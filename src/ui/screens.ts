@@ -52,13 +52,13 @@ export function missions(list: MissionDef[], progress: Progress): string {
 export function dossier(m: MissionDef): string {
   const b = m.brief;
   return `<article class="sheet dossier" aria-label="Briefing for ${esc(m.codename)}" tabindex="-1">
-    <section class="who"><h2>${esc(b.target.name)}</h2>${b.target.alias ? `<p class="alias">Known as ${esc(b.target.alias)}</p>` : ''}
+    <div><section class="who"><h2>${esc(b.target.name)}</h2>${b.target.alias ? `<p class="alias">Known as ${esc(b.target.alias)}</p>` : ''}
       <p class="desc">${esc(b.target.description)}</p>
       ${b.target.tells.length ? `<h3 class="pencil">How to know the target</h3><ul class="tells">${b.target.tells.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}</section>
-    <section class="situation"><h3>Situation</h3>${b.situation.map((p) => `<p>${esc(p)}</p>`).join('')}</section>
+    ${b.hints.length ? `<section class="hints"><h3>Advice</h3>${b.hints.map((x) => `<p>${esc(x)}</p>`).join('')}</section>` : ''}</div>
+    <div><section class="situation"><h3>Situation</h3>${b.situation.map((p) => `<p>${esc(p)}</p>`).join('')}</section>
     <section class="orders"><h3>Objectives</h3><ul>${b.objectives.map((o) => `<li>${esc(o)}</li>`).join('')}</ul></section>
-    <section class="intel"><h3>Conditions</h3><dl>${b.intel.map((i) => `<div><dt>${esc(i.label)}</dt><dd>${esc(i.value)}</dd></div>`).join('')}</dl></section>
-    ${b.hints.length ? `<section class="hints"><h3>Advice</h3>${b.hints.map((x) => `<p>${esc(x)}</p>`).join('')}</section>` : ''}
+    <section class="intel"><h3>Conditions</h3><dl>${b.intel.map((i) => `<div><dt>${esc(i.label)}</dt><dd>${esc(i.value)}</dd></div>`).join('')}</dl></section></div>
   </article>`;
 }
 
@@ -131,15 +131,15 @@ export const settings = (): string => `${topbar('Settings')}<form class="setting
 
 const KEYS: [string, [string[], string][]][] = [
   ['Rifle', [
-    [['Mouse'], 'Aim'], [['Right mouse'], 'Scope'], [['Left mouse'], 'Fire'], [['Wheel'], 'Zoom'], [['Shift'], 'Hold breath'], [['R'], 'Reload or cycle the bolt'],
+    [['Mouse'], 'Aim'], [['Right mouse'], 'Scope'], [['Left mouse'], 'Fire'], [['Wheel', '+', '−'], 'Zoom'], [['Shift'], 'Hold breath'], [['R'], 'Reload or cycle the bolt'],
   ]],
   ['Body', [
-    [['C'], 'Crouch'], [['Z', 'X'], 'Go prone'], [['W', 'A', 'S', 'D'], 'Move inside the hide'], [['Q', 'E'], 'Lean left or right'],
+    [['C'], 'Crouch'], [['Z', 'X'], 'Go prone'], [['Space'], 'Stand up one step'], [['W', 'A', 'S', 'D'], 'Move inside the hide'], [['Q', 'E'], 'Lean left or right'],
   ]],
   ['Range and turrets', [
-    [['B'], 'Binocular rangefinder'], [['F'], 'Range the point you are aiming at'], [['↑', '↓'], 'Elevation turret'], [['←', '→'], 'Windage turret'], [['Backspace'], 'Zero the turrets'],
+    [['B'], 'Binocular rangefinder'], [['F'], 'Range the point you are aiming at'], [['G'], 'Dial in the firing solution'], [['↑', '↓'], 'Elevation turret'], [['←', '→'], 'Windage turret'], [['Backspace'], 'Zero the turrets'],
   ]],
-  ['Mission', [[['Tab'], 'Briefing'], [['Esc'], 'Pause']]],
+  ['Mission', [[['Tab'], 'Briefing'], [['Esc', 'P'], 'Pause']]],
 ];
 export const controls = (): string => `${topbar('Controls')}<div class="keys" tabindex="-1">${KEYS.map(([name, rows]) => `<section><h2>${name}</h2><dl>${rows.map(([k, t]) => `<div><dt>${k.map((x) => `<kbd>${x}</kbd>`).join('')}</dt><dd>${t}</dd></div>`).join('')}</dl></section>`).join('')}</div>`;
 
@@ -162,6 +162,8 @@ function shotPlot(s: ShotRecord): string {
 export function debrief(r: MissionResult, m: MissionDef | undefined, hasNext: boolean): string {
   const shot = r.shots.findLast((s) => s.outcome === 'target') ?? r.shots.at(-1);
   const next = r.success && hasNext;
+  const headline = r.success ? 'Target down' : 'Mission failed';
+  const reason = r.reason.replace(new RegExp(`^${headline}[.!]?\\s*`, 'i'), '');
   const data: [string, string][] = shot ? [
     ['Flight time', `${shot.flightTime.toFixed(2)} s`],
     ['Impact speed', `${Math.round(shot.impactVelocity)} m/s`],
@@ -173,7 +175,7 @@ export function debrief(r: MissionResult, m: MissionDef | undefined, hasNext: bo
   ] : [];
   const extra: [string, string][] = [['Shots fired', String(r.shots.length)], ['Time', clock(r.time)], ...r.extra.map((e): [string, string] => [e.label, e.value])];
   const table = (rows: [string, string][]): string => `<dl>${rows.map(([a, b]) => `<div><dt>${esc(a)}</dt><dd>${esc(b)}</dd></div>`).join('')}</dl>`;
-  return `<div class="brief-side"><div class="brief-head"><h1 class="display">${r.success ? 'Target down' : 'Mission failed'}</h1><p class="lede">${esc(r.reason)}</p>
+  return `<div class="brief-side"><div class="brief-head"><h1 class="display">${headline}</h1>${reason ? `<p class="lede">${esc(reason)}</p>` : ''}
       ${r.success ? stars(r.rating, 'large') : ''}
       <div class="actions">${next ? '<button class="primary big" data-act="next" data-autofocus>Next mission</button><button class="secondary" data-act="retry">Retry</button>' : '<button class="primary big" data-act="retry" data-autofocus>Retry</button>'}<button class="secondary" data-act="to-missions">Missions</button></div></div></div>
     <article class="sheet report" aria-label="Report" tabindex="-1">

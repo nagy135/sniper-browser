@@ -21,6 +21,7 @@ export class KillCam {
   private readonly endCamera = new THREE.Vector3();
   private endReady = false;
   finished = false;
+  readonly lens = { distance: 0.5, range: 0.6, bokeh: 3 };
 
   constructor(private readonly shot: Shot, private readonly target: Actor, private readonly flightTime: number, private readonly zone: BodyZone, private readonly world: CollisionWorld, range: number) {
     this.duration = clamp(2.5 + range / 420, 2.9, 5.2);
@@ -78,7 +79,7 @@ export class KillCam {
     if (p < 0.8 && !this.shot.hit) {
       const orbit = smooth(0, 0.78, p);
       const angle = lerp(0.3, 1.9, orbit) * this.side;
-      const distance = lerp(0.32, 0.62, Math.sin(orbit * Math.PI));
+      const distance = lerp(0.24, 0.42, Math.sin(orbit * Math.PI));
       camera.position.copy(this.position)
         .addScaledVector(this.forward, -Math.cos(angle) * distance)
         .addScaledVector(this.right, Math.sin(angle) * distance);
@@ -88,6 +89,9 @@ export class KillCam {
       camera.lookAt(this.look);
       camera.rotateZ(Math.sin(this.real * 1.3) * 0.02);
       camera.fov = lerp(36, 30, orbit);
+      this.lens.distance = distance;
+      this.lens.range = 0.8;
+      this.lens.bokeh = 3.2;
     } else {
       if (!this.endReady) this.prepareEnd();
       if (!this.shot.hit) this.target.zonePosition(this.zone, this.targetPoint);
@@ -101,6 +105,9 @@ export class KillCam {
       camera.up.set(0, 1, 0);
       camera.lookAt(this.targetPoint);
       camera.fov = 44;
+      this.lens.distance = camera.position.distanceTo(this.targetPoint);
+      this.lens.range = this.lens.distance * 0.9;
+      this.lens.bokeh = 2.4;
     }
     camera.updateProjectionMatrix();
     if (this.after > 3.3) this.finished = true;

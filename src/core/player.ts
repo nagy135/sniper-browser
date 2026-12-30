@@ -34,6 +34,7 @@ export class Player {
   private clock = 0;
   private zoomGoal = 6;
   private breathWasIn = false;
+  private crouchHeld = false;
   /** Fraction of screen height the eyepiece image keeps when changing between hip FOV and scope */
   baseFov = 60;
   difficulty: Difficulty = 'marksman';
@@ -111,7 +112,15 @@ export class Player {
 
     /* stance */
     if (controllable) {
-      if (i.hit('KeyC')) this.setStance(s.stance === 'crouch' ? 'stand' : 'crouch');
+      if (settings.toggleCrouch) {
+        if (i.hit('KeyC')) this.setStance(s.stance === 'crouch' ? 'stand' : 'crouch');
+      } else if (i.held('KeyC')) {
+        this.crouchHeld = true;
+        this.setStance('crouch');
+      } else if (this.crouchHeld) {
+        this.crouchHeld = false;
+        this.setStance('stand');
+      }
       if (i.hit('KeyZ', 'KeyX')) this.setStance(s.stance === 'prone' ? 'crouch' : 'prone');
       if (i.hit('Space')) this.setStance(s.stance === 'prone' ? 'crouch' : 'stand');
       if (i.hit('KeyB')) {

@@ -69,9 +69,9 @@ const TERRAIN_PARS = /* glsl */ `
 uniform highp sampler2DArray tD,tN,tR; uniform vec4 tScale,tRough,tNormal; uniform vec3 tTint[4]; uniform float tMacro; varying vec4 vSplat;
 vec3 kTN=vec3(0.0,1.0,0.0); float kTR=1.0; float kTAO=1.0;
 struct TS{ vec3 c; vec3 n; vec2 ra; };
-void tTap(int i,vec2 uv,vec2 dx,vec2 dy,float mixer,inout TS s,float w,vec3 T,vec3 U,vec3 N){
+void tTap(int i,vec2 uv,vec2 dx,vec2 dy,float mixer,float bl,inout TS s,float w,vec3 T,vec3 U,vec3 N){
   float l=float(i);
-  vec2 uv2=mat2(0.8253,0.5646,-0.5646,0.8253)*uv*0.237+0.37; vec2 dx2=mat2(0.8253,0.5646,-0.5646,0.8253)*dx*0.237, dy2=mat2(0.8253,0.5646,-0.5646,0.8253)*dy*0.237;
+  vec2 uv2=mat2(0.8253,0.5646,-0.5646,0.8253)*uv*0.237+0.37; vec2 dx2=mat2(0.8253,0.5646,-0.5646,0.8253)*dx*0.237*bl, dy2=mat2(0.8253,0.5646,-0.5646,0.8253)*dy*0.237*bl;
   vec3 a=textureGrad(tD,vec3(uv,l),dx,dy).rgb; vec3 b=textureGrad(tD,vec3(uv2,l),dx2,dy2).rgb;
   vec3 na=textureGrad(tN,vec3(uv,l),dx,dy).xyz*2.0-1.0; vec3 nb=textureGrad(tN,vec3(uv2,l),dx2,dy2).xyz*2.0-1.0;
   vec2 r=textureGrad(tR,vec3(uv,l),dx,dy).rg;
@@ -84,14 +84,15 @@ const TERRAIN_MAP = /* glsl */ `
   vec4 w=vSplat; w=max(w,0.0); w/=max(dot(w,vec4(1.0)),1e-3);
   float edge=(kFbm(P.xz*0.9)-0.47)*0.5; vec4 hgt=vec4(0.0);
   for(int i=0;i<4;i++) if(w[i]>0.004){ vec2 uv=P.xz*tScale[i]; float h=textureGrad(tR,vec3(uv,float(i)),dX.xz*tScale[i],dY.xz*tScale[i]).b; hgt[i]=w[i]*1.6+(h+edge*(mod(float(i),2.0)*2.0-1.0))*0.55*smoothstep(0.0,0.12,w[i]); }
-  float top=max(max(hgt.x,hgt.y),max(hgt.z,hgt.w))-0.22; vec4 b=max(hgt-top,0.0)*step(0.004,w); b/=max(dot(b,vec4(1.0)),1e-4);
+  float top=max(max(hgt.x,hgt.y),max(hgt.z,hgt.w))-mix(0.22,0.9,smoothstep(0.01,0.12,max(length(dFdx(P)),length(dFdy(P))))); vec4 b=max(hgt-top,0.0)*step(0.004,w); b/=max(dot(b,vec4(1.0)),1e-4);
   vec3 col=vec3(0.0); vec3 nor=vec3(0.0); vec2 ra=vec2(0.0);
+  float fp=max(length(dX),length(dY));
   float mx=smoothstep(0.38,0.62,kFbm(P.xz*0.17+5.0));
   for(int i=0;i<4;i++) if(b[i]>0.01){ TS s; s.c=vec3(0.0); s.n=vec3(0.0); s.ra=vec2(0.0); float k=tScale[i];
-    float m=0.12+0.55*mx;
-    if(aN.y>0.01) tTap(i,P.xz*k,dX.xz*k,dY.xz*k,m,s,aN.y,vec3(1,0,0),vec3(0,0,-1),N);
-    if(aN.x>0.01) tTap(i,vec2(P.z,-P.y)*k,vec2(dX.z,-dX.y)*k,vec2(dY.z,-dY.y)*k,m,s,aN.x,vec3(0,0,1),vec3(0,1,0),N);
-    if(aN.z>0.01) tTap(i,vec2(P.x,-P.y)*k,vec2(dX.x,-dX.y)*k,vec2(dY.x,-dY.y)*k,m,s,aN.z,vec3(1,0,0),vec3(0,1,0),N);
+    float far=fp*k; float m=mix(0.12+0.55*mx,1.0,smoothstep(0.004,0.02,far)); float bl=1.0+7.0*smoothstep(0.03,0.12,far);
+    if(aN.y>0.01) tTap(i,P.xz*k,dX.xz*k,dY.xz*k,m,bl,s,aN.y,vec3(1,0,0),vec3(0,0,-1),N);
+    if(aN.x>0.01) tTap(i,vec2(P.z,-P.y)*k,vec2(dX.z,-dX.y)*k,vec2(dY.z,-dY.y)*k,m,bl,s,aN.x,vec3(0,0,1),vec3(0,1,0),N);
+    if(aN.z>0.01) tTap(i,vec2(P.x,-P.y)*k,vec2(dX.x,-dX.y)*k,vec2(dY.x,-dY.y)*k,m,bl,s,aN.z,vec3(1,0,0),vec3(0,1,0),N);
     col+=s.c*tTint[i]*b[i]; nor+=s.n*b[i]; ra+=vec2(s.ra.x,s.ra.y*tRough[i])*b[i]; }
   float M1=kFbm(P.xz*0.021), M2=kFbm(P.xz*0.11+8.0), M3=kFbm(P.xz*0.0043+3.0);
   col*=1.0+tMacro*((M1-0.47)*0.9+(M2-0.47)*0.6+(M3-0.47)*0.7); col=mix(col,col*vec3(1.09,1.0,0.86),tMacro*smoothstep(0.42,0.66,M1)); 
@@ -109,7 +110,7 @@ export async function createTerrain(o: TerrainOptions): Promise<Terrain> {
       const l = layers[i]; let a = 1;
       if (l.slope) a *= smooth(l.slope[0], l.slope[1], slope + (noise2(x * 0.15, z * 0.15) - 0.5) * 9);
       if (l.height) { const hh = h + (noise2(x * 0.06, z * 0.06) - 0.5) * Math.abs(l.height[1] - l.height[0]) * 0.8; a *= l.height[0] < l.height[1] ? smooth(l.height[0], l.height[1], hh) : 1 - smooth(l.height[1], l.height[0], hh); }
-      if (l.noise) { const f = 1 / l.noise.scale, s = l.noise.softness ?? 0.12, n = noise2(x * f + i * 31, z * f) * 0.62 + noise2(x * f * 2.7, z * f * 2.7 + i * 17) * 0.38; const t = 0.78 - l.noise.amount * 0.56; a *= smooth(t - s, t + s, n); }
+      if (l.noise) { const f = 1 / l.noise.scale, s = l.noise.softness ?? 0.22, n = noise2(x * f + i * 31, z * f) * 0.62 + noise2(x * f * 2.7, z * f * 2.7 + i * 17) * 0.38; const t = 0.78 - l.noise.amount * 0.56; a *= smooth(t - s, t + s, n); }
       if (l.mask && a > 0) a *= clamp01(l.mask(x, z, h, slope));
       for (let j = 0; j < i; j++) out[j] *= 1 - a; out[i] = a;
     }

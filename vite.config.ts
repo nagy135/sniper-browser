@@ -2,6 +2,7 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
   base: './',
+  appType: 'mpa', // missing files answer 404 instead of index.html
   // public/ must stay watched: Vite only serves public files it has seen.
   server: { port: 5199, strictPort: true, hmr: false, watch: { ignored: ['**/shots/**', '**/.cache/**'] } },
   optimizeDeps: {

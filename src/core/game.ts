@@ -40,6 +40,7 @@ export class Game implements UiActions {
   private current: MissionDef | null = null;
   private loadToken = 0;
   private lightLevel = 1;
+  private redraw = false;
   private readonly clockSpeed = { value: 1 };
 
   constructor(canvas: HTMLCanvasElement, uiRoot: HTMLElement, readonly m: GameModules) {
@@ -66,6 +67,7 @@ export class Game implements UiActions {
     });
     m.ui.mount(uiRoot, this, m.missions.filter((x) => x.index > 0), this.settings, this.progress);
     m.ui.show('title');
+    addEventListener('resize', () => (this.redraw = true));
     void m.weapon?.load();
     requestAnimationFrame(this.frame);
   }
@@ -262,7 +264,8 @@ export class Game implements UiActions {
     if (this.mode === 'play' || this.mode === 'debrief') {
       this.step(Math.min(dt, 0.05) * this.clockSpeed.value, true);
       if (!this.automated) this.pipeline.adapt(dt);
-    }
+    } else if (this.redraw) this.step(0, true); // resizing clears the canvas behind the pause menu
+    this.redraw = false;
     this.input.endFrame();
   };
 
@@ -301,7 +304,7 @@ export class Game implements UiActions {
     this.pipeline.render(dt, {
       showWeapon: !kill && !this.freeCamera && !s.optical && !p.usingSpotter && this.mode !== 'debrief',
       overlay, time: s.time, player: p, rifle: s.rifle.state, mirage: s.mission.env.mirage, wind: s.wind, light: this.lightLevel,
-      blur: kill ? 0.7 : s.optical ? 0 : 0.45, blurClear: kill ? 1.2 : 0,
+      blur: kill ? 0.7 : s.optical ? 0 : 0.45, blurClear: kill ? 1.2 : 0, lens: kill ? s.killCam!.lens : null,
     });
   }
 

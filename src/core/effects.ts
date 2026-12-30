@@ -252,8 +252,8 @@ function holeTexture(): THREE.Texture {
 
 function createBullet(): THREE.Group {
   const profile: [number, number][] = [[0, 0.043], [0.0006, 0.0425], [0.0014, 0.037], [0.0025, 0.029], [0.0034, 0.021], [0.004, 0.0135], [0.0043, 0.006], [0.0043, -0.004], [0.0036, -0.0105], [0, -0.0105]];
-  const points: THREE.Vector2[] = profile.map(([r, y]) => new THREE.Vector2(r, y));
-  const geometry = new THREE.LatheGeometry(points, 40);
+  const points: THREE.Vector2[] = profile.map(([r, y]) => new THREE.Vector2(r, y)).reverse(); // bottom to top keeps the normals outward
+  const geometry = new THREE.LatheGeometry(points, 64);
   geometry.rotateX(Math.PI / 2);
   const copper = new THREE.MeshPhysicalMaterial({ color: '#b8703f', metalness: 1, roughness: 0.27, clearcoat: 0.25, envMapIntensity: 1.8 });
   const group = new THREE.Group();
@@ -274,7 +274,7 @@ function createBullet(): THREE.Group {
 
 /** Vapour trail and shock cone: subtle refraction-like streaks behind the bullet. */
 function createTrail(): THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> {
-  const g = new THREE.CylinderGeometry(0.004, 0.05, 1.7, 28, 24, true);
+  const g = new THREE.CylinderGeometry(0.003, 0.03, 1.7, 28, 24, true);
   g.rotateX(Math.PI / 2);
   g.translate(0, 0, -0.86);
   const m = new THREE.ShaderMaterial({
@@ -290,7 +290,7 @@ function createTrail(): THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> {
         float ang = atan( vP.y, vP.x );
         float swirl = vn( vec2( ang * 2.0 + back * 26.0, back * 9.0 - time * 60.0 ) );
         float rim = pow( 1.0 - abs( dot( normalize( vN ), normalize( vV ) ) ), 1.6 );
-        float a = rim * swirl * ( 1.0 - back ) * smoothstep( 0.0, 0.05, back ) * 0.34;
+        float a = rim * swirl * ( 1.0 - back ) * ( 1.0 - back ) * smoothstep( 0.02, 0.1, back ) * 0.2;
         gl_FragColor = vec4( vec3( 0.92, 0.95, 1.0 ), a );
       }`,
   });

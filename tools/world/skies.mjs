@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * .cache/world/skies → public/assets/hdri/<key>.hdr (2K equirect, sun disc clamped, for IBL) and <key>_sky.webp (sharp background, upper part only).
+ * .cache/world/skies → public/assets/hdri/<key>.hdr (2K equirect, sun disc clamped, for IBL) and <key>_sky.jpg (full range, 4:4:4: WebP bands visibly) (sharp background, upper part only).
  * Background encoding: rgb = (linear / peak)^(1/2.2) with a soft shoulder at the peak; `peak` and `bottom` (lowest elevation in degrees) go to skies.json.
  */
 import sharp from 'sharp';
@@ -36,7 +36,7 @@ async function one(s) {
   const m = Math.max(...sun);
   const meta = { peak: +peak.toFixed(4), bottom: BOTTOM, sun: { u: +((bx + 0.5) / W).toFixed(4), elevation: +(90 - ((by + 0.5) / H) * 180).toFixed(2), color: sun.map((x) => +(x / m).toFixed(3)), luminance: +best.toFixed(1), disc: best > p(0.98) * 8 },
     average: avg.map((x) => +(x / aw).toFixed(4)), horizon: hor.map((x) => +(x / hn).toFixed(4)), zenith: zen.map((x) => +(x / zn).toFixed(4)), source: s.id, width: s.width };
-  if (!force && existsSync(`${OUT}/${s.key}_sky.webp`)) return meta;
+  if (!force && existsSync(`${OUT}/${s.key}_sky.jpg`)) return meta;
   // IBL: keep the file, clamp the sun disc because the directional light supplies it
   const clampAt = peak * 4, out = [Buffer.from(`#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y ${H} +X ${W}\n`)];
   for (let y = 0; y < H; y++) {
@@ -52,7 +52,7 @@ async function one(s) {
     if (y >= rows) return;
     for (let x = 0; x < w; x++) { const e = EXP[r[x + w * 3]] / peak; const n = (Math.random() + Math.random() - 1) * 0.6; for (let c = 0; c < 3; c++) { let v = r[x + w * c] * e; if (v > 0.8) v = 0.8 + 0.2 * (1 - Math.exp(-(v - 0.8) / 0.2)); buf[(y * w + x) * 3 + c] = Math.max(0, Math.min(255, Math.round(Math.pow(v, 1 / 2.2) * 255 + n))); } }
   });
-  await sharp(buf, { raw: { width: BW, height: rows, channels: 3 }, limitInputPixels: false }).resize(big === small ? 4096 : s.width).webp({ quality: 95, smartSubsample: true }).toFile(`${OUT}/${s.key}_sky.webp`);
+  await sharp(buf, { raw: { width: BW, height: rows, channels: 3 }, limitInputPixels: false }).resize(big === small ? 4096 : s.width).jpeg({ quality: 93, chromaSubsampling: '4:4:4', mozjpeg: true }).toFile(`${OUT}/${s.key}_sky.jpg`);
   console.log('sky', s.key, JSON.stringify(meta.sun)); return meta;
 }
 let all = {}; try { all = JSON.parse(readFileSync('.cache/world/skies.json')); } catch {}

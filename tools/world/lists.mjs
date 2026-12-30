@@ -22,25 +22,25 @@ export const MODELS = [
     utility_box_01:3000 utility_box_02:3000 power_box_01:3000 portable_generator:9000 outdoor_table_chair_set_01:9000 rusted_wheel_rim_01:2500:512 metal_trash_can:4000
     metal_jerrycan_green:3000:512 propane_tank:3000:512 fire_hydrant:4000:512 water_manhole_cover:1500:512 hand_truck:4000:512 ocean_buoy:6000 metal_office_desk:4000 steel_frame_shelves_01:4000`),
 ];
-// key:polyHavenId:size:metresPerTile grouped by surface
-const tex = (surface, text) => text.trim().split(/\s+/).map((s) => { const [key, id, size, metres] = s.split(':'); return { key, id, size: +size, metres: +metres, surface }; });
+// key:polyHavenId:size:metresPerTile[:brightness,saturation,hueShift] grouped by surface
+const tex = (surface, text) => text.trim().split(/\s+/).map((s) => { const [key, id, size, metres, grade] = s.split(':'); return { key, id, size: +size, metres: +metres, surface, grade: grade?.split(',').map(Number) }; });
 // Sources for the branch cards and bark of the kit's own trees (tools/world/cards.py)
 export const CARD_SOURCES = ['fir_sapling', 'pine_sapling_small', 'fir_tree_01', 'pine_tree_01'];
 export const TEXTURES = [
-  ...tex('grass', `grass:leafy_grass:2048:2 grass_dry:withered_grass:2048:2 grass_sparse:sparse_grass:2048:2.5 grass_rock:aerial_grass_rock:2048:8`),
-  ...tex('dirt', `forest_floor:forrest_ground_01:2048:2.5 forest_leaves:forest_leaves_02:1024:2 dirt:brown_mud_leaves_01:2048:2.5 mud:brown_mud_03:1024:2.5 dry_ground:dry_ground_01:2048:2.5
+  ...tex('grass', `grass:leafy_grass:2048:2:0.8,1.35,8 grass_dry:withered_grass:2048:2 grass_sparse:sparse_grass:2048:2.5 grass_rock:aerial_grass_rock:2048:8`),
+  ...tex('dirt', `forest_floor:forrest_ground_01:2048:2.5:0.72,1.0,0 forest_leaves:forest_leaves_02:1024:2 dirt:brown_mud_leaves_01:2048:2.5 mud:brown_mud_03:1024:2.5 dry_ground:dry_ground_01:2048:2.5
     farm_soil:farm_soil:1024:3 tracks:muddy_tracks:1024:3 gravel:gravel_floor:2048:2 gravel_road:gravel_road:1024:3 cracked_earth:mud_cracked_dry_03:1024:2.5`),
-  ...tex('rock', `rocky_terrain:rocky_terrain_02:2048:3 pebbles:ganges_river_pebbles:1024:2 rock:rock_face_03:2048:4 rock_dark:dark_rock:1024:4 cliff:cliff_side:2048:6 quarry:quarry_wall:2048:6
+  ...tex('rock', `rocky_terrain:rocky_terrain_02:2048:3 pebbles:ganges_river_pebbles:1024:2 rock:rock_face_03:2048:4 rock_dark:dark_rock:1024:4 cliff:cliff_side:2048:6:0.85,0.5,0 quarry:quarry_wall:2048:6
     sandstone:large_sandstone_blocks:1024:3 fort_wall:coral_fort_wall_02:2048:3 stone_wall:old_stone_wall:1024:2.5 cobble:cobblestone_floor_04:1024:2.5 roof_slate:roof_slates_02:1024:2.5`),
   ...tex('snow', `snow:snow_02:2048:3 snow_wind:snow_field_aerial:2048:12 snow_dirty:snow_03:1024:2.5 asphalt_snow:asphalt_snow:1024:3`),
   ...tex('sand', `sand:sand_01:2048:2 sand_ripple:aerial_beach_01:2048:8 sand_gravel:sandy_gravel_02:2048:2.5 red_sand:red_sand:1024:2`),
   ...tex('concrete', `asphalt:asphalt_02:2048:3 asphalt_worn:worn_asphalt:2048:4 concrete:concrete_wall_008:1024:3 concrete_floor:concrete_floor_worn_001:2048:3 concrete_dirty:dirty_concrete:1024:3
     concrete_panels:concrete_panels:1024:3 concrete_pavers:concrete_pavers:1024:2 roof_gravel:tarred_gravel:1024:2 bitumen:bitumen:1024:2 tiles:floor_tiles_06:1024:2`),
-  ...tex('brick', `brick_red:red_brick:1024:2 brick_factory:factory_brick:1024:2 brick_white:whitewashed_brick:1024:2 roof_tiles:clay_roof_tiles_02:1024:2.5 roof_grey:grey_roof_tiles_02:1024:2.5`),
+  ...tex('brick', `brick_red:red_brick:1024:2 brick_factory:factory_brick:1024:2 brick_white:whitewashed_brick:1024:2 roof_tiles:clay_roof_tiles_02:1024:2.5:0.82,0.72,0 roof_grey:grey_roof_tiles_02:1024:2.5`),
   ...tex('plaster', `plaster_white:white_plaster_02:1024:3 plaster_beige:beige_wall_001:1024:3 plaster_yellow:yellow_plaster:1024:3 plaster_grey:grey_plaster_02:1024:3 plaster_worn:worn_plaster_wall:1024:3 mud_brick:clay_plaster:1024:3`),
   ...tex('metal', `corrugated:corrugated_iron_02:1024:2.5 corrugated_rusty:rusty_corrugated_iron:1024:2.5 metal_painted:rusty_painted_metal:1024:2 metal_rust:rusty_metal_02:1024:2 metal_plate:metal_plate:1024:1.5 metal_blue:blue_metal_plate:1024:2`),
   ...tex('wood', `wood_planks:weathered_planks:1024:2 wood_barn:weathered_brown_planks:1024:2 wood_deck:wood_planks_grey:1024:2 wood_floor:wood_floor_deck:1024:2`),
-  ...tex('fabric', `fabric:rough_linen:1024:0.5 burlap:hessian_230:1024:0.4 hay:dry_decay_leaves:1024:1.5`),
+  ...tex('fabric', `fabric:rough_linen:1024:0.5 burlap:hessian_230:1024:0.4 hay:reed_roof_03:1024:1.5`),
 ];
 // key polyHavenId backgroundWidth
 export const SKIES = [

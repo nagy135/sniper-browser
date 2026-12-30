@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BlendFunction, BloomEffect, Effect, EffectAttribute, EffectComposer, EffectPass, Pass, RenderPass, SMAAEffect, SMAAPreset } from 'postprocessing';
+import { BlendFunction, BloomEffect, DepthOfFieldEffect, Effect, EffectAttribute, EffectComposer, EffectPass, Pass, RenderPass, SMAAEffect, SMAAPreset } from 'postprocessing';
 // @ts-expect-error n8ao ships no types
 import { N8AOPostPass } from 'n8ao';
 import type { EnvConfig, PlayerState, Quality, RifleState, ScopeOverlay, WeaponView } from './types';
@@ -178,6 +178,8 @@ export class Pipeline {
   private readonly ao: { configuration: Record<string, unknown>; enabled: boolean; setQualityMode(m: string): void };
   private readonly smaa: EffectPass;
   private readonly motionPass: EffectPass;
+  private readonly dof: DepthOfFieldEffect;
+  private readonly dofPass: EffectPass;
   private quality: Quality = 'high';
   private dynamicScale = 1;
   private frameTimes: number[] = [];
@@ -201,13 +203,17 @@ export class Pipeline {
     this.composer.addPass(ao);
     this.motionPass = new EffectPass(camera, this.motion);
     this.composer.addPass(this.motionPass);
+    this.dof = new DepthOfFieldEffect(camera, { focusDistance: 1, focusRange: 1, bokehScale: 3, resolutionScale: 0.5 });
+    this.dofPass = new EffectPass(camera, this.dof);
+    this.dofPass.enabled = false;
+    this.composer.addPass(this.dofPass);
     this.composer.addPass(this.viewmodel);
     const main = new EffectPass(camera, this.bloom, this.grade);
     this.composer.addPass(main);
     this.smaa = new EffectPass(camera, new SMAAEffect({ preset: SMAAPreset.HIGH }));
     this.composer.addPass(this.smaa);
     this.composer.addPass(this.optics);
-    for (const p of [this.motionPass, main, this.smaa]) (p as unknown as { encodeOutput: boolean }).encodeOutput = false;
+    for (const p of [this.motionPass, this.dofPass, main, this.smaa]) (p as unknown as { encodeOutput: boolean }).encodeOutput = false;
     addEventListener('resize', () => this.resize());
     this.resize();
   }
@@ -271,12 +277,18 @@ export class Pipeline {
     if (previous !== this.dynamicScale) this.resize();
   }
 
-  render(dt: number, input: { showWeapon: boolean; overlay: ScopeOverlay | null; time: number; player: PlayerState; rifle: RifleState; mirage: number; wind: THREE.Vector3; light: number; blur: number; blurClear: number }): void {
+  render(dt: number, input: { showWeapon: boolean; overlay: ScopeOverlay | null; time: number; player: PlayerState; rifle: RifleState; mirage: number; wind: THREE.Vector3; light: number; blur: number; blurClear: number; lens: { distance: number; range: number; bokeh: number } | null }): void {
     this.renderer.info.reset();
     this.viewmodel.visible = input.showWeapon;
     this.optics.overlay = input.overlay;
     this.optics.args = input.overlay ? input : null;
     this.motionPass.enabled = this.motionBlur && input.blur > 0 && this.quality !== 'low';
+    this.dofPass.enabled = input.lens !== null && this.quality !== 'low';
+    if (input.lens) {
+      this.dof.cocMaterial.focusDistance = input.lens.distance;
+      this.dof.cocMaterial.focusRange = input.lens.range;
+      this.dof.bokehScale = input.lens.bokeh;
+    }
     this.camera.updateMatrixWorld();
     this.motion.track(this.camera, input.blur * Math.min(1, 1 / 60 / Math.max(dt, 1 / 240)), input.blurClear);
     this.grade.uniforms.get('seed')!.value = (input.time * 7.13) % 1;

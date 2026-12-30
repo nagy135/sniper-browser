@@ -4,8 +4,8 @@ import type { MissionDef, Stance } from '../core/types';
 /** Bore cut-out with six lands: alternating arcs of two radii joined by radial steps. */
 const RIFLING = (() => {
   const at = (r: number, deg: number): string => `${(1695 + r * Math.cos((deg * Math.PI) / 180)).toFixed(1)} ${(500 + r * Math.sin((deg * Math.PI) / 180)).toFixed(1)}`;
-  let d = `M${at(322, 0)}`;
-  for (let a = 0; a < 360; a += 60) d += `A322 322 0 0 1 ${at(322, a + 34)}L${at(262, a + 38)}A262 262 0 0 1 ${at(262, a + 56)}L${at(322, a + 60)}`;
+  let d = `M${at(316, 0)}`;
+  for (let a = 0; a < 360; a += 60) d += `A316 316 0 0 1 ${at(316, a + 34)}L${at(282, a + 34)}A282 282 0 0 1 ${at(282, a + 60)}L${at(316, a + 60)}`;
   return `${d}Z`;
 })();
 

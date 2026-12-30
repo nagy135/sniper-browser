@@ -23,7 +23,7 @@ export const range: MissionDef = {
       wall.position.set(d * (d / 100 - 5) * 0.03, 1.1, -d - 2);
       wall.castShadow = wall.receiveShadow = true;
       ctx.addStatic(wall);
-      await ctx.actors.spawn({ id: `p${d}`, model: 'suit_m_grey', role: d === 400 ? 'target' : 'guard', position: [d * (d / 100 - 5) * 0.03, 0, -d], face: 180, script: [{ do: 'play', clip: 'idle', seconds: 10 }] });
+      await ctx.actors.spawn({ id: `p${d}`, model: d === 400 ? 'suit-navy' : 'guard-tactical', role: d === 400 ? 'target' : 'guard', position: [d * (d / 100 - 5) * 0.03, 0, -d], face: 180, script: [{ do: 'play', clip: 'idle-1', seconds: 10 }] });
     }
     return { targetId: 'p400', update() {} };
   },

@@ -144,6 +144,18 @@
  "f:idle-2": {
   "duration": 10.533
  },
+ "f:idle-3": {
+  "duration": 14
+ },
+ "f:idle-breathe": {
+  "duration": 9.3
+ },
+ "f:idle-waiting": {
+  "duration": 14
+ },
+ "f:look-around": {
+  "duration": 3.767
+ },
  "f:walk": {
   "duration": 1.233,
   "speed": 1.295
@@ -152,9 +164,17 @@
   "duration": 1.4,
   "speed": 0.926
  },
+ "f:walk-brisk": {
+  "duration": 1.033,
+  "speed": 1.53
+ },
  "f:run": {
   "duration": 0.833,
   "speed": 3.157
+ },
+ "f:run-panic": {
+  "duration": 0.7,
+  "speed": 5.379
  },
  "f:talk-1": {
   "duration": 14
@@ -162,13 +182,44 @@
  "f:talk-2": {
   "duration": 14
  },
+ "f:talk-3": {
+  "duration": 14
+ },
+ "f:listen": {
+  "duration": 14
+ },
+ "f:laugh": {
+  "duration": 9.633
+ },
  "f:phone": {
   "duration": 14
+ },
+ "f:drink": {
+  "duration": 11.2
  },
  "f:drink-idle": {
   "duration": 14
  },
  "f:sit-idle": {
   "duration": 14
+ },
+ "f:sit-look": {
+  "duration": 6.467
+ },
+ "f:sit-talk": {
+  "duration": 2.733
+ },
+ "f:clap": {
+  "duration": 14
+ },
+ "f:wave": {
+  "duration": 4.833
+ },
+ "f:crouch": {
+  "duration": 9.233
+ },
+ "f:crouch-in": {
+  "duration": 2.5,
+  "once": true
  }
 }
