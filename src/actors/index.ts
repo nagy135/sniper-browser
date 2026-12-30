@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Actor, ActorHit, ActorSpec, ActorSystem } from '../core/types';
 import { ActorImpl, type ActorHost } from './actor';
-import { ActorAssets } from './assets';
+import { sharedAssets } from './assets';
 import { CATALOGUE } from './catalogue';
 import { capsuleNormal, rayCapsule } from './rig';
 
@@ -21,7 +21,7 @@ const o = new THREE.Vector3(), d = new THREE.Vector3(), c = new THREE.Vector3(),
 
 export function createActorSystem(options: ActorSystemOptions = {}): ActorSystemExt {
   const root = new THREE.Group(); root.name = 'actors';
-  const assets = new ActorAssets(options.basePath ?? `${import.meta.env.BASE_URL}assets/characters`, options.anisotropy ?? 8);
+  const assets = sharedAssets(options.basePath ?? `${import.meta.env.BASE_URL}assets/characters`, options.anisotropy ?? 8);
   const actors = new Map<string, ActorImpl>(), listeners: ((a: Actor, e: string) => void)[] = [];
   let ground: (x: number, z: number, y?: number) => number = () => 0, disposed = false;
   const host: ActorHost = { ground: (x, z, y) => ground(x, z, y), emit: (a, e) => listeners.forEach((l) => l(a, e)), hasFlag: options.hasFlag ?? (() => false), meta: {} };
@@ -60,6 +60,6 @@ export function createActorSystem(options: ActorSystemOptions = {}): ActorSystem
     },
     onEvent(cb) { listeners.push(cb); },
     setGround(fn) { ground = fn; },
-    dispose() { disposed = true; for (const a of actors.values()) a.dispose(); actors.clear(); listeners.length = 0; root.removeFromParent(); },
+    dispose() { disposed = true; for (const a of actors.values()) a.dispose(); actors.clear(); assets.releaseGpu(); listeners.length = 0; root.removeFromParent(); },
   };
 }

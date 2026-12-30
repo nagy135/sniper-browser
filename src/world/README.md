@@ -26,6 +26,7 @@ Keys: `dawn_clear dusk_city overcast_snow night_clouds golden_hour overcast_blue
 
 ## Materials and models
 ```ts
+await loadMaterial('plaster_white', { albedo: '#b9a98a' });   // recolour: average colour becomes this
 const set  = await loadTextureSet('concrete');               // { map, normalMap, armMap (R AO, G roughness, B height), metres, surface }
 const wall = await loadMaterial('plaster_worn', { tint: '#d8c9b0', streaks: 0.5, grime: { base: 0, height: 1.2, strength: 0.6 } });
 const crate = (await loadModel('wooden_crate_01')).instantiate();        // Group, origin at bottom centre
@@ -62,12 +63,43 @@ LOD follows projected size on screen (scope zoom included). Trunks and rocks sto
 
 ## Water and weather
 ```ts
-createWater({ size: 1200, level: 0, color: '#1c2f33', roughness: 0.12, waveHeight: 0.12, depthAt: (x, z) => -height(x, z) });
-createSnowfall({ density: 1 }); createRain({ density: 1, ground }); createMist({ area, count, height, color, opacity }); createDust({ ... });
+const water = createWater({ size: [900, 700], center: [0, -300], level: 0, waveHeight: 0.06, depthAt: (x, z) => -height(x, z) }); // sync
+water.setWake(boat.x, boat.z, heading, speed); boat.y = water.heightAt(boat.x, boat.z, time);
+const snow = createSnowfall({ density: 1, size: 1 }); snow.setIntensity(0.4);     // 0–1 per frame for gusts
+const rain = createRain({ density: 1, ground, dry: [[x, z, radius]] }); setWetness(0.9, 1);
+createMist({ area: { x: 0, z: -150, width: 200, depth: 160 }, ground, count: 28, height: 5, color: '#c3cad0', opacity: 0.35, sunDirection, sunColor });
+createDust({ area, ground, color: '#cdb48a', opacity: 0.35 });                     // blowing sand or spindrift, needs wind over about 3 m/s
 ```
+waveHeight: 0.02 pond, 0.06 lake, 0.15–0.25 harbour. Water mirrors the scene at quality high/ultra (one extra pass); pass `hide: [grass]` to save time.
 
-## Buildings, props, vehicles
+## Buildings
 ```ts
-await createBuilding({ style: 'plaster', width: 14, depth: 10, floors: 4, roof: 'gable', litFraction: 0.4, balconies: true, seed: 5 });
+const b = await createBuilding({ style: 'office', width: 30, depth: 24, floors: 14, litFraction: 0.5, seed: 3,
+  rooms: [{ side: 'front', floor: 6, from: 5, to: 12, depth: 8 }] });               // real room with breakable panes behind bays 5–12
+b.object.position.set(0, 0, -540); scene.add(b.object);
+actor.position = b.roomPoint(0, 0.5, 2);                                            // room 0, middle, 2 m behind the glass
 ```
-See the option types in `building.ts`, `props.ts`, `vehicles.ts`. Everything has its origin at ground level in the centre and faces +Z.
+Styles: `plaster brick concrete industrial office mudbrick farmhouse barn`. All other windows show fake furnished rooms and light up with `setNight(1)`
+(or `lit: 'always'`). Options: `roof` (flat, gable, hip, none), `wall`, `tint` (average wall colour), `window {width,height,spacing,sill}`, `balconies`, `aircon`,
+`shutters`, `gutters`, `rooftop`, `blind` sides, `door`. About 6–9 draw calls each. `b.roofY` is the roof level. `b.panes` are the breakable meshes.
+`interiorGlass()` is the window material, for your own façades (needs a `room` attribute, see `Geo.quad`).
+
+## Props
+```ts
+createFence({ path: [[-20, -200], [20, -200]], ground, type: 'chain', barbed: true, gaps: [[20, 5]] }); // chain wood wire palisade railing
+createPowerLine({ points: [[-60, -90], [-20, -110], [30, -140]], ground });         // type: 'lattice' for pylons
+const lamp = createLamp({ type: 'street', intensity: 300 });                       // street double flood wall lantern mast; intensity only for the 4–6 that matter
+createStringLights({ points: [[0, 5, 0], [8, 5, 0]] });
+await createRoad({ path: [[0, 10], [0, -100]], width: 6, ground, markings: 'centre', kerb: false });
+const p = await createProp('guard-hut', { color: '#7d8578' });
+await placeModels('wooden_crate_01', [{ x: 1, z: -3, yaw: 0.4 }]);
+```
+`createProp` kinds: boom-barrier guard-hut hay-bale-round hay-bale-square sandbag-wall market-canopy tent water-tank antenna satellite-dish roof-vent jetty
+party-table parasol flagpole windsock bollard cable-reel pallet planks-stack scaffold silo windpump stairs jersey-row road-sign.
+Options: `color`, `length`, `height`, `seed`, `open` (barrier).
+
+Vehicles, boats and port equipment: see `VEHICLES.md`.
+
+## Build your own
+`Geo` batches boxes, tubes and quads into one mesh per material: `new Geo().box('wall', x, y, z, w, h, d, { bevel: 0.02 })`, then `.build({ wall: { material, surface: 'concrete' } })`.
+`paint(color, { roughness, metalness })` gives a weathered plain material; `patchSurface(material)` adds wetness and snow to any MeshStandardMaterial.

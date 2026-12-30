@@ -165,14 +165,20 @@ export class LightField {
   }
 
   async bake(o: { fine: FieldRegion; coarse: FieldRegion; groundFine: GroundRegion; groundCoarse: GroundRegion; groundY?: number }): Promise<void> {
+    const mark = (n: string) => performance.mark(`field:${n}`);
+    mark('start');
     const box = (r: FieldRegion) => ({ value: r.max.clone().sub(r.min) });
     this.uniforms.lfA = { value: await this.volume(o.fine) };
+    mark('fine');
     this.uniforms.lfB = { value: await this.volume(o.coarse) };
+    mark('coarse');
     this.uniforms.lfAMin = { value: o.fine.min }; this.uniforms.lfASize = box(o.fine);
     this.uniforms.lfBMin = { value: o.coarse.min }; this.uniforms.lfBSize = box(o.coarse);
     const rect = (r: GroundRegion) => ({ value: new THREE.Vector4(r.x - r.width / 2, r.z - r.depth / 2, r.width, r.depth) });
     this.groundUniforms.gmA = { value: await this.groundMap(o.groundFine, 4, o.groundY ?? 0) };
+    mark('ground-fine');
     this.groundUniforms.gmB = { value: await this.groundMap(o.groundCoarse, 1, o.groundY ?? 0) };
+    mark('ground-coarse');
     this.groundUniforms.gmARect = rect(o.groundFine); this.groundUniforms.gmBRect = rect(o.groundCoarse);
   }
 
@@ -326,18 +332,20 @@ const WET_LIGHT = (baked: boolean) => /* glsl */ `
   vec3 gE=texture2D(gmB,gb).rgb*eb.x*eb.y; gE=mix(gE,texture2D(gmA,clamp(ga,0.0,1.0)).rgb,ea.x*ea.y);
   reflectedLight.directDiffuse+=gE*(0.75+0.5*gN.y*gN.y-0.25)*BRDF_Lambert(material.diffuseColor);` : ''}
   // Mirror image, smeared along the view by the roughness
-  float gR=clamp(material.roughness,0.0,1.0); float gA=gR*gR*wgSpread;
+  float gR=clamp(material.roughness,0.0,1.0); float gA=(gR*gR+0.03)*wgSpread;
   float share=wgReach/(wgReach+gD);
   vec4 gc=wgMatrix*vec4(gW,1.0); vec2 gu=gc.xy/gc.w; vec3 vf=normalize(vec3(gV.x,0.0,gV.z)+1e-5); vec3 vr=vec3(vf.z,0.0,-vf.x);
-  vec2 tilt=vec2(dot(gN,vr)*max(gV.y,0.04),dot(gN,vf)); vec2 uvPer=wgProj*0.5*share*2.0;
+  // Ripples smaller than a pixel only blur the image, they must not sparkle
+  float foot=max(length(dFdx(gW.xz)),length(dFdy(gW.xz))); float calm=1.0/(1.0+foot*22.0);
+  vec2 tilt=vec2(dot(gN,vr)*max(gV.y,0.04),dot(gN,vf))*calm; vec2 uvPer=wgProj*0.5*share*2.0;
   gu+=vec2(-tilt.x,-tilt.y)*uvPer*0.55;
   float jitter=wgNoise(gl_FragCoord.xy); vec3 gS=vec3(0.0); float gw=0.0; vec2 texel=1.0/vec2(textureSize(wgMap,0));
-  float len=uvPer.y*(gA*0.85+0.004), side=uvPer.x*(gA*0.85+0.004)*max(gV.y,0.05)*1.6;
-  float lod=log2(max(len/7.0/texel.y,1.0));
-  for(int i=0;i<14;i++){ float f=(float(i)+jitter)/14.0*2.0-1.0; float k=exp(-f*f*3.2); vec2 o=vec2(sin(float(i)*2.4+jitter*6.28)*side,f*len);
+  float len=uvPer.y*(gA*0.85+0.004+0.03*(1.0-calm)), side=uvPer.x*(gA*0.85+0.004)*max(gV.y,0.05)*1.6;
+  float lod=log2(max(len/4.0/texel.y,1.0));
+  for(int i=0;i<14;i++){ float f=(float(i)+0.25+jitter*0.5)/14.0*2.0-1.0; float k=exp(-f*f*3.2); vec2 o=vec2(sin(float(i)*2.4+jitter*6.28)*side,f*len);
     vec2 s=gu+o; float inb=step(0.0,s.x)*step(s.x,1.0)*step(0.0,s.y)*step(s.y,1.0); s=clamp(s,texel,1.0-texel); gS+=min(textureLod(wgMap,s,lod).rgb,vec3(24.0))*k; gw+=k; }
   gS/=gw;
-  float gF=0.02+0.98*pow(1.0-clamp(gV.y,0.0,1.0),5.0); gF*=mix(1.0,0.32,smoothstep(0.1,0.75,gR));
+  float gF=0.02+0.98*pow(1.0-clamp(gV.y,0.0,1.0),5.0); gF*=mix(1.0,0.5,smoothstep(0.1,0.75,gR));
   reflectedLight.indirectSpecular*=0.0; reflectedLight.indirectSpecular+=gS*gF*wgStrength;
 }
 `;
@@ -355,8 +363,8 @@ const CONE_FRAGMENT = /* glsl */ `
 #include <fog_pars_fragment>
 uniform vec3 color; uniform float time,rain,power; uniform vec3 apex; varying vec3 vP; varying vec3 vA; varying vec2 vU;
 float h(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
-void main(){ vec3 V=normalize(cameraPosition-vP); float rim=pow(abs(dot(normalize(vA),V)),2.2);
-  float fall=pow(1.0-vU.x,1.6)*0.9+0.1*(1.0-vU.x); fall*=smoothstep(0.0,0.015,vU.x);
+void main(){ vec3 V=normalize(cameraPosition-vP); float rim=pow(abs(dot(normalize(vA+vec3(0.0,1e-5,0.0)),V))+1e-4,2.2);
+  float ax=clamp(1.0-vU.x,0.0,1.0); float fall=pow(ax+1e-4,1.6)*0.9+0.1*ax; fall*=smoothstep(0.0,0.015,vU.x);
   // Falling streaks, anchored in the world so they do not swim with the zoom
   float d=length(cameraPosition-vP); vec3 r=normalize(vec3(V.z,0.0,-V.x)); float sx=dot(vP,r); float st=0.0;
   for(int i=0;i<3;i++){ float s=float(i); float cw=0.16+0.13*s; float c=floor(sx/cw+s*17.0); float rnd=h(vec2(c,s*3.1)); float y=(vP.y+time*(8.5+rnd*2.5))/(1.7+s*0.8)+rnd*31.0; float cell=h(vec2(c,floor(y))); float fy=fract(y);
@@ -417,16 +425,79 @@ void main(){ vQ=position.xy*2.0; vec3 toCam=cameraPosition-gPar.xyz; float d=len
     fragmentShader: /* glsl */ `
 #include <fog_pars_fragment>
 varying vec2 vQ; varying vec3 vC;
-void main(){ float r=length(vQ); if(r>1.0) discard; float a=exp(-r*r*5.0)*0.35+0.12/(0.02+r*r*9.0)*0.35; a*=smoothstep(1.0,0.35,r); vec3 c=vC*a;
+void main(){ float r=length(vQ); if(r>1.0) discard; float a=exp(-r*r*14.0)*0.22+0.0055/(0.006+r*r); float ed=1.0-r; a*=ed*ed; vec3 c=vC*a;
   #ifdef USE_FOG
     c*=1.0-heightFog(vFogWorld).a*0.8;
   #endif
   gl_FragColor=vec4(c,1.0); }`,
   });
   shareFog(m);
-  const mesh = new THREE.InstancedMesh(g, m, list.length) as THREE.InstancedMesh & { setPower(i: number, power: number): void; setPosition(i: number, p: THREE.Vector3): void };
+  const mesh = new THREE.InstancedMesh(g, m, list.length) as unknown as THREE.InstancedMesh & { setPower(i: number, power: number): void; setPosition(i: number, p: THREE.Vector3): void };
   mesh.frustumCulled = false; mesh.renderOrder = 1210; mesh.name = 'glows';
   mesh.setPower = (i, power) => { col[i * 4 + 3] = power; ca.needsUpdate = true; };
   mesh.setPosition = (i, p) => { par[i * 4] = p.x; par[i * 4 + 1] = p.y; par[i * 4 + 2] = p.z; pa.needsUpdate = true; };
   return noHit(mesh);
+}
+
+/* ------------------------------------------------------------------ */
+/* Rain that shows where the light is                                  */
+/* ------------------------------------------------------------------ */
+export interface LitRain { object: THREE.Group; update(camera: THREE.PerspectiveCamera): void; dispose(): void }
+/** Streaks in a fixed box (`box`), or wrapped around the camera when `follow` is set; brightness comes from the light volume. */
+export function litRain(field: LightField, clock: { value: number }, o: { box: THREE.Box3; count: number; follow?: boolean; wind: THREE.Vector3; ambient?: number; length?: number; splashes?: number; gain?: number }): LitRain {
+  const size = o.box.getSize(new THREE.Vector3()), group = new THREE.Group(), g = new THREE.InstancedBufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3]);
+  const seeds = new Float32Array(o.count * 4); let s = 1; const r = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
+  for (let i = 0; i < seeds.length; i++) seeds[i] = r();
+  g.setAttribute('seed', new THREE.InstancedBufferAttribute(seeds, 4)); g.instanceCount = o.count;
+  const u = {
+    ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...field.uniforms, time: clock, bMin: { value: o.box.min.clone() }, bSize: { value: size }, wind: { value: o.wind.clone() }, pixel: { value: 0.001 },
+    ambient: { value: o.ambient ?? 0.004 }, len: { value: o.length ?? 0.42 }, gain: { value: o.gain ?? 0.05 },
+  };
+  const fieldTap = /* glsl */ `
+uniform highp sampler3D lfA,lfB; uniform vec3 lfAMin,lfASize,lfBMin,lfBSize;
+vec3 lit(vec3 p){ vec3 a=(p-lfAMin)/lfASize, b=(p-lfBMin)/lfBSize; vec3 e=vec3(0.0); if(all(greaterThan(b,vec3(0.0)))&&all(lessThan(b,vec3(1.0)))) e=textureLod(lfB,vec3(b.xy,b.z*0.5),0.0).rgb; if(all(greaterThan(a,vec3(0.0)))&&all(lessThan(a,vec3(1.0)))) e=textureLod(lfA,vec3(a.xy,a.z*0.5),0.0).rgb; return e; }`;
+  const fragment = /* glsl */ `
+#include <fog_pars_fragment>
+varying vec3 vC; varying vec2 vQ; void main(){ float a=1.0-vQ.x*vQ.x; a*=smoothstep(0.0,0.3,vQ.y)*smoothstep(1.0,0.7,vQ.y); vec3 c=vC*a;
+  #ifdef USE_FOG
+    c*=1.0-heightFog(vFogWorld).a;
+  #endif
+  gl_FragColor=vec4(c,1.0); }`;
+  const m = new THREE.ShaderMaterial({
+    uniforms: u, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: true, fragmentShader: fragment,
+    vertexShader: /* glsl */ `
+#include <fog_pars_vertex>
+attribute vec4 seed; uniform float time,pixel,ambient,len,gain; uniform vec3 bMin,bSize,wind; varying vec3 vC; varying vec2 vQ; ${fieldTap}
+void main(){ vQ=position.xy; float v=8.5+seed.w*2.5; vec3 vel=vec3(wind.x,-v,wind.z); vec3 p=seed.xyz*bSize+vel*time;
+  ${o.follow ? 'vec3 c=cameraPosition-bSize*0.5; p=c+mod(p-c,bSize);' : 'p=bMin+mod(p,bSize);'}
+  vec3 dir=normalize(vel), toC=cameraPosition-p; float d=length(toC); vec3 side=normalize(cross(dir,toC/d)); float w=max(0.0022,pixel*d*0.6);
+  vec3 q=p+dir*(position.y*len)+side*position.x*w; vC=(lit(p)*gain+ambient)*(0.0022/w)*(0.5+seed.w); ${o.follow ? 'vC*=smoothstep(0.7,2.5,d)*3.0;' : ''}
+  vec4 mvPosition=viewMatrix*vec4(q,1.0); gl_Position=projectionMatrix*mvPosition;
+#include <fog_vertex>
+}`,
+  });
+  shareFog(m);
+  const mesh = new THREE.Mesh(g, m); mesh.frustumCulled = false; mesh.renderOrder = 1220; group.add(noHit(mesh));
+  const owned: { dispose(): void }[] = [g, m];
+  if (o.splashes) {
+    const sg = g.clone() as THREE.InstancedBufferGeometry; sg.instanceCount = Math.min(o.splashes, o.count);
+    const sm = new THREE.ShaderMaterial({
+      uniforms: u, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: true, fragmentShader: fragment.replace('a*=smoothstep(0.0,0.3,vQ.y)*smoothstep(1.0,0.7,vQ.y);', 'a=smoothstep(1.0,0.2,abs(abs(vQ.x)-vQ.y*0.8)*3.0)*(1.0-vQ.y);'),
+      vertexShader: /* glsl */ `
+#include <fog_pars_vertex>
+attribute vec4 seed; uniform float time,ambient,gain; uniform vec3 bMin,bSize; varying vec3 vC; varying vec2 vQ; ${fieldTap}
+float h(float n){ return fract(sin(n)*43758.5453); }
+void main(){ vQ=position.xy; float t=time*(3.0+seed.w)+seed.x*17.0, k=floor(t), f=t-k; vec3 p=vec3(bMin.x+h(k*1.31+seed.x*91.0)*bSize.x,0.004,bMin.z+h(k*2.17+seed.y*77.0)*bSize.z);
+  vec3 toC=normalize(cameraPosition-p); vec3 side=normalize(vec3(toC.z,0.0,-toC.x)); float sc=0.014+0.024*seed.z; vec3 q=p+side*position.x*sc*(0.4+f)+vec3(0.0,position.y*sc*1.5*sin(f*3.14),0.0);
+  vC=(lit(p+vec3(0.0,0.4,0.0))*gain*1.1+ambient)*(1.0-f);
+  vec4 mvPosition=viewMatrix*vec4(q,1.0); gl_Position=projectionMatrix*mvPosition;
+#include <fog_vertex>
+}`,
+    });
+    shareFog(sm);
+    const sp = new THREE.Mesh(sg, sm); sp.frustumCulled = false; sp.renderOrder = 1190; group.add(noHit(sp)); owned.push(sg, sm);
+  }
+  group.name = 'rain';
+  return { object: group, update(camera) { u.pixel.value = (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) / Math.max(innerHeight, 1); if (o.follow) mesh.visible = camera.fov > 14; }, dispose() { owned.forEach((d) => d.dispose()); } };
 }

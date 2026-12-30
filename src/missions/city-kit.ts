@@ -262,7 +262,7 @@ export function glowMaterial(gain: number): THREE.MeshBasicMaterial {
 }
 
 /** Soft additive light pools on the ground and halos around lamps */
-export function lightPools(points: { x: number; y: number; z: number; r: number; color: RGB }[]): THREE.InstancedMesh {
+export function lightPools(points: { x: number; y: number; z: number; r: number; rz?: number; color: RGB }[]): THREE.InstancedMesh {
   const g = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
   const m = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
@@ -272,7 +272,7 @@ export function lightPools(points: { x: number; y: number; z: number; r: number;
   const mesh = new THREE.InstancedMesh(g, m, points.length);
   mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(points.length * 3), 3);
   const o = new THREE.Object3D();
-  points.forEach((p, i) => { o.position.set(p.x, p.y, p.z); o.scale.set(p.r, 1, p.r); o.updateMatrix(); mesh.setMatrixAt(i, o.matrix); mesh.setColorAt(i, new THREE.Color(...p.color)); });
+  points.forEach((p, i) => { o.position.set(p.x, p.y, p.z); o.scale.set(p.r, 1, p.rz ?? p.r); o.updateMatrix(); mesh.setMatrixAt(i, o.matrix); mesh.setColorAt(i, new THREE.Color(...p.color)); });
   mesh.userData.noCollide = true; mesh.userData.bulletproof = false; mesh.castShadow = false; mesh.computeBoundingSphere(); mesh.renderOrder = 5;
   return mesh;
 }
@@ -399,7 +399,7 @@ function dormer(b: Batch, x: number, y: number, z: number, w: number, h: number,
 
 function roofs(b: Batch, o: HouseOptions, kind: string, H: number, r: () => number, detail: number, base: RGB, wall: string, lit: number): void {
   const w = o.w, d = o.d, e = 0.45, X = w / 2, Z = d / 2, key = o.roofKey ?? (r() < 0.72 ? 'tiles' : 'slate');
-  const tile: RGB = key === 'tiles' ? mul([1.15 + r() * 0.3, 1.1 + r() * 0.3, 1.05 + r() * 0.3], 0.75 + r() * 0.45) : mul([1, 1, 1.05], 0.8 + r() * 0.5);
+  const age = r(), tile: RGB = key === 'tiles' ? mul([1.15 - age * 0.25, 1.35 + age * 0.55, 1.5 + age * 1.6], 0.75 + r() * 0.6) : mul([1, 1, 1.05], 0.8 + r() * 0.5);
   const lamp = (): number => (r() < lit * 0.8 ? 0.5 + r() * 0.6 : 0);
   if (kind === 'none') return;
   if (kind === 'flat') {

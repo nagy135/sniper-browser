@@ -6,7 +6,7 @@ import { patchSurface } from './materials';
 export interface GrassOptions {
   area: { x: number; z: number; radius: number; inner?: number } | { x: number; z: number; width: number; depth: number };
   ground: (x: number, z: number) => number;
-  /** Tufts per square metre (default 9). Each tuft has 7–9 blades. */
+  /** Tufts per square metre (default 14). Each tuft has 7–9 blades. */
   density?: number;
   /** Blade length range in metres */
   height?: [number, number];
@@ -41,7 +41,7 @@ function tuft(blades: number, segments: number, seeds: number, seed: number): TH
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('blade', new THREE.Float32BufferAttribute(d, 4)); g.setAttribute('normal', new THREE.Float32BufferAttribute(p.map((_, k) => (k % 3 === 1 ? 1 : 0)), 3)); g.setIndex(i); return g;
 }
 export async function createGrass(o: GrassOptions): Promise<WorldPart & { object: THREE.Group; count: number }> {
-  const q = kit.quality, density = (o.density ?? 9) * (q === 'low' ? 0.4 : q === 'medium' ? 0.7 : 1), [h0, h1] = o.height ?? [0.18, 0.45], r = rng(o.seed ?? 5), a = o.area;
+  const q = kit.quality, density = (o.density ?? 14) * (q === 'low' ? 0.4 : q === 'medium' ? 0.7 : 1), [h0, h1] = o.height ?? [0.18, 0.45], r = rng(o.seed ?? 5), a = o.area;
   const half: [number, number] = 'radius' in a ? [a.radius, a.radius] : [a.width / 2, a.depth / 2], cell = Math.max(5, Math.min(14, Math.max(...half) / 4)), group = new THREE.Group(); group.name = 'grass';
   const geos = [tuft(8, 4, o.seeds ?? 0, 3), tuft(7, 2, o.seeds ?? 0, 3)], step = 1 / Math.sqrt(density);
   const material = new THREE.MeshStandardMaterial({ roughness: 0.62, metalness: 0, side: THREE.DoubleSide }); material.name = 'grass';
@@ -66,12 +66,13 @@ export async function createGrass(o: GrassOptions): Promise<WorldPart & { object
       vG=vec4(t,mod(blade.w,2.0),rnd,H); vGT=step(1.5,blade.w); }`,
     fragmentPars: 'varying vec4 vG; varying float vGT; uniform vec3 gA,gB,gD; uniform float gDry;',
     fragment: /* glsl */ `{ float pat=kFbm(kPos.xz*0.35); float dry=smoothstep(1.0-gDry*1.15,1.12-gDry*0.9,vG.y*0.55+pat*0.75+vG.z*0.12); vec3 c=mix(gA,gB,smoothstep(0.05,0.95,vG.x)*(0.65+0.5*vG.y)); c=mix(c,gD*(0.75+0.4*vG.x),dry); c*=0.78+0.5*kFbm(kPos.xz*1.9+7.0); c=mix(c,gD*1.05,vGT*smoothstep(0.7,0.85,vG.x));
-      c*=mix(0.28,1.0,smoothstep(0.0,0.55,vG.x)); diffuseColor.rgb=c; }`,
+      c*=mix(0.45,1.0,smoothstep(0.0,0.5,vG.x)); diffuseColor.rgb=c; }`,
     normalCode: 'normal=normalize(vNormal);',
     lightCode: /* glsl */ `
       #if NUM_DIR_LIGHTS > 0
       { float bk=max(dot(geometryViewDir,-directLight.direction),0.0); reflectedLight.directDiffuse+=directLight.color*diffuseColor.rgb*vec3(1.2,1.15,0.5)*RECIPROCAL_PI*(0.18+1.1*bk*bk*bk*bk)*smoothstep(0.1,0.8,vG.x); reflectedLight.directSpecular*=smoothstep(0.2,0.8,vG.x)*0.6; }
-      #endif`,
+      #endif
+      reflectedLight.indirectSpecular*=0.25;`,
   });
   const cells = new Map<string, number[]>(); let count = 0;
   for (let z = -half[1]; z < half[1]; z += step) for (let x = -half[0]; x < half[0]; x += step) {

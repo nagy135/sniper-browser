@@ -7,10 +7,12 @@ import { Batch, surfaceMaterial } from './m01-build';
 export const ROAD: [number, number][] = [[420, -330], [260, -262], [150, -226], [80, -213], [24, -211], [-20, -216], [-60, -232]];
 const HEAPS: [number, number, number, number][] = [[41, -268, 8.5, 13], [58, -258, 6, 10], [-62, -205, 5.5, 10], [-74, -218, 7, 12], [68, -232, 3.2, 6.5], [-52, -180, 2.6, 6]];
 
+/** Hollows that hold water: x, z, radius */
+const POOLS: [number, number, number][] = [[-17, -206, 5.5], [8, -204.5, 4.6], [30, -221, 5], [-31, -224, 6], [13, -236, 4], [-5, -238.5, 3.2], [-13, -198, 4], [40, -205, 6], [22, -199, 3.4]];
 const SHELF = 26;
 /** Signed distance outside the pit floor, positive in the rock */
 function outside(x: number, z: number): number {
-  const north = -z - 288 - 10 * Math.sin(x * 0.03);
+  const north = -z - 274 - 0.4 * (x + 40) - 9 * Math.sin(x * 0.03);
   const west = -x - 88 - 8 * Math.sin(z * 0.035);
   // The north wall fades out towards the open eastern side
   const n = north - Math.max(0, x - 62) * 1.25;
@@ -19,46 +21,64 @@ function outside(x: number, z: number): number {
 
 export function quarryHeight(x: number, z: number): number {
   const rough = fbm(x, z, 46, 4);
-  // plateau and distance
   const far = Math.hypot(x, z + 200);
-  const bearing = Math.atan2(x, -(z + 200)); // 0 north, + east
-  const open = smooth(0.35, 0.8, bearing) * (1 - smooth(2.1, 2.7, bearing)); // low towards the sunrise
-  const hills = ridged(x + 310, z - 120, 900) * lerp(330, 85, open) * smooth(420, 1500, far) + fbm(x, z, 260) * lerp(13, 6, open) * smooth(240, 480, far);
+  let hills = 0;
+  if (far > 240) {
+    const bearing = Math.atan2(x, -(z + 200)); // 0 north, + east
+    const open = smooth(0.35, 0.8, bearing) * (1 - smooth(2.1, 2.7, bearing)); // low towards the sunrise
+    hills = fbm(x, z, 260) * lerp(13, 6, open) * smooth(240, 480, far);
+    if (far > 420) hills += ridged(x + 310, z - 120, 900) * lerp(330, 85, open) * smooth(420, 1500, far);
+  }
 
   // terraces
-  const d = outside(x, z) + rough * 7 + fbm(x, z, 11, 3) * 1.7;
-  const bench = 13;
-  const k = d / bench;
-  const level = Math.min(Math.floor(k), 3);
-  const f = k - level;
-  const rise = level < 0 ? 0 : (level + smooth(0, 0.24, f)) * 11 + clamp01(f) * 0.7;
-  const wall = d <= 0 ? 0 : rise;
-
-  // pit floor with ruts, faintly sloping
-  let h = fbm(x, z, 38, 3) * 0.35 + fbm(x, z, 7, 2) * 0.07;
-  const road = pathDistance(ROAD, x, z);
-  h = pad(h, x, z, { x: -4, z: -224, w: 96, d: 62, level: 0, feather: 26 }) + fbm(x, z, 5, 2) * 0.05;
-  const rut = Math.min(Math.abs(road - 1.05), 1);
-  h -= 0.09 * (1 - smooth(0.1, 0.42, rut)) * (1 - smooth(1.4, 2.2, road)) * (0.5 + noise2(x * 0.2, z * 0.2));
-  for (const [hx, hz, height, radius] of HEAPS) {
-    const r = Math.hypot(x - hx, z - hz) + fbm(x, z, 4, 3) * 0.8;
-    h = Math.max(h, height * (1 - r / radius) - 0.25 * smooth(0, 1, 1 - r / 2) + fbm(x, z, 2.2, 2) * 0.12);
+  let wall = 0;
+  const edge = outside(x, z);
+  if (edge > -22) {
+    const d = edge + rough * 9 + fbm(x, z, 95, 2) * 9 + fbm(x, z, 11, 3) * 2.2;
+    const k = d / 13, level = Math.min(Math.floor(k), 3), f = k - level;
+    if (d > 0) wall = (level + smooth(0, 0.24, f)) * 11 + clamp01(f) * 0.7;
   }
-  h += wall;
 
   // shooter's hill to the south: talus foot, scrub slope, cliff, shelf
   const s = z + rough * 9 - Math.max(0, Math.abs(x) - 30) * 0.1;
-  let hill = smooth(-150, -14, s) * 13 + smooth(-90, -20, s) * fbm(x, z, 18, 4) * 2.2;
-  const lip = -2.7 + Math.sin(x * 0.7) * 0.5 + fbm(x, z, 5, 3) * 0.9 + Math.max(0, Math.abs(x) - 5) * 0.12;
-  hill = lerp(hill, SHELF, smooth(lip - 5.2, lip, z)) + smooth(6, 60, z) * (6 + fbm(x, z, 60) * 6);
-  // the shelf tips gently towards the edge
-  hill -= smooth(1.5, -2.6, z) * 0.16 * (1 - smooth(4, 14, Math.abs(x)));
-  hill += (fbm(x, z, 3.2, 3) * 0.07) * smooth(-3, 0, z);
-  const east = 1 - smooth(110, 240, x) * 0.75;
-  h = Math.max(h, hill * east * smooth(-168, -140, s));
-  return h + hills;
+  const slope = smooth(-168, -140, s);
+  let hill = 0;
+  if (slope > 0) {
+    hill = smooth(-150, -14, s) * 13 + smooth(-90, -20, s) * fbm(x, z, 18, 4) * 2.2;
+    if (z > -14) {
+      const lip = -2.7 + Math.sin(x * 0.7) * 0.5 + fbm(x, z, 5, 3) * 0.9 + Math.max(0, Math.abs(x) - 5) * 0.12;
+      hill = lerp(hill, SHELF, smooth(lip - 5.2, lip, z)) + smooth(6, 60, z) * (6 + fbm(x, z, 60) * 6);
+      hill -= smooth(1.2, -2.8, z) * 0.5 * (1 - smooth(4, 14, Math.abs(x))); // the shelf tips towards the edge
+      hill += fbm(x, z, 3.2, 3) * 0.07 * smooth(-3, 0, z);
+    }
+    hill *= (1 - smooth(110, 240, x) * 0.75) * slope;
+    if (slope >= 1) return Math.max(wall, hill) + hills;
+  }
+
+  // pit floor: ruts, hollows that hold water, spoil heaps
+  let h = fbm(x, z, 38, 3) * 0.35 + fbm(x, z, 7, 2) * 0.07;
+  if (Math.abs(x + 4) < 160 && z < -120 && z > -330) {
+    h = pad(h, x, z, { x: -4, z: -224, w: 96, d: 62, level: 0, feather: 26 }) + fbm(x, z, 5, 2) * 0.06;
+    const road = pathDistance(ROAD, x, z);
+    if (road < 2.2) h -= 0.075 * (1 - smooth(0.1, 0.42, Math.abs(road - 1.05))) * (1 - smooth(1.4, 2.2, road)) * (0.15 + noise2(x * 0.13, z * 0.13));
+    for (const [px, pz, radius] of POOLS) {
+      const r = Math.hypot(x - px, (z - pz) * 1.5) / radius;
+      if (r < 1.6) h -= 0.17 * (1 - smooth(0.25, 1, r + fbm(x, z, 5, 3) * 0.75));
+    }
+    for (const [hx, hz, height, radius] of HEAPS) {
+      const reach = Math.hypot(x - hx, z - hz);
+      if (reach > radius + 2) continue;
+      const r = reach + fbm(x, z, 4, 3) * 0.8;
+      h = Math.max(h, height * (1 - r / radius) - 0.25 * smooth(0, 1, 1 - r / 2) + fbm(x, z, 2.2, 2) * 0.12);
+    }
+  }
+  h += wall;
+  return (slope > 0 ? Math.max(h, hill) : h) + hills;
 }
 
+/** 1 on the spoil heaps, for the gravel layer */
+export const onHeap = (x: number, z: number): number => Math.max(...HEAPS.map(([hx, hz, , r]) => 1 - smooth(r * 0.92, r * 1.12, Math.hypot(x - hx, z - hz))));
+export const WATER_LEVEL = -0.055;
 export const onRoad = (x: number, z: number): number => 1 - smooth(2.6, 5.5, pathDistance(ROAD, x, z) + fbm(x, z, 6, 2) * 1.4);
 /** The levelled, driven-on part of the pit */
 export const inYard = (x: number, z: number): number => (1 - smooth(-14, 2, outside(x, z) + fbm(x, z, 14, 3) * 8)) * smooth(-150, -168, z + fbm(x, z, 24, 3) * 14) * (1 - smooth(80, 130, x));
@@ -66,7 +86,7 @@ export const inYard = (x: number, z: number): number => (1 - smooth(-14, 2, outs
 /** Everything built: static group, lamp position, spots used by the script. */
 export async function buildWorks(ground: (x: number, z: number) => number) {
   const [cladding, rust, concrete, floor, planks, steelRust] = await Promise.all([
-    surfaceMaterial(['corrugated_rusty', 'corrugated'], { tint: '#b9b4a6', streaks: 0.75, grime: { base: 0, height: 3, strength: 0.5 }, metalness: 0.25 }),
+    surfaceMaterial(['corrugated'], { tint: '#c4c6b8', streaks: 0.75, grime: { base: 0, height: 3, strength: 0.5 }, metalness: 0.25 }),
     surfaceMaterial(['metal_rust'], { tint: '#8d7564', metalness: 0.35 }),
     surfaceMaterial(['concrete_dirty', 'concrete'], { tint: '#b7b2a8', streaks: 0.6, grime: { base: 0, height: 1.6, strength: 0.7 } }),
     surfaceMaterial(['concrete_floor'], { tint: '#c9c2b6' }),

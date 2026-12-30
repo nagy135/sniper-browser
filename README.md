@@ -1,0 +1,65 @@
+# sniper-browser-elite
+
+**COLD BORE** is a realistic sniper game that runs in the browser. Eight missions, one target each. You watch, identify,
+read the wind, hold your breath and take the shot. Hitting anyone else fails the mission.
+
+## Play
+
+```sh
+npm install
+npm run dev        # http://localhost:5199
+```
+
+For the optimised version run `npm run build`, then `npm run preview` (http://localhost:5198).
+
+You need a desktop browser with WebGL2, a mouse and a keyboard. Headphones help. It is developed and tested in Chrome on
+an Apple Silicon Mac.
+
+## Controls
+
+| Input | Action |
+|---|---|
+| Mouse | Aim |
+| Right mouse | Scope |
+| Left mouse | Fire |
+| Wheel | Zoom |
+| Shift | Hold breath |
+| C, Z | Crouch, lie prone |
+| W A S D | Move inside the hide |
+| Q, E | Lean |
+| R | Reload |
+| B | Binoculars |
+| F | Measure the range |
+| Arrow keys | Elevation and windage turrets, Backspace returns them to zero |
+| Tab | Briefing |
+| Esc | Pause |
+
+## Missions
+
+| # | Name | Place | What makes it different |
+|---|---|---|---|
+| 1 | First Light | Quarry at dawn | Learn stance, breath and zoom |
+| 2 | Last Toast | Rooftop party at dusk | Work out which guest is the target |
+| 3 | Whiteout | Snowbound mountain checkpoint | Gusts and snow that hides the target |
+| 4 | Dead Freight | Container port, night rain | Fire while thunder or a horn covers the sound |
+| 5 | Long Grass | Farm at golden hour | A patrol walks past your hide |
+| 6 | Glasshouse | Office towers, blue hour | Shoot through glass in a short window |
+| 7 | Slack Water | Lake pier | Lead a target on a moving boat |
+| 8 | The Long One | Desert fort at noon | More than a kilometre, about two seconds of flight |
+
+## Development
+
+```sh
+npm test           # ballistics and shot resolution
+npm run typecheck
+node tools/playtest.mjs m01      # loads a mission in Chrome, checks shots and frame cost
+node tools/stills.mjs            # renders the mission pictures from the game
+```
+
+Open a mission directly with `/?mission=m01`. `/?mission=range` is a firing range for testing.
+
+- [docs/DESIGN.md](docs/DESIGN.md): design pillars and code layout
+- [docs/MISSIONS.md](docs/MISSIONS.md): how to build a mission
+- [docs/CREDITS.md](docs/CREDITS.md): sources and licences of the assets
+
+All people, places and organisations in the game are fictional.

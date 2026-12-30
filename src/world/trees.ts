@@ -1,38 +1,14 @@
 /** The kit's own trees: real branch scans rendered to cards, assembled on generated trunks. About 9k / 2.5k / 700 triangles plus a baked impostor. */
 import * as THREE from 'three';
 import { kit, lerp, rng, type Rng } from './core';
-import { loadTexture, loadTextureSet } from './loaders';
-import { patchSurface, type SurfaceOptions } from './materials';
+import { loadTexture } from './loaders';
+import { foliageOptions } from './foliage';
+import { patchSurface } from './materials';
 import type { ScatterPrimitive, ScatterSource } from './scatter';
 
 export const TREE_KEYS = ['fir_a', 'fir_b', 'fir_young', 'pine_a', 'pine_b', 'pine_young', 'oak_a', 'oak_b', 'birch_a', 'poplar_a', 'bush_a', 'dead_a'] as const;
 /** fir_* spruce shape, pine_* tall bare trunk with a high crown, oak/birch/poplar broadleaf, bush_a hedge shrub, dead_a bare branches */
 export type TreeKey = (typeof TREE_KEYS)[number];
-
-/** Wind sway, leaf flutter, soft crown normals and light shining through leaves. `height` = metres over which the sway builds up. */
-export function foliageOptions(height: number, leaves = true, extra: SurfaceOptions = {}): SurfaceOptions {
-  return {
-    macro: 0, key: `foliage${leaves ? 1 : 0}`, uniforms: { fH: { value: height } }, vertexPars: 'uniform float fH; varying float vFTint;',
-    vertexBegin: /* glsl */ `{ vec3 wl=kitWind; vec2 ip=vec2(0.0);
-      #ifdef USE_INSTANCING
-        mat3 im=mat3(instanceMatrix); wl=transpose(im)*kitWind/max(dot(im[0],im[0]),1e-4); ip=instanceMatrix[3].xz;
-      #endif
-      vFTint=fract(sin(dot(ip,vec2(12.9898,78.233)))*43758.5453);
-      float sp=length(kitWind), ph=ip.x*0.13+ip.y*0.17; float b=pow(clamp(transformed.y/fH,0.0,1.5),1.7);
-      float g=0.55+0.45*sin(kitTime*(0.9+vFTint*0.5)-ph*1.7)+0.18*sin(kitTime*2.3+ph*5.0);
-      transformed+=wl*b*g*0.0045*fH*min(1.0,6.0/max(sp,0.1)); transformed.y-=b*g*sp*0.0006*fH;
-      ${leaves ? 'float fl=sin(kitTime*(5.0+vFTint*2.0)+dot(position,vec3(2.1,3.7,2.9)))*sin(kitTime*3.1+position.y*2.0+position.x*3.0); transformed+=normal*fl*0.006*min(sp,9.0)*clamp(length(position.xz),0.1,1.5);' : ''} }`,
-    fragmentPars: 'varying float vFTint;',
-    fragment: leaves ? 'diffuseColor.rgb*=mix(vec3(0.80,0.86,0.82),vec3(1.16,1.08,0.92),vFTint)*(0.86+0.28*kFbm(kPos.xy*0.7+kPos.z*0.5));' : '',
-    normalCode: leaves ? 'normal=normalize(mix(normalize(vNormal),normal*(gl_FrontFacing?1.0:-1.0),0.3));' : '',
-    lightCode: leaves ? /* glsl */ `
-      #if NUM_DIR_LIGHTS > 0
-      { float bk=max(dot(geometryViewDir,-directLight.direction),0.0); float wrap=clamp(0.45-dot(normal,directLight.direction)*0.6,0.0,1.0);
-        reflectedLight.directDiffuse+=directLight.color*diffuseColor.rgb*vec3(1.15,1.12,0.55)*RECIPROCAL_PI*wrap*(0.28+0.9*bk*bk*bk); }
-      #endif` : '',
-    ...extra,
-  };
-}
 
 class Builder {
   p: number[] = []; n: number[] = []; u: number[] = []; c: number[] = []; i: number[] = [];
@@ -116,18 +92,22 @@ function broadleaf(seed: number, o: Broad): Spec {
 const SPECS: Record<TreeKey, () => { spec: Spec; card: string | null; bark: string; leafTint: string }> = {
   fir_a: () => ({ spec: conifer(11, 21, 'fir'), card: 'fir', bark: 'fir', leafTint: '#c9d2c4' }), fir_b: () => ({ spec: conifer(29, 15.5, 'fir'), card: 'fir', bark: 'fir', leafTint: '#d2d6c0' }), fir_young: () => ({ spec: conifer(41, 5.2, 'fir'), card: 'fir', bark: 'fir', leafTint: '#dfe6cf' }),
   pine_a: () => ({ spec: conifer(7, 22, 'pine'), card: 'pine', bark: 'pine', leafTint: '#cfd3bd' }), pine_b: () => ({ spec: conifer(19, 16, 'pine'), card: 'pine', bark: 'pine', leafTint: '#d6d6bd' }), pine_young: () => ({ spec: conifer(23, 4.4, 'fir'), card: 'pine', bark: 'pine', leafTint: '#dfe0c6' }),
-  oak_a: () => ({ spec: broadleaf(5, { height: 13, trunk: 0.35, spread: 5.4, crownFrom: 0.38, radius: 0.36, card: 1.5, leaves: 5, upright: 0.25 }), card: 'leaf', bark: 'fir', leafTint: '#c3cba0' }), oak_b: () => ({ spec: broadleaf(17, { height: 10, trunk: 0.35, spread: 4.4, crownFrom: 0.34, radius: 0.27, card: 1.4, leaves: 5, upright: 0.3 }), card: 'leaf', bark: 'fir', leafTint: '#d0d09a' }),
-  birch_a: () => ({ spec: broadleaf(31, { height: 14, trunk: 0.4, spread: 3, crownFrom: 0.36, radius: 0.14, card: 1.05, leaves: 4, upright: 0.75 }), card: 'leaf', bark: 'birch', leafTint: '#dfe2a0' }), poplar_a: () => ({ spec: broadleaf(37, { height: 19, trunk: 0.2, spread: 3.2, crownFrom: 0.14, radius: 0.26, card: 1.25, leaves: 5, upright: 1.35 }), card: 'leaf', bark: 'fir', leafTint: '#b9c692' }),
-  bush_a: () => ({ spec: broadleaf(43, { height: 2.4, trunk: 0.1, spread: 1.25, crownFrom: 0.05, radius: 0.04, card: 0.62, leaves: 4, upright: 0.4 }), card: 'leaf', bark: 'fir', leafTint: '#c0c795' }), dead_a: () => ({ spec: broadleaf(47, { height: 9, trunk: 0.3, spread: 3.6, crownFrom: 0.35, radius: 0.2, card: 1, leaves: 0, upright: 0.6, bare: true }), card: null, bark: 'fir', leafTint: '#ffffff' }),
+  oak_a: () => ({ spec: broadleaf(5, { height: 13, trunk: 0.35, spread: 5.4, crownFrom: 0.38, radius: 0.36, card: 1.25, leaves: 10, upright: 0.25 }), card: 'leaf', bark: 'fir', leafTint: '#c3cba0' }), oak_b: () => ({ spec: broadleaf(17, { height: 10, trunk: 0.35, spread: 4.4, crownFrom: 0.34, radius: 0.27, card: 1.15, leaves: 9, upright: 0.3 }), card: 'leaf', bark: 'fir', leafTint: '#d0d09a' }),
+  birch_a: () => ({ spec: broadleaf(31, { height: 14, trunk: 0.4, spread: 3, crownFrom: 0.36, radius: 0.14, card: 0.85, leaves: 7, upright: 0.75 }), card: 'leaf', bark: 'birch', leafTint: '#dfe2a0' }), poplar_a: () => ({ spec: broadleaf(37, { height: 19, trunk: 0.2, spread: 3.2, crownFrom: 0.14, radius: 0.26, card: 1.0, leaves: 8, upright: 1.35 }), card: 'leaf', bark: 'fir', leafTint: '#b9c692' }),
+  bush_a: () => ({ spec: broadleaf(43, { height: 2.4, trunk: 0.1, spread: 1.25, crownFrom: 0.05, radius: 0.04, card: 0.5, leaves: 6, upright: 0.4 }), card: 'leaf', bark: 'fir', leafTint: '#c0c795' }), dead_a: () => ({ spec: broadleaf(47, { height: 9, trunk: 0.3, spread: 3.6, crownFrom: 0.35, radius: 0.2, card: 1, leaves: 0, upright: 0.6, bare: true }), card: null, bark: 'fir', leafTint: '#ffffff' }),
 };
+const BARK_PARS = /* glsl */ `varying float vFTint; varying float vBarkH;
+float barkR(vec2 p){ p.x+=0.35*kNoise(p*vec2(0.6,1.7)); float a=abs(kNoise(p*vec2(1.0,0.22))*2.0-1.0), b=abs(kNoise(p*vec2(2.3,0.7)+7.3)*2.0-1.0); return smoothstep(0.02,0.42,a)*0.65+smoothstep(0.0,0.5,b)*0.35; }
+float barkF(vec3 p,vec3 n){ vec2 w=pow(abs(n.xz),vec2(4.0))+1e-3; return (barkR(vec2(p.z,p.y)*26.0)*w.x+barkR(vec2(p.x,p.y)*26.0+3.1)*w.y)/(w.x+w.y); }`;
+const BARK_NORMAL = /* glsl */ `{ vec3 bx=dFdx(vViewPosition), by=dFdy(vViewPosition); float px=max(length(bx),length(by)); float hx=dFdx(bkF), hy=dFdy(bkF); vec3 r1=cross(by,normal), r2=cross(normal,bx); float dt=dot(bx,r1); normal=normalize(abs(dt)*normal-sign(dt)*(hx*r1+hy*r2)*(-0.012)*smoothstep(0.02,0.004,px)); }`;
 const barks = new Map<string, Promise<THREE.MeshStandardMaterial>>(), leaves = new Map<string, Promise<THREE.MeshStandardMaterial>>();
+function barkOptions(H: number, extra: Parameters<typeof foliageOptions>[2]) { const o = foliageOptions(H, false, extra); if (o.vertexPars?.includes('vBarkH')) o.vertexBegin = `vBarkH=position.y/fH;${o.vertexBegin}`; return o; }
 const memo = <T,>(m: Map<string, Promise<T>>, k: string, f: () => Promise<T>) => { let p = m.get(k); if (!p) m.set(k, (p = f())); return p; };
 export async function buildTree(key: TreeKey): Promise<ScatterSource> {
   const s = SPECS[key](), H = s.spec.height;
-  const bark = await memo(barks, `${s.bark}|${H}`, async () => { const u = `${kit.base}/textures/bark_${s.bark === 'birch' ? 'fir' : s.bark}`; const [map, normalMap] = await Promise.all([loadTexture(`${u}_d.webp`, true), loadTexture(`${u}_n.webp`, false)]); const m = new THREE.MeshStandardMaterial({ map, normalMap, roughness: 0.95, vertexColors: true, color: s.bark === 'birch' ? '#ffffff' : '#c8c0b8' }); return patchSurface(m, foliageOptions(H, false, s.bark === 'birch' ? { key: 'birch', fragment: 'diffuseColor.rgb=mix(vec3(0.62,0.6,0.55),vec3(0.05,0.045,0.04),smoothstep(0.52,0.62,kNoise(vec2(kPos.x*3.0+kPos.z*3.0,kPos.y*11.0))*0.6+kNoise(kPos.xy*vec2(6.0,2.0))*0.45));' } : {})); });
+  const bark = await memo(barks, `${s.bark}|${H}`, async () => { const u = `${kit.base}/textures/bark_${s.bark === 'birch' ? 'fir' : s.bark}`; const [map, normalMap] = await Promise.all([loadTexture(`${u}_d.webp`, true), loadTexture(`${u}_n.webp`, false)]); const m = new THREE.MeshStandardMaterial({ map, normalMap, roughness: 0.95, vertexColors: true, color: s.bark === 'birch' ? '#ffffff' : '#dccbb8' }); return patchSurface(m, barkOptions(H, s.bark === 'birch' ? { key: 'birch', fragment: 'diffuseColor.rgb=mix(vec3(0.62,0.6,0.55),vec3(0.05,0.045,0.04),smoothstep(0.52,0.62,kNoise(vec2(kPos.x*3.0+kPos.z*3.0,kPos.y*11.0))*0.6+kNoise(kPos.xy*vec2(6.0,2.0))*0.45));' } : { key: `bark-${s.bark}`, fragmentPars: BARK_PARS, fragment: `float bkF=barkF(kPos,normalize(kNor)); diffuseColor.rgb*=mix(0.3,1.75,bkF)*(0.8+0.5*kNoise(kPos.xz*3.0+kPos.y*0.8));${s.bark === 'pine' ? ' diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.30,0.135,0.055)*(0.55+0.6*bkF),smoothstep(0.35,0.62,vBarkH)*0.75);' : ''}`, vertexPars: 'uniform float fH; varying float vFTint; varying float vBarkH;', normalCode: BARK_NORMAL })); });
   const leaf = s.card ? await memo(leaves, `${s.card}|${H}|${s.leafTint}`, async () => { const u = `${kit.base}/textures/card_${s.card}`; const [map, normalMap] = await Promise.all([loadTexture(`${u}_d.webp`, true), loadTexture(`${u}_n.webp`, false)]); map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping; const m = new THREE.MeshStandardMaterial({ map, normalMap, roughness: 0.72, alphaTest: 0.38, side: THREE.DoubleSide, vertexColors: true, color: s.leafTint }); m.name = `leaf:${s.card}`; return patchSurface(m, foliageOptions(H, true)); }) : null;
   const lods = s.spec.lods.map((l) => [{ geometry: l.wood, material: bark }, ...(l.leaf && leaf ? [{ geometry: l.leaf, material: leaf }] : [])] as ScatterPrimitive[]);
   const box = new THREE.Box3(); for (const p of lods[0]) box.union(p.geometry.boundingBox!);
   return { key, surface: 'foliage', size: box.getSize(new THREE.Vector3()), lods, switchAt: [0.55, 0.2, 0.075], trunk: { radius: s.spec.radius, height: H * 0.7 } };
 }
-void loadTextureSet;

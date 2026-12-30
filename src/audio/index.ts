@@ -13,6 +13,8 @@ export interface GameAudio extends AudioSystem {
   setSpace(space: Space): void;
   /** Fade out every voice, loop and bed, e.g. when leaving a mission. Handles become inert. */
   stopAll(fadeSeconds?: number): void;
+  /** Silence the world while a menu is open. Interface sounds stay audible. */
+  setPaused(paused: boolean): void;
   /** Resolves once the frequently used one-shots are decoded. */
   readonly ready: Promise<void>;
   /** 'idle' until the first user gesture */
@@ -60,7 +62,7 @@ const DEF: Record<OneShot, Def> = {
   'breath-in': { gain: 0.09, bus: 'heart', vary: 0.04, prio: 5, max: 2 },
   'breath-out': { gain: 0.1, bus: 'heart', vary: 0.04, prio: 5, max: 2 },
   'breath-gasp': { gain: 0.2, bus: 'heart', vary: 0.03, prio: 7, max: 1 },
-  heartbeat: { gain: 0.42, bus: 'heart', vary: 0.015, prio: 6, max: 3 },
+  heartbeat: { gain: 0.2, bus: 'heart', vary: 0.015, prio: 6, max: 3 },
   cloth: { gain: 0.09, bus: 'self', vary: 0.1, prio: 2, max: 3 },
   footstep: { gain: 0.14, bus: 'self', vary: 0.07, prio: 3, ref: 2.5, max: 10 },
   crawl: { gain: 0.13, bus: 'self', vary: 0.08, prio: 3, max: 2 },
@@ -70,13 +72,13 @@ const DEF: Record<OneShot, Def> = {
   impact: { gain: 0.95, vary: 0.08, ref: 45, roll: 0.75, send: 0.3, prio: 8 },
   'glass-break': { gain: 0.9, vary: 0.04, ref: 45, roll: 0.75, send: 0.25, prio: 7 },
   'bullet-crack': { gain: 0.6, vary: 0.05, ref: 6, send: 0.3, prio: 8 },
-  'bullet-fly': { gain: 0.5, bus: 'ui', prio: 9, max: 1 },
+  'bullet-fly': { gain: 0.38, bus: 'ui', prio: 9, max: 1 },
   'body-fall': { gain: 0.8, vary: 0.05, ref: 30, roll: 0.8, send: 0.15, prio: 7 },
-  thunder: { gain: 0.85, vary: 0.06, ref: 900, roll: 0.6, prio: 9, max: 3 },
-  'ship-horn': { gain: 0.8, ref: 220, roll: 0.6, prio: 9, max: 2 },
+  thunder: { gain: 0.7, vary: 0.06, ref: 900, roll: 0.6, prio: 9, max: 3 },
+  'ship-horn': { gain: 0.62, ref: 220, roll: 0.6, prio: 9, max: 2 },
   'dog-bark': { gain: 0.5, vary: 0.05, ref: 25, roll: 0.8, send: 0.35, prio: 4 },
-  alarm: { gain: 0.42, ref: 70, roll: 0.7, send: 0.3, prio: 7, max: 1 },
-  'crowd-panic': { gain: 0.75, ref: 60, roll: 0.7, send: 0.2, prio: 7, max: 1 },
+  alarm: { gain: 0.3, ref: 70, roll: 0.7, send: 0.3, prio: 7, max: 1 },
+  'crowd-panic': { gain: 0.42, ref: 60, roll: 0.7, send: 0.2, prio: 7, max: 1 },
   'ui-hover': { gain: 0.035, bus: 'ui', max: 2, prio: 1 },
   'ui-click': { gain: 0.09, bus: 'ui', max: 3, prio: 4 },
   'ui-confirm': { gain: 0.16, bus: 'ui', max: 2, prio: 4 },
@@ -91,12 +93,12 @@ const CASING: Record<SurfaceKind, string> = { dirt: 'soft', grass: 'soft', sand:
 
 const LOOPS: Record<LoopName, { gain: number; ref: number; roll: number; near: number; fall: number; floor: number }> = {
   engine: { gain: 0.4, ref: 14, roll: 0.9, near: 9000, fall: 260, floor: 420 },
-  generator: { gain: 0.36, ref: 12, roll: 0.9, near: 9000, fall: 260, floor: 420 },
+  generator: { gain: 0.6, ref: 12, roll: 0.9, near: 9000, fall: 260, floor: 420 },
   train: { gain: 0.95, ref: 45, roll: 0.75, near: 12000, fall: 320, floor: 420 },
   'music-party': { gain: 0.75, ref: 45, roll: 0.8, near: 7000, fall: 130, floor: 230 },
-  crane: { gain: 0.32, ref: 28, roll: 0.85, near: 9000, fall: 300, floor: 500 },
+  crane: { gain: 0.17, ref: 28, roll: 0.85, near: 9000, fall: 300, floor: 500 },
   boat: { gain: 0.55, ref: 28, roll: 0.8, near: 9000, fall: 320, floor: 480 },
-  helicopter: { gain: 0.95, ref: 70, roll: 0.7, near: 10000, fall: 420, floor: 300 },
+  helicopter: { gain: 0.8, ref: 70, roll: 0.7, near: 10000, fall: 420, floor: 300 },
   machinery: { gain: 0.45, ref: 22, roll: 0.85, near: 8000, fall: 260, floor: 400 },
 };
 type BedName = keyof AmbienceConfig;
@@ -108,11 +110,10 @@ const ACCENTS: Partial<Record<BedName, [string, number, number, number, number][
   crowd: [['accent-clink', 7, 0.3, 25, 70]],
   industrial: [['accent-clang', 11, 0.6, 60, 200]],
   water: [['accent-splash', 9, 0.3, 12, 50]],
-  wind: [['accent-creak', 26, 0.18, 15, 45]],
 };
 
 const CORE = ['shot-body', 'tail-open', 'tail-urban', 'tail-valley', 'tail-indoor', 'shot-suppressed', 'bolt-open', 'bolt-close', 'bolt-cycle', 'mag-out', 'mag-in', 'dry-fire', 'turret-click', 'zoom', 'cloth', 'crawl',
-  'casing-hard', 'casing-metal', 'casing-wood', 'casing-soft', 'breath-in', 'breath-out', 'breath-gasp', 'heartbeat', 'radio-open', 'radio-close', 'range-beep', 'glass-break', 'bullet-crack', 'bullet-fly', 'body-fall',
+  'casing-hard', 'casing-metal', 'casing-wood', 'casing-soft', 'breath-in', 'breath-out', 'breath-gasp', 'heartbeat', 'radio-open', 'radio-close', 'radio-bed', 'range-beep', 'glass-break', 'bullet-crack', 'bullet-fly', 'body-fall',
   'ui-hover', 'ui-click', 'ui-confirm', 'ui-back', 'success', 'fail', 'step-dirt', 'step-grass', 'step-sand', 'step-snow', 'step-rock', 'step-metal', 'step-wood', 'step-water',
   'impact-soft', 'impact-snow', 'impact-stone', 'impact-metal', 'impact-wood', 'impact-water', 'impact-flesh', 'crowd-panic', 'alarm', 'dog-bark', 'ship-horn', 'thunder'];
 const UI_FIRST = ['ui-hover', 'ui-click', 'ui-confirm', 'ui-back'];
@@ -173,20 +174,29 @@ function buildGraph(ctx: BaseAudioContext): Graph {
   bus.ambience.connect(ambienceFilter).connect(duck).connect(ambience).connect(master);
   effects.connect(master);
   bus.radio.connect(radio).connect(master);
-  // Gentle glue, then a brick wall. DynamicsCompressor adds make-up gain by itself, the trims undo it.
+  // Gentle glue, then a brick wall. DynamicsCompressor adds make-up gain by itself, `trim` undoes it.
+  // The 0.5 in front of the shaper keeps ±2 inside its ±1 input range.
   const glue = ctx.createDynamicsCompressor(), wall = ctx.createDynamicsCompressor(), trim = gain(0.62), clip = ctx.createWaveShaper();
   glue.threshold.value = -16; glue.knee.value = 14; glue.ratio.value = 2.4; glue.attack.value = 0.012; glue.release.value = 0.28;
   wall.threshold.value = -5; wall.knee.value = 2; wall.ratio.value = 20; wall.attack.value = 0.001; wall.release.value = 0.14;
   const N = 4097, curve = new Float32Array(N), knee = 0.62, top = 0.84;
   for (let i = 0; i < N; i++) {
-    const x = ((i / (N - 1)) * 2 - 1) * 1, a = Math.abs(x) * 2; // input is halved in front of the shaper
+    const x = (i / (N - 1)) * 2 - 1, a = Math.abs(x) * 2;
     curve[i] = Math.sign(x) * (a < knee ? a : knee + (top - knee) * Math.tanh((a - knee) / (top - knee)));
   }
   clip.curve = curve;
   clip.oversample = '4x';
   master.connect(glue).connect(trim).connect(wall).connect(gain(0.5)).connect(clip).connect(ctx.destination);
-  // chain above: `gain(0.5)` keeps ±2 within the shaper's ±1 input range
   return { ctx, bus, volume: { master, effects, world, ambience, radio }, worldFilter, ambienceFilter, duck, heart, reverbIn: {} };
+}
+
+/** Fixed rate: headsets in call mode offer 16 kHz, which would dull every filter. The browser resamples for the device. */
+function openContext(): AudioContext {
+  try {
+    return new AudioContext({ latencyHint: 'interactive', sampleRate: 48000 });
+  } catch {
+    return new AudioContext({ latencyHint: 'interactive' });
+  }
 }
 
 /** `testContext` renders the same graph offline for verification. */
@@ -196,7 +206,7 @@ export function createAudioSystem(testContext?: OfflineAudioContext): GameAudio 
   let live: AudioContext | null = null;
   let volumes = { master: 0.8, effects: 1, ambience: 0.8, radio: 0.9 };
   let space: Space = 'open';
-  let focusAmount = 0, scale = 1;
+  let focusAmount = 0, scale = 1, open = 1;
   let clock = 0;
   const voices = new Set<Voice>(), loops = new Set<LoopState>(), lastVariant = new Map<string, number>();
   const beds = new Map<BedName, BedState>();
@@ -211,7 +221,7 @@ export function createAudioSystem(testContext?: OfflineAudioContext): GameAudio 
 
   function ensure(): Graph {
     if (g) return g;
-    const ctx = testContext ?? (live = new AudioContext({ latencyHint: 'interactive' }));
+    const ctx = testContext ?? (live = openContext());
     g = buildGraph(ctx);
     applyVolumes(0);
     applyFocus(0);
@@ -259,9 +269,10 @@ export function createAudioSystem(testContext?: OfflineAudioContext): GameAudio 
     const cut = 20000 * (900 / 20000) ** Math.max(f * 0.92, slow * 0.8);
     glideTo(g.worldFilter.frequency, cut, tau);
     glideTo(g.ambienceFilter.frequency, cut * 0.8, tau);
-    glideTo(g.volume.world.gain, 1 - 0.3 * f, tau);
-    glideTo(g.bus.ambience.gain, (1 - 0.5 * f) * (1 - 0.45 * slow), tau);
-    glideTo(g.heart.gain, 0.5 + 0.8 * f, tau);
+    glideTo(g.volume.world.gain, open * (1 - 0.3 * f), tau);
+    glideTo(g.bus.self.gain, open, tau);
+    glideTo(g.bus.ambience.gain, open * (1 - 0.5 * f) * (1 - 0.45 * slow), tau);
+    glideTo(g.heart.gain, open * (0.5 + 0.8 * f), tau);
   }
 
   /* ------------------------------------------------------------ reverb */
@@ -332,16 +343,18 @@ export function createAudioSystem(testContext?: OfflineAudioContext): GameAudio 
 
   function start(e: Emit, clip: Clip, late: number): void {
     const gr = g!, ctx = gr.ctx, prio = e.prio ?? 3;
+    let delay = e.delay ?? 0, distance = 0;
+    if (e.position) {
+      distance = tmp.copy(e.position).sub(ear).length();
+      const ref = e.ref ?? 10;
+      if ((e.gain * ref) / (ref + (e.roll ?? 1) * Math.max(0, distance - ref)) < 0.0012) return; // inaudible
+      if (e.travel !== false) delay += distance / SPEED_OF_SOUND / clamp(scale, 0.05, 1);
+    }
     if (!makeRoom(e.name, prio, e.max ?? 8)) return;
     const src = ctx.createBufferSource(), out = ctx.createGain(), nodes: AudioNode[] = [src, out];
     src.buffer = clip.buffer;
     const scaled = e.bus !== 'ui' && e.bus !== 'radio', rate = e.rate ?? 1;
     src.playbackRate.value = rate * (scaled ? pitch() : 1);
-    let delay = e.delay ?? 0, distance = 0;
-    if (e.position) {
-      distance = tmp.copy(e.position).sub(ear).length();
-      if (e.travel !== false) delay += distance / SPEED_OF_SOUND / clamp(scale, 0.05, 1);
-    }
     const t = ctx.currentTime + Math.max(0, delay - late);
     let tail: AudioNode = src;
     const cut = Math.min(e.lowpass ?? 20000, e.position ? 700 + 19000 * Math.exp(-distance / 420) : 20000);
@@ -404,7 +417,7 @@ export function createAudioSystem(testContext?: OfflineAudioContext): GameAudio 
       emit({ name: 'tail', id: `tail-${sp}`, gain: vol * 0.13, rate: rate * 1.12, delay, prio: 9, max: 2, lowpass: 1500, ...place });
     } else {
       emit({ name: 'shot', id: 'shot-body', gain: vol, rate, delay, prio: 10, ...place });
-      emit({ name: 'tail', id: `tail-${sp}`, gain: vol * (sp === 'indoor' ? 0.62 : 0.5), rate, delay, prio: 9, max: 3, ...place });
+      emit({ name: 'tail', id: `tail-${sp}`, gain: vol * (sp === 'indoor' ? 0.42 : 0.34), rate, delay, prio: 9, max: 3, ...place });
       if (!far) duckAfterShot(0.72);
     }
   }
@@ -430,12 +443,16 @@ export function createAudioSystem(testContext?: OfflineAudioContext): GameAudio 
       case 'impact': {
         const k = IMPACT[o.surface ?? 'concrete'];
         if (k === 'glass') { e.id = 'glass-break'; break; }
-        e.id = `impact-${k}`; break;
+        e.id = `impact-${k}`;
+        if (k === 'flesh') e.gain *= 0.45; // restraint: a dull thud, not a movie punch
+        break;
       }
+      case 'radio-open': // carrier noise under the spoken line, until the channel closes
+        emit({ name: 'radio-bed', id: 'radio-bed', bus: 'radio', gain: vol * 0.22, delay: (o.delay ?? 0) + 0.1, prio: 7, max: 1, seconds: 12, attack: 0.12 }); break;
+      case 'radio-close': for (const v of [...voices]) if (v.name === 'radio-bed') release(v, 0.12); break;
       case 'bullet-fly': e.position = undefined; e.rate = o.rate ?? 1; e.attack = 0.05; break;
       case 'alarm': e.seconds = 24; e.attack = 0.4; break;
-      case 'thunder': case 'ship-horn': case 'crowd-panic': if (o.position) e.send = d.send; break;
-    }
+          }
     emit(e);
   }
 
@@ -532,6 +549,7 @@ export function createAudioSystem(testContext?: OfflineAudioContext): GameAudio 
     get state() { return testContext ? 'running' : live?.state ?? 'idle'; },
     resume,
     setSpace(s) { space = s; },
+    setPaused(p) { open = p ? 0 : 1; applyFocus(0.12); },
     setVolumes(v) { volumes = { ...v }; applyVolumes(0.03); },
     play,
     ambience(config, fadeSeconds = 2.5) {
@@ -618,7 +636,7 @@ export function createAudioSystem(testContext?: OfflineAudioContext): GameAudio 
       for (const l of [...loops]) stopLoop(l, fadeSeconds);
       if (g) for (const v of [...voices]) if (v.scaled) release(v, fadeSeconds);
       for (const b of beds.values()) { b.target = 0; b.fade = fadeSeconds / Math.max(b.current, 0.001); }
-      focusAmount = 0; scale = 1;
+      focusAmount = 0; scale = 1; open = 1;
       applyFocus(0.1);
     },
     stats: () => ({ voices: voices.size, loops: loops.size, beds: [...beds.values()].filter((b) => b.node).length, state: testContext ? 'offline' : live?.state ?? 'idle' }),

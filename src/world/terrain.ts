@@ -82,7 +82,7 @@ const TERRAIN_MAP = /* glsl */ `
 { vec3 N=normalize(kNor); vec3 aN=pow(abs(N),vec3(5.0)); aN.y*=1.6; aN/=aN.x+aN.y+aN.z; aN=max(aN-0.06,0.0); aN/=aN.x+aN.y+aN.z;
   vec3 P=kPos; vec3 dX=dFdx(P), dY=dFdy(P);
   vec4 w=vSplat; w=max(w,0.0); w/=max(dot(w,vec4(1.0)),1e-3);
-  float edge=(kFbm(P.xz*0.9)-0.47)*0.5; vec4 hgt=vec4(0.0);
+  float edge=(kFbm(P.xz*0.9)-0.47)*0.55+(kFbm(P.xz*0.13+2.0)-0.47)*1.1; vec4 hgt=vec4(0.0);
   for(int i=0;i<4;i++) if(w[i]>0.004){ vec2 uv=P.xz*tScale[i]; float h=textureGrad(tR,vec3(uv,float(i)),dX.xz*tScale[i],dY.xz*tScale[i]).b; hgt[i]=w[i]*1.6+(h+edge*(mod(float(i),2.0)*2.0-1.0))*0.55*smoothstep(0.0,0.12,w[i]); }
   float top=max(max(hgt.x,hgt.y),max(hgt.z,hgt.w))-mix(0.22,0.9,smoothstep(0.01,0.12,max(length(dFdx(P)),length(dFdy(P))))); vec4 b=max(hgt-top,0.0)*step(0.004,w); b/=max(dot(b,vec4(1.0)),1e-4);
   vec3 col=vec3(0.0); vec3 nor=vec3(0.0); vec2 ra=vec2(0.0);
@@ -110,7 +110,7 @@ export async function createTerrain(o: TerrainOptions): Promise<Terrain> {
       const l = layers[i]; let a = 1;
       if (l.slope) a *= smooth(l.slope[0], l.slope[1], slope + (noise2(x * 0.15, z * 0.15) - 0.5) * 9);
       if (l.height) { const hh = h + (noise2(x * 0.06, z * 0.06) - 0.5) * Math.abs(l.height[1] - l.height[0]) * 0.8; a *= l.height[0] < l.height[1] ? smooth(l.height[0], l.height[1], hh) : 1 - smooth(l.height[1], l.height[0], hh); }
-      if (l.noise) { const f = 1 / l.noise.scale, s = l.noise.softness ?? 0.22, n = noise2(x * f + i * 31, z * f) * 0.62 + noise2(x * f * 2.7, z * f * 2.7 + i * 17) * 0.38; const t = 0.78 - l.noise.amount * 0.56; a *= smooth(t - s, t + s, n); }
+      if (l.noise) { const f = 1 / l.noise.scale, s = l.noise.softness ?? 0.26, n = noise2(x * f + i * 31, z * f) * 0.46 + noise2(x * f * 2.7, z * f * 2.7 + i * 17) * 0.32 + noise2(x * f * 7.1 + 5, z * f * 7.1) * 0.22; const t = 0.78 - l.noise.amount * 0.56; a *= smooth(t - s, t + s, n); }
       if (l.mask && a > 0) a *= clamp01(l.mask(x, z, h, slope));
       for (let j = 0; j < i; j++) out[j] *= 1 - a; out[i] = a;
     }

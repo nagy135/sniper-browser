@@ -1,7 +1,7 @@
 /**
  * Scope and spotter overlays: one fullscreen pass over the tone-mapped image.
  * Values are passed through as sampled (display-referred in, display-referred out, no tone mapping or colour conversion).
- * Written with premultiplied alpha, so whatever is already in `target` shows through while the eye settles (aimBlend 0.85 → 0.93).
+ * The scope is opaque from aimBlend 0.85 on; its eyepiece and exit pupil grow from where the viewmodel left them.
  */
 import * as THREE from 'three';
 import type { ScopeOverlay } from '../core/types';
@@ -38,6 +38,8 @@ vec2 toUv(vec2 p) { return p / vec2(uRes.x / uRes.y, 1.0) * 0.5 + 0.5; }
 vec3 periphery(vec2 p, float radius) {
   if (uHasPeriphery < 0.5) return vec3(0.02 + 0.03 * uLight);
   vec3 c = vec3(0.0); float w = 0.0;
+  // the texture is the last unscoped frame: stretch the ground near the horizon downwards, so the rifle in it is never sampled
+  if (p.y < -0.06) p.y = -0.06 + (p.y + 0.06) * 0.07;
   float rot = hash(gl_FragCoord.xy) * 6.283;
   for (int i = 0; i < 20; i++) {
     float fi = float(i) + 0.5;
@@ -67,6 +69,12 @@ vec3 image(vec2 p, vec2 dir, float ca, float blur) {
     c += vec3(texture2D(tScene, toUv(k + o)).r, texture2D(tScene, toUv(k)).g, texture2D(tScene, toUv(k - o)).b);
   }
   return c / 8.0;
+}
+/** Binocular fade-in: crossfade from the unscoped view; without that texture the pass blends over the target instead */
+vec4 finish(vec3 col) {
+  if (uAlpha >= 1.0) return vec4(col, 1.0);
+  if (uHasPeriphery < 0.5) return vec4(col * uAlpha, uAlpha);
+  return vec4(mix(texture2D(tPeriphery, vUv).rgb, col, uAlpha), 1.0);
 }
 float dust(vec2 p) {
   float d = 0.0;
@@ -189,11 +197,11 @@ void main() {
     float ghost = smoothstep(0.17, 0.10, length(p + uSun * 0.42 + uEye * 0.2));
     g += (coat * arc * 0.05 + vec3(0.2, 0.34, 0.42) * ghost * 0.018) * uLight;
     g = mix(g, g * vec3(0.985, 1.005, 0.985) + 0.004 * uLight, 0.8);
-    g *= 1.0 - 0.42 * pow(e, 5.0) - 0.10 * e * e;
+    g *= 1.0 - 0.34 * pow(e, 6.0) - 0.05 * e * e;
 
     // eye relief: the exit pupil slides across the ocular
     vec2 ep = bodyP / R - uEye;
-    float pupil = mix(0.02, 1.09, uOpen);
+    float pupil = mix(0.02, 1.14, uOpen);
     float sh = 1.0 - smoothstep(pupil - mix(0.45, 0.17, uOpen), pupil, length(ep));
     float sh2 = 1.0 - smoothstep(pupil - 0.05, pupil + 0.10, length(ep + uEye * 0.45));
     g *= sh * mix(0.55, 1.0, sh2);
@@ -245,7 +253,7 @@ void main() {
     col = mix(col, outer, smoothstep(-0.002, 0.003, w));
   }
   col += (hash(gl_FragCoord.xy + fract(uTime) * 61.0) - 0.5) / 255.0;
-  gl_FragColor = vec4(max(col, 0.0) * uAlpha, uAlpha);
+  gl_FragColor = finish(max(col, 0.0));
 }
 `;
 
@@ -294,7 +302,7 @@ void main() {
   body += amb * 0.10 * exp(-sq((d - 0.016) / 0.006)) * smoothstep(-0.5, 1.0, dot(normalize(b), normalize(uSun + vec2(0.0, 0.6))));
   vec3 col = mix(g, body, smoothstep(-0.001, 0.004, d));
   col += (hash(gl_FragCoord.xy + fract(uTime) * 61.0) - 0.5) / 255.0;
-  gl_FragColor = vec4(max(col, 0.0) * uAlpha, uAlpha);
+  gl_FragColor = finish(max(col, 0.0));
 }
 `;
 
@@ -414,6 +422,7 @@ class Overlay implements ScopeOverlay {
       let ty = cl(-vy * 0.055 * fovScale) - cl(player.sway.y * 26) + Math.sin(player.breathPhase * Math.PI * 2) * (player.holdingBreath ? 0.004 : 0.016);
       const s = rifle.sinceShot;
       if (!spotter && s < 0.7) ty += 0.62 * Math.exp(-s * 6.5) * Math.sin(Math.min(1, s * 14) * Math.PI * 0.5);
+      if (!spotter && rifle.phase === 'bolt') ty += 0.07 * Math.sin(rifle.phaseT * Math.PI * 4) * Math.sin(rifle.phaseT * Math.PI);
       const steps = Math.max(1, Math.ceil(dt / 0.008));
       const h = dt / steps;
       for (let n = 0; n < steps; n++) {
@@ -430,9 +439,11 @@ class Overlay implements ScopeOverlay {
     this.lastPitch = player.pitch;
 
     const blend = spotter ? this.settle : player.aimBlend;
-    const alpha = spotter ? smooth(0, 0.35, blend) : smooth(0.85, 0.93, blend);
-    if (alpha <= 0) return;
-    const open = spotter ? smooth(0.25, 1, blend) : smooth(0.9, 1, blend);
+    const alpha = spotter ? smooth(0, 0.35, blend) : blend > 0.84 ? 1 : 0;
+    if (alpha <= 0 && !i.peripheryTexture) return;
+    // The rifle view ends with the ocular centred and its exit pupil about 60 % open: continue from exactly there
+    const arrive = smooth(0.85, 1, blend);
+    const open = spotter ? smooth(0.25, 1, blend) : 0.62 + 0.38 * arrive;
     u.tScene!.value = i.sceneTexture;
     u.tPeriphery!.value = i.peripheryTexture;
     u.uHasPeriphery!.value = i.peripheryTexture ? 1 : 0;
@@ -443,7 +454,7 @@ class Overlay implements ScopeOverlay {
     u.uLight!.value = clamp01(i.light);
     u.uAlpha!.value = alpha;
     u.uOpen!.value = open;
-    u.uScale!.value = 1 + 0.1 * (1 - open);
+    u.uScale!.value = spotter ? 1 + 0.1 * (1 - open) : 0.86 + 0.14 * arrive;
     u.uMag!.value = player.magnification;
     u.uShake!.value = !spotter && rifle.sinceShot < 0.5 ? Math.exp(-rifle.sinceShot * 11) : 0;
     if (!spotter) this.drawEngraving(rifle.elevationMil, rifle.windageMil, player.magnification);

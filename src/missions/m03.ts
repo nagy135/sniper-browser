@@ -1,16 +1,15 @@
 /** Whiteout: a courier crosses a snowbound checkpoint while squalls open and close the view. */
 import * as THREE from 'three';
 import type { ActorStep, MissionDef, WindConfig } from '../core/types';
-import { setSnowCover, smooth } from '../world';
-import * as World from '../world';
+import { createSnowfall, setSnowCover, smooth } from '../world';
 import { createVehicle } from '../world/vehicles';
-import { createFlames, createGroundDrift, createSmoke, createWindsock, Route } from './m03-kit';
-import { buildCheckpoint, buildTerrain, height, placeModels, placeRocks, plantTrees, roadZ, ROAD_Z } from './m03-place';
+import { createFlames, createGroundDrift, createSmoke, createWindsock, releaseCanopySnow, Route } from './m03-kit';
+import { buildCheckpoint, buildTerrain, height, placeModels, placeRocks, plantTrees, roadY, roadZ, ROAD_Z } from './m03-place';
 
 /** Squall rhythm in seconds: clear, closing, closed, opening */
 const PERIOD = 50;
 const CLOSING = 29, CLOSED = 35, OPENING = 43;
-const CLEAR = 0.00125, SHUT = 0.0062;
+const CLEAR = 0.0008, SHUT = 0.0062;
 const WIND: WindConfig = { bearingDeg: 82, speed: 3.4, gust: 2.6, gustPeriod: 8 };
 const SQUALL_WIND = 5.2;
 const SUV_STOP = -7;
@@ -46,7 +45,7 @@ export const mission: MissionDef = {
     },
     intel: [
       { label: 'Range', value: '478 m to the barrier, 5° downhill' },
-      { label: 'Elevation', value: 'About 3.2 mil from a 100 m zero' },
+      { label: 'Elevation', value: 'About 2.7 mil from the 100 m zero' },
       { label: 'Wind', value: 'Left to right, 3 to 6 m/s. Up to 11 m/s in a squall' },
       { label: 'Indicators', value: 'Orange windsock by the road, stove smoke, drifting snow' },
       { label: 'Squalls', value: 'Roughly every 50 s. The wind rises first' },
@@ -54,16 +53,16 @@ export const mission: MissionDef = {
     ],
     objectives: ['Find Rask at the checkpoint and stop him before he crosses'],
     hints: [
-      'Wind drift at this range is about 0.2 mil for every 1 m/s across. Hold into the wind or dial it.',
+      'At this range the wind moves the bullet about 0.13 mil for every 1 m/s across. Hold into the wind or dial it.',
       'When the wind rises, you have about five seconds of clear view left.',
       'He stands still at the car, at the fire barrel and outside the hut.',
     ],
   },
   env: {
     hdri: 'overcast_snow', hdriRotationDeg: 0, environmentIntensity: 0.62, backgroundIntensity: 0.72,
-    sun: { azimuthDeg: 284, elevationDeg: 17, color: '#ffdcb8', intensity: 1.5 },
-    fog: { color: '#8f9cab', sunColor: '#c9b9a6', density: CLEAR, heightFalloff: 0.004, baseHeight: 0, skyBlend: 0.92 },
-    exposure: 0.78,
+    sun: { azimuthDeg: 266, elevationDeg: 17, color: '#ffe0be', intensity: 2.9 },
+    fog: { color: '#a3aebb', sunColor: '#d8c8b4', density: CLEAR, heightFalloff: 0.004, baseHeight: 0, skyBlend: 0.92 },
+    exposure: 1.2,
     grade: { contrast: 1.08, saturation: 0.95, temperature: -0.12, shadowsTint: '#7a8088', highlightsTint: '#838180', vignette: 0.34, grain: 0.28 },
     bloom: { strength: 0.4, threshold: 1.2, radius: 0.7 },
     mirage: 0, weather: { snow: 1 }, air: { temperatureC: -11, pressureHpa: 801, humidity: 0.85 },
@@ -71,7 +70,7 @@ export const mission: MissionDef = {
   wind,
   shooter: {
     position: [0, 45, 0.1], yawDeg: 0.6, pitchDeg: -5.2, stance: 'prone', area: [[-1.7, -0.5], [4.2, -0.5], [4.4, 3.2], [-2.6, 3.2]],
-    zeroRange: 100, magazine: 5, reserve: 5, minMagnification: 5, maxMagnification: 20,
+    zeroRange: 100, magazine: 5, reserve: 5, minMagnification: 5, maxMagnification: 25,
   },
   timeLimit: 330,
 
@@ -82,16 +81,14 @@ export const mission: MissionDef = {
     ctx.progress(0.05, 'Snowfields');
     const terrain = await buildTerrain(ctx);
     ctx.progress(0.35, 'Forest');
-    await Promise.all([plantTrees(ctx, terrain), placeRocks(ctx, terrain)]);
+    const [forest] = await Promise.all([plantTrees(ctx, terrain), placeRocks(ctx, terrain)]);
     ctx.progress(0.6, 'Control point');
     const place = await buildCheckpoint(ctx, terrain);
     await placeModels(ctx, terrain);
 
     /* Weather and small movement */
-    const kit = World as unknown as { createSnowfall?: (o: { density: number }) => Promise<SnowPart> | SnowPart };
-    type SnowPart = { object: THREE.Object3D; setDensity?(v: number): void };
-    const snowfall = kit.createSnowfall ? await kit.createSnowfall({ density: 0.55 }) : null;
-    if (snowfall) ctx.scene.add(snowfall.object);
+    const snowfall = createSnowfall({ density: 1, speed: 1.4 });
+    ctx.scene.add(snowfall.object);
     const windsock = createWindsock(2.3, 0.3, ['#d4571a', '#d9dad4']);
     windsock.object.position.set(...place.sock);
     const flames = createFlames([place.fire[0], place.fire[1] - 0.12, place.fire[2]], 0.62, 0.95);
@@ -100,7 +97,7 @@ export const mission: MissionDef = {
     const exhaustGen = createSmoke({ at: place.generator, rate: 6, life: 2.2, size: [0.12, 1.0], rise: 0.9, color: '#5c5e62', opacity: 0.3, spread: 0.03 });
     const exhaust = createSmoke({ at: [0, 0.4, -478], rate: 8, life: 2.4, size: [0.15, 1.3], rise: 0.35, color: '#b4b8be', opacity: 0.3, spread: 0.05 });
     const emitters = [fireSmoke, stove, exhaustGen, exhaust];
-    const drift = createGroundDrift({ x: 0, z: ROAD_Z + 2, width: 230, depth: 46, ground: height, color: '#c3ccd8', heights: [0.12, 0.45, 1.0] });
+    const drift = createGroundDrift({ x: 0, z: ROAD_Z + 2, width: 230, depth: 46, ground: (x, z) => Math.min(height(x, z), roadY(x) + 0.7), color: '#c3ccd8', heights: [0.12, 0.45, 1.0] });
     const nearDrift = createGroundDrift({ x: 0, z: 0, width: 26, depth: 12, ground: height, color: '#c3ccd8', heights: [0.06, 0.16], scale: 2.2 });
     ctx.scene.add(windsock.object, flames.object, drift.object, nearDrift.object, ...emitters.map((e) => e.object));
 
@@ -236,10 +233,13 @@ export const mission: MissionDef = {
           (dome.material.uniforms.horizon.value as THREE.Vector4).w = 0.92 + 0.08 * s;
           dome.material.uniforms.horizonHeight.value = 0.2 + 0.55 * s;
         }
-        snowfall?.setDensity?.(0.5 + 0.5 * s);
+        snowfall.setIntensity(0.4 + 0.6 * s);
         const level = Math.round((0.42 + 0.58 * g) * 5) / 5;
         if (level !== bed) ctx.audio.ambience({ wind: (bed = level), music: 0.16 }, 2.2);
         ctx.windAt(probe, time, windNow);
+
+        // The forest is in the baked shadow map; drawing it into the moving one as well costs millions of triangles
+        if (forest.length) forest.splice(0).forEach((o) => o.traverse((m) => (m.castShadow = false)));
 
         if (!started) {
           const parked = driveCar(time);
@@ -299,7 +299,7 @@ export const mission: MissionDef = {
         const flicker = 0.82 + 0.18 * Math.sin(time * 11) * Math.sin(time * 7.3) + 0.12 * Math.sin(time * 23.7);
         place.lights.fire.intensity = 60 * flicker;
         for (const e of emitters) e.update(dt, windNow);
-        drift.strength = 0.45 + 0.5 * g;
+        drift.strength = 0.28 + 0.6 * g;
         nearDrift.strength = 0.25 + 0.45 * g;
         drift.update(dt, windNow);
         nearDrift.update(dt, windNow);
@@ -316,6 +316,7 @@ export const mission: MissionDef = {
       },
       dispose() {
         Object.assign(wind, WIND);
+        releaseCanopySnow();
         engine.stop();
         generator.stop();
         windsock.dispose();

@@ -1,17 +1,20 @@
 /** Whiteout: terrain, checkpoint architecture and dressing. x = east along the road, z = -478 is the road centre line. */
 import * as THREE from 'three';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { MissionContext } from '../core/types';
 import { createTerrain, fbm, lerp, loadMaterial, loadModel, noise2, paint, ridged, rng, scatter, smooth, type ModelKey, type Terrain, type TextureKey } from '../world';
 import { TEXTURE_INFO, MODEL_INFO } from '../world/manifest';
 import { createGlow, createLightCone, createVehicle } from '../world/vehicles';
-import { Batch, fixedSnow, type V3 } from './m03-kit';
+import { Batch, fixedSnow, setCanopySnow, toned, type V3 } from './m03-kit';
 
 export const ROAD_Z = -478;
 export const EYE_Y = 45.3;
 /** Road centre line as z(x) */
 export const roadZ = (x: number): number => ROAD_Z + (x < -40 ? 0.00045 * (x + 40) ** 2 : x > 95 ? -0.0011 * (x - 95) ** 2 : 0);
-const roadY = (x: number): number => (x < -50 ? (x + 50) * 0.045 : x > 95 ? (x - 95) * 0.05 : 0);
+export const roadY = (x: number): number => (x < -50 ? (x + 50) * 0.045 : x > 95 ? (x - 95) * 0.05 : 0);
 const has = (k: string): boolean => k in TEXTURE_INFO;
+const SNOW: V3 = [0.72, 0.75, 0.8], DIRTY: V3 = [0.46, 0.46, 0.47], ROCK: V3 = [0.115, 0.112, 0.118];
+const tone = (k: TextureKey, c: V3, amount = 1): THREE.Color => toned(TEXTURE_INFO[k].average, c, amount);
 const tex = (...keys: string[]): TextureKey => (keys.find(has) ?? 'rocky_terrain') as TextureKey;
 export const hasModel = (k: string): k is ModelKey => k in MODEL_INFO;
 
@@ -22,7 +25,7 @@ export function height(x: number, z: number): number {
   let h: number;
   if (d <= 0) {
     const yard = smooth(-44, -34, x) * (1 - smooth(50, 58, x)) * 13;
-    const up = Math.max(0, -d - 6.2 - yard);
+    const up = Math.max(0, -d - 6.2 - yard * (1 - smooth(24, 90, -d)));
     const cliff = (17 + 15 * fbm(x, 40, 70, 3)) * smooth(1, 9 + 5 * noise2(x * 0.07, 3), up);
     const slope = Math.min(up, 260) * (0.5 + 0.22 * fbm(x + 90, z, 150, 3)) + Math.max(0, up - 260) * 0.18;
     const crags = ridged(x * 0.9, z, 130, 5) * smooth(4, 70, up) * 34;
@@ -35,13 +38,13 @@ export function height(x: number, z: number): number {
     const fall = lerp(level, ravine, smooth(0, 135, down)) - 2.6 * smooth(0, 7, down);
     // Player's hill: a ledge with a steep drop in front of it, then an even slope down to the ravine
     const lip = -1.25 - z;
-    const ledge = 45 - 0.075 * (1.2 - z) + Math.max(0, z - 4.5) * 0.42 + fbm(x, z, 5, 2) * 0.05;
+    const ledge = 45 - 0.075 * (1.2 - z) + Math.max(0, z - 4.5) * 0.42 + fbm(x, z, 5, 2) * 0.05 + fbm(x + 9, z, 0.9, 3) * 0.035;
     const hill = lip < 0 ? ledge : 44.8 - Math.min(lip, 13) * 1.05 - Math.max(0, lip - 13) * 0.2;
     const west = Math.abs(x) * 0.05 * smooth(20, 200, Math.abs(x));
     h = lerp(fall, Math.max(fall, hill - west), smooth(150, 230, down));
     const calm = smooth(3, 26, down) * smooth(3, 40, Math.hypot(x, z));
     h += (fbm(x, z, 70, 4) * 6 + fbm(x, z, 14, 3) * 1.1) * calm;
-    h += ridged(x, z, 420, 5) * 120 * smooth(130, 520, Math.abs(x)) * smooth(20, 200, down);
+    h += ridged(x, z, 420, 5) * (x < 0 ? 45 : 120) * smooth(130, 520, Math.abs(x)) * smooth(20, 200, down);
   }
   // Ploughed banks, open in front of the checkpoint
   const gap = smooth(-30, -22, x) * (1 - smooth(27, 34, x));
@@ -61,6 +64,7 @@ const yardMask = (x: number, z: number): number => {
 };
 
 export async function buildTerrain(ctx: MissionContext): Promise<Terrain> {
+  const rockKey = tex('rock_dark', 'rock', 'cliff');
   const terrain = await createTerrain({
     size: 2600, center: [0, -700], height, segments: 512, macro: 0.16,
     focus: [
@@ -68,10 +72,10 @@ export async function buildTerrain(ctx: MissionContext): Promise<Terrain> {
       { x: -60, z: -474, radius: 26, resolution: 0.7 }, { x: 72, z: -480, radius: 24, resolution: 0.7 }, { x: -130, z: -470, radius: 34, resolution: 1.2 },
     ],
     layers: [
-      { texture: tex('snow'), metres: 3.2, roughness: 1 },
-      { texture: tex('snow_dirty', 'snow'), mask: yardMask, tint: has('snow_dirty') ? '#ffffff' : '#a9a49c' },
-      { texture: tex('asphalt_snow', 'asphalt'), mask: roadMask },
-      { texture: tex('rock_dark', 'rock', 'cliff'), slope: [38, 50], tint: '#c9cdd6', metres: 7 },
+      { texture: tex('snow'), metres: 3.2, roughness: 1, normalScale: 1.5, tint: tone(tex('snow'), SNOW) },
+      { texture: tex('snow_dirty', 'snow'), mask: yardMask, tint: tone(tex('snow_dirty', 'snow'), DIRTY) },
+      { texture: tex('asphalt_snow', 'asphalt'), mask: roadMask, tint: tone(tex('asphalt_snow', 'asphalt'), [0.2, 0.205, 0.22], 0.9) },
+      { texture: rockKey, slope: [38, 50], tint: tone(rockKey, ROCK), metres: 7 },
     ],
   });
   fixedSnow(terrain.material, 0);
@@ -81,7 +85,7 @@ export async function buildTerrain(ctx: MissionContext): Promise<Terrain> {
 }
 
 /** Conifers, denser on the flanks. Keeps the sight line to the road open. */
-export async function plantTrees(ctx: MissionContext, terrain: Terrain): Promise<void> {
+export async function plantTrees(ctx: MissionContext, terrain: Terrain): Promise<THREE.Object3D[]> {
   const ground = terrain.heightAt;
   const open = (x: number, z: number): number => {
     const d = z - roadZ(x);
@@ -95,24 +99,33 @@ export async function plantTrees(ctx: MissionContext, terrain: Terrain): Promise
     }
     return fbm(x, z, 90, 3) > -0.12 ? 1 : 0.12;
   };
-  const add = async (o: Parameters<typeof scatter>[0]) => ctx.addStatic((await scatter(o)).object);
-  await Promise.all([
-    add({ model: ['fir_a', 'fir_b'], area: { x: 0, z: -255, width: 620, depth: 430 }, count: 1150, spacing: 4.2, ground, scale: [0.7, 1.15], slope: [0, 44], mask: open, seed: 4 }),
+  const add = async (o: Parameters<typeof scatter>[0]) => {
+    const { object } = await scatter({ detail: 0.75, ...o });
+    setCanopySnow(object, 0.56, 0.36);
+    ctx.addStatic(object);
+    return object;
+  };
+  const [valley, slope] = await Promise.all([
+    add({ model: ['fir_a', 'fir_b'], area: { x: 0, z: -255, width: 620, depth: 430 }, count: 1700, spacing: 3.8, ground, scale: [0.7, 1.15], slope: [0, 44], mask: open, seed: 4 }),
     add({ model: ['fir_a', 'fir_b'], area: { x: 0, z: -640, width: 900, depth: 300 }, count: 760, spacing: 4.6, ground, scale: [0.55, 1.0], slope: [0, 40], mask: open, seed: 9 }),
     add({ model: ['fir_young'], area: { x: 0, z: -470, width: 260, depth: 90 }, count: 90, spacing: 3, ground, scale: [0.4, 1.05], slope: [0, 40], mask: (x, z) => (Math.abs(z - roadZ(x)) > 9 && (z > roadZ(x) || Math.abs(x) > 60 || z < roadZ(x) - 24) ? (ground(x, z) < -3 || Math.abs(x) > 34 ? 1 : 0) : 0), seed: 5 }),
     // The hide: boughs left and right of the ledge
-    add({ model: ['fir_young'], points: [{ x: -3.7, z: -2.7, yaw: 1.1, scale: 1.0 }, { x: -5.6, z: -0.6, yaw: 2, scale: 1.15 }, { x: 5.3, z: -2.6, yaw: 0.4, scale: 0.92 }, { x: 7.2, z: -0.4, yaw: 3.4, scale: 1.2 }], ground, seed: 2, collide: false }),
+    add({ model: ['fir_young'], points: [{ x: -4.1, z: -3.7, yaw: 1.1, scale: 1.0 }, { x: -5.6, z: -0.6, yaw: 2, scale: 1.15 }, { x: 5.4, z: -5.2, yaw: 0.4, scale: 0.92 }, { x: 7.2, z: -0.4, yaw: 3.4, scale: 1.2 }], ground, seed: 2, collide: false }),
     add({ model: ['fir_b', 'fir_a'], points: [{ x: -11, z: 3, scale: 0.9 }, { x: 12, z: 4.5, scale: 1 }, { x: -4, z: 13, scale: 1 }, { x: 6, z: 15, scale: 0.85 }, { x: -19, z: -12, scale: 0.85 }, { x: 22, z: -14, scale: 0.8 }], ground, seed: 12 }),
   ]);
+  return [valley, slope];
 }
 
 /** Rounded boulder when no scan is available */
-export function lump(seed: number, size: V3): THREE.BufferGeometry {
-  const g = new THREE.IcosahedronGeometry(0.5, 5);
+export function lump(seed: number, size: V3, detail = 12): THREE.BufferGeometry {
+  const sphere = new THREE.IcosahedronGeometry(0.5, detail);
+  sphere.deleteAttribute('normal');
+  sphere.deleteAttribute('uv');
+  const g = mergeVertices(sphere, 1e-4);
   const p = g.attributes.position, v = new THREE.Vector3();
   for (let i = 0; i < p.count; i++) {
     v.fromBufferAttribute(p, i);
-    const n = 1 + fbm(v.x * 10 + seed * 13 + v.y * 6, v.z * 10 - v.y * 7, 9, 4) * 0.42 - 0.16 * noise2(Math.floor(v.x * 4 + seed) * 1.7, Math.floor(v.z * 4 + v.y * 3));
+    const n = 1 + fbm(v.x * 10 + seed * 13 + v.y * 6, v.z * 10 - v.y * 7, 9, 5) * 0.5 - 0.16 * noise2(v.x * 5 + seed * 1.7, v.z * 5 + v.y * 4);
     v.multiplyScalar(n);
     v.y = Math.max(v.y, -0.36);
     p.setXYZ(i, v.x * size[0], v.y * size[1], v.z * size[2]);
@@ -123,17 +136,18 @@ export function lump(seed: number, size: V3): THREE.BufferGeometry {
 
 export async function placeRocks(ctx: MissionContext, terrain: Terrain): Promise<void> {
   const ground = terrain.heightAt;
-  const rock = await loadMaterial(tex('rock_dark', 'rock', 'cliff'), { tint: '#aab0ba' });
+  const key = tex('rock_dark', 'rock', 'cliff');
+  const rock = await loadMaterial(key, { tint: tone(key, ROCK) });
   const b = new Batch();
   const put = (seed: number, x: number, z: number, size: V3, sink = 0.3, yaw = 0) => b.add(rock, 'rock', lump(seed, size), { at: [x, ground(x, z) + size[1] * (0.5 - sink), z], yaw });
-  put(1, -2.7, -1.35, [2.2, 1.35, 1.5], 0.32, 20);
+  put(1, -2.15, -1.95, [2.0, 1.25, 1.3], 0.3, 20);
   put(5, -4.6, 0.4, [2.4, 2.1, 2.2], 0.3);
   put(7, 5.0, 0.2, [2.2, 1.9, 2.4], 0.3, 60);
-  put(9, -1.1, -2.3, [1.4, 0.8, 1.0], 0.3, 60);
-  put(21, 1.5, -2.7, [1.8, 0.9, 1.1], 0.3, 10);
+  put(9, -3.3, -3.0, [1.7, 2.0, 1.4], 0.3, 60);
+  put(21, 2.2, -2.3, [1.7, 1.35, 1.1], 0.3, 10);
   const r = rng(31);
   for (let i = 0; i < 26; i++) {
-    const x = -40 + r() * 150, z = roadZ(x) - 21 - r() * 5, s = 0.7 + r() * 2.4;
+    const x = -36 + r() * 88, z = roadZ(x) - 18.6 - r() * 1.6, s = 0.5 + r() * r() * 2.2;
     put(40 + i, x, z, [s * 1.3, s, s * 1.1], 0.25, r() * 360);
   }
   ctx.addStatic(b.build('rocks'));
@@ -141,8 +155,8 @@ export async function placeRocks(ctx: MissionContext, terrain: Terrain): Promise
   const bark = await loadMaterial('wood_barn', { tint: '#8d8176' });
   const log = new Batch();
   const y = ground(2.4, -1.0);
-  log.add(bark, 'wood', new THREE.CylinderGeometry(0.25, 0.29, 3.2, 18, 3).rotateZ(Math.PI / 2), { at: [2.75, y + 0.66, -1.02], roll: 3 });
-  for (const [x, dy] of [[1.6, 0], [3.7, 0.05]] as const) log.add(rock, 'rock', lump(80 + x * 10, [0.95, 0.9, 0.8]), { at: [x, y + 0.2 + dy, -1.05] });
+  log.add(bark, 'wood', new THREE.CylinderGeometry(0.2, 0.24, 3.0, 18, 3).rotateZ(Math.PI / 2), { at: [3.75, y + 0.66, -1.02], roll: 3 });
+  for (const [x, dy] of [[2.7, 0], [4.6, 0.05]] as const) log.add(rock, 'rock', lump(80 + x * 10, [0.95, 0.9, 0.8]), { at: [x, y + 0.2 + dy, -1.05] });
   ctx.addStatic(log.build('log'));
 }
 
@@ -188,11 +202,11 @@ export async function buildCheckpoint(ctx: MissionContext, terrain: Terrain): Pr
   const [planks, barn, concrete, panels, corrugated, rust, snowMat, rusty] = await Promise.all([
     loadMaterial('wood_planks', { streaks: 0.4, grime: { base: 0, height: 0.7, strength: 0.7 } }),
     loadMaterial('wood_barn', { tint: '#a9b7a4', streaks: 0.5 }),
-    loadMaterial(tex('concrete_dirty', 'concrete'), { streaks: 0.7, grime: { base: 0, height: 1.4, strength: 0.5 } }),
-    loadMaterial('concrete_panels', { streaks: 0.6 }),
+    loadMaterial(tex('concrete_dirty', 'concrete'), { tint: tone(tex('concrete_dirty', 'concrete'), [0.24, 0.24, 0.24]), streaks: 0.7, grime: { base: 0, height: 1.4, strength: 0.5 } }),
+    loadMaterial('concrete_panels', { streaks: 0.7, tint: tone('concrete_panels', [0.2, 0.2, 0.2]) }),
     loadMaterial('corrugated', { tint: '#c7ccd2' }),
     loadMaterial('metal_rust', { tint: '#8f7d70' }),
-    loadMaterial('snow' as TextureKey, { tint: '#ffffff', repeat: 0.35 }),
+    loadMaterial('snow' as TextureKey, { tint: tone('snow' as TextureKey, SNOW), repeat: 0.35 }),
     loadMaterial('metal_painted', {}),
   ]);
   const steel = paint('#3a3f43', { roughness: 0.55, metalness: 0.6 });
@@ -403,7 +417,7 @@ export async function buildCheckpoint(ctx: MissionContext, terrain: Terrain): Pr
   fireLight.position.set(fire[0], 1.45, fire[2]);
   const hutLight = new THREE.PointLight('#ffc98a', 26, 16, 2);
   hutLight.position.set(hut[0] + 1.5, 2.55, hut[2] + 2.75);
-  const flood = new THREE.SpotLight('#ffe6c2', 1500, 60, 0.62, 0.65, 2);
+  const flood = new THREE.SpotLight('#ffe6c2', 1150, 60, 0.62, 0.65, 2);
   flood.position.set(mast[0] - 0.3, 5.5, mast[2] + 0.3);
   flood.target.position.set(3, 0, -476.5);
   ctx.scene.add(fireLight, hutLight, flood, flood.target);

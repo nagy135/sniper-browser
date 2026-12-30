@@ -5,7 +5,7 @@ import { CATALOGUE } from './catalogue';
 
 export type ClipMeta = { duration: number; speed?: number; once?: boolean };
 /** Head measurements relative to the head bone, used to fit hats. */
-export type HeadFit = { halfWidth: number; front: number; back: number; top: number };
+export type HeadFit = { halfWidth: number; front: number; back: number; top: number; /** Chest surface in front of the Spine2 bone, by height step (0.15, 0.1 … -0.15 m) */ chest: number[] };
 export interface ModelAsset {
   key: string;
   scene: THREE.Group;
@@ -19,6 +19,10 @@ export interface ModelAsset {
 const HAND_BONES = /Hand|Finger|Neck|Head|Blink|Jaw/;
 /** Hip height of the skeletons the clips were captured on. */
 const CLIP_HIP = { m: 0.8952, f: 0.9194 };
+
+const caches = new Map<string, ActorAssets>();
+/** One decoded-asset cache per base path, shared by all actor systems. */
+export function sharedAssets(base: string, anisotropy: number): ActorAssets { let c = caches.get(base); if (!c) caches.set(base, (c = new ActorAssets(base, anisotropy))); return c; }
 
 export class ActorAssets {
   private loader = new GLTFLoader();
@@ -41,8 +45,15 @@ export class ActorAssets {
 
   model(key: string): Promise<ModelAsset> {
     let p = this.models.get(key);
-    if (!p) this.models.set(key, (p = this.loadModel(key)));
+    if (!p) { this.models.set(key, (p = this.loadModel(key))); p.catch(() => this.models.delete(key)); }
     return p;
+  }
+
+  /** Free GPU memory but keep the decoded assets: three.js uploads them again on the next use. */
+  releaseGpu(): void {
+    for (const p of this.models.values()) p.then((a) => a.mesh.forEach((m) => {
+      m.geometry.dispose(); flattened.get(m.geometry)?.dispose(); m.skeleton.dispose(); const mat = m.material as THREE.MeshPhysicalMaterial; mat.map?.dispose(); mat.normalMap?.dispose(); mat.dispose();
+    }), () => {});
   }
 
   private async loadModel(key: string): Promise<ModelAsset> {
@@ -73,12 +84,12 @@ export class ActorAssets {
     const mat = new THREE.MeshPhysicalMaterial({ name: n, map: old.map, normalMap: old.normalMap, roughness: old.roughness, metalness: 0, alphaTest: old.alphaTest, side: old.side });
     mat.normalScale.copy(old.normalScale);
     const head = /head/.test(n), hard = /helmet|pistol|glasses/.test(n), hair = /opacity/.test(n);
-    if (head) { mat.specularIntensity = 0.55; mat.sheen = 0.25; mat.sheenRoughness = 0.5; mat.sheenColor.set('#ffd9c8'); }
-    else if (hair) { mat.side = THREE.DoubleSide; mat.alphaToCoverage = false; mat.shadowSide = THREE.DoubleSide; }
-    else if (!hard) { mat.specularIntensity = 0.45; mat.sheen = 0.3; mat.sheenRoughness = 0.75; mat.sheenColor.set('#8c8c90'); }
+    if (head) { mat.specularIntensity = 0.5; }
+    else if (hair) { mat.side = THREE.DoubleSide; mat.specularIntensity = 0.25; mat.roughness = 0.75; mat.envMapIntensity = 0.8; mat.transparent = true; mat.alphaTest = 0.12; mat.depthWrite = true; mesh.renderOrder = 1; mat.shadowSide = THREE.DoubleSide; }
+    else if (!hard) { mat.specularIntensity = 0.4; }
     for (const t of [mat.map, mat.normalMap]) if (t) t.anisotropy = this.anisotropy;
     mesh.material = mat;
-    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.castShadow = true; mesh.receiveShadow = !hair;
     // Cloth mask: 0 on hands and neck so tints never colour the skin.
     const g = mesh.geometry, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, cloth = new Float32Array(si.count);
     const skin = mesh.skeleton.bones.map((b) => HAND_BONES.test(b.name));
@@ -92,7 +103,7 @@ export class ActorAssets {
 
 function measureHead(scene: THREE.Object3D, meshes: THREE.SkinnedMesh[]): HeadFit {
   const head = scene.getObjectByName('Bip01_Head')!.getWorldPosition(new THREE.Vector3());
-  const v = new THREE.Vector3(); const fit = { halfWidth: 0.07, front: 0.08, back: -0.08, top: 0.2 };
+  const v = new THREE.Vector3(); const fit = { halfWidth: 0.07, front: 0.08, back: -0.08, top: 0.2, chest: [0.09, 0.1, 0.11, 0.12, 0.12, 0.12, 0.12] };
   for (const m of meshes) {
     if (!/head|opacity/.test((m.material as THREE.Material).name)) continue;
     const p = m.geometry.attributes.position;
@@ -102,12 +113,30 @@ function measureHead(scene: THREE.Object3D, meshes: THREE.SkinnedMesh[]): HeadFi
       if (v.y > 0.145 && v.y < 0.18) { fit.halfWidth = Math.max(fit.halfWidth, Math.abs(v.x)); fit.front = Math.max(fit.front, v.z); fit.back = Math.min(fit.back, v.z); }
     }
   }
+  const spine = scene.getObjectByName('Bip01_Spine2')!.getWorldPosition(new THREE.Vector3()); const depth = fit.chest.map(() => 0);
+  for (const m of meshes) { if (!/body/.test((m.material as THREE.Material).name)) continue; const p = m.geometry.attributes.position; for (let i = 0; i < p.count; i++) { m.getVertexPosition(i, v); m.localToWorld(v).sub(spine); const x = Math.abs(v.x), k = Math.round((0.15 - v.y) / 0.05); if (x > 0.06 && x < 0.16) for (const j of [k - 1, k, k + 1]) if (j >= 0 && j < depth.length) depth[j] = Math.max(depth[j], v.z); } }
+  fit.chest = depth.map((z, i) => (z > 0.03 ? z : fit.chest[i]));
   return fit;
+}
+
+const flattened = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
+/** Geometry with the hair pressed down, for wearing under a hat. Call on the asset meshes in the bind pose. */
+export function underHat(mesh: THREE.SkinnedMesh, fit: HeadFit): THREE.BufferGeometry {
+  const src = mesh.geometry; let g = flattened.get(src); if (g) return g;
+  g = src.clone(); const head = mesh.skeleton.bones.findIndex((b) => b.name === 'Bip01_Head'), p = src.attributes.position, si = src.attributes.skinIndex, sw = src.attributes.skinWeight, out = new Float32Array(p.count * 3);
+  const M = new THREE.Matrix4().multiplyMatrices(mesh.skeleton.bones[head].matrixWorld, mesh.skeleton.boneInverses[head]).multiply(mesh.bindMatrix), I = M.clone().invert(); const c = new THREE.Vector3().setFromMatrixPosition(mesh.skeleton.bones[head].matrixWorld), mid = (fit.front + fit.back) / 2, v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i); let w = 0; for (let k = 0; k < 4; k++) if (si.getComponent(i, k) === head) w += sw.getComponent(i, k);
+    if (w > 0.5) { v.applyMatrix4(M).sub(c); const t = THREE.MathUtils.smoothstep(v.y, 0.115, 0.155); if (t > 0) { const s = 1 - 0.13 * t; v.x *= s; v.z = mid + (v.z - mid) * s; v.y = 0.12 + (v.y - 0.12) * (1 - 0.12 * t); } v.add(c).applyMatrix4(I); }
+    v.toArray(out, i * 3);
+  }
+  g.setAttribute('position', new THREE.BufferAttribute(out, 3)); flattened.set(src, g); return g;
 }
 
 /** Multiply the clothing (not skin) with a colour. */
 export function tinted(src: THREE.MeshPhysicalMaterial, tint: string): THREE.MeshPhysicalMaterial {
-  const m = src.clone(); const color = new THREE.Color(tint);
+  const m = src.clone(); const color = new THREE.Color(tint); const luma = Math.max(0.02, color.r * 0.21 + color.g * 0.72 + color.b * 0.07);
+  color.multiplyScalar(Math.min(4, luma ** -0.6)); // shift the hue without darkening as much as a plain multiply
   m.onBeforeCompile = (s) => {
     s.uniforms.uTint = { value: color };
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aCloth; varying float vCloth;').replace('#include <uv_vertex>', '#include <uv_vertex>\nvCloth = aCloth;');

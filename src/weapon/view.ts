@@ -40,8 +40,8 @@ const F = {
 };
 const HAND: Record<'grip' | 'knob' | 'fore' | 'mag', HandPose> = {
   grip: { palm: v3(0.034, -0.066, 0.094), dir: v3(-0.22, 0.02, -1), normal: v3(-1, -0.05, 0.2), fingers: F.trigger },
-  knob: { palm: v3(0.030, 0.012, -0.004), dir: v3(-0.62, 0.30, -0.72), normal: v3(-0.55, -0.72, 0.1), fingers: F.knob },
-  fore: { palm: v3(-0.012, -0.050, -0.285), dir: v3(0.42, 0.04, -0.90), normal: v3(0.42, 0.90, 0.05), fingers: F.fore },
+  knob: { palm: v3(0.034, 0.004, 0.006), dir: v3(-0.62, 0.42, -0.66), normal: v3(-0.68, -0.52, 0.30), fingers: F.knob },
+  fore: { palm: v3(0.010, -0.047, -0.285), dir: v3(0.70, 0.06, -0.71), normal: v3(0.05, 1, 0.05), fingers: F.fore },
   mag: { palm: v3(-0.012, -0.112, -0.088), dir: v3(0.52, 0.22, -0.82), normal: v3(0.82, 0.05, 0.55), fingers: F.mag },
 };
 
@@ -51,9 +51,9 @@ const POSE: Record<'stand' | 'crouch' | 'prone' | 'aim' | 'low' | 'bolt' | 'relo
   crouch: { p: v3(0.100, -0.160, -0.405), r: new THREE.Euler(0.014, 0.052, 0.026) },
   prone: { p: v3(0.080, -0.146, -0.385), r: new THREE.Euler(0.0, 0.032, 0.0) },
   aim: { p: v3(0, -SCOPE_Y, -OCULAR_Z - 0.052), r: new THREE.Euler(0, 0, 0) },
-  low: { p: v3(0.060, -0.245, -0.330), r: new THREE.Euler(-0.34, 0.42, 0.16) },
-  bolt: { p: v3(-0.006, 0.012, 0.0), r: new THREE.Euler(0.030, 0.020, 0.115) },
-  reload: { p: v3(-0.012, 0.062, 0.030), r: new THREE.Euler(0.17, -0.05, -0.38) },
+  low: { p: v3(0.050, -0.190, -0.360), r: new THREE.Euler(-0.20, 0.46, 0.20) },
+  bolt: { p: v3(-0.062, 0.030, -0.060), r: new THREE.Euler(0.050, 0.150, 0.360) },
+  reload: { p: v3(-0.045, 0.105, -0.075), r: new THREE.Euler(0.24, -0.16, -0.58) },
 };
 
 class Spring {
@@ -116,7 +116,8 @@ void main() {
   vec3 c = img * pupil * inner * 0.8;
   float fres = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 4.0);
   float refl = smoothstep(0.35, 0.0, abs(length(vP - vec2(-0.25, 0.42)) - 0.42)) * (1.0 - uOpen);
-  c += uSky * (0.012 + 0.45 * fres) * vec3(0.55, 0.9, 0.75) + uSky * refl * vec3(0.035, 0.05, 0.075);
+  refl *= smoothstep(-0.1, 0.55, vP.y - vP.x * 0.6);
+  c += uSky * (0.010 + 0.45 * fres) * vec3(0.55, 0.9, 0.75) + uSky * refl * vec3(0.030, 0.036, 0.046);
   gl_FragColor = vec4(clamp(c, 0.0, 64.0), 1.0);
 }`;
 const LENS_VERT = /* glsl */ `
@@ -131,6 +132,7 @@ class Weapon implements WeaponView {
   private readonly armsRoot = new THREE.Group();
   private readonly fx = new Effects();
   private readonly sun = new THREE.DirectionalLight('#ffffff', 3);
+  private readonly fill = new THREE.HemisphereLight('#dfe9f5', '#8a8272', 0.5);
   private readonly sunDir = v3(-0.4, 0.8, 0.3).normalize();
   private readonly parts = new Map<string, THREE.Object3D>();
   private readonly partHome = new Map<string, THREE.Vector3>();
@@ -158,11 +160,11 @@ class Weapon implements WeaponView {
   private prone = 0;
   private boltDuringReload = false;
   private lastPhase = 'ready';
-  private readonly dust = new THREE.Color(0.42, 0.36, 0.28);
+  private readonly dust = new THREE.Color(0.66, 0.58, 0.46);
   private quality: Quality = 'high';
 
   constructor() {
-    this.scene.add(this.rig, this.fx.group, this.sun, this.sun.target);
+    this.scene.add(this.rig, this.fx.group, this.sun, this.sun.target, this.fill);
     this.rig.add(this.rifle, this.armsRoot);
     this.armsRoot.userData.armRoot = true;
     this.fx.haze.scale.set(0.42, 0.13, 1);
@@ -196,6 +198,7 @@ class Weapon implements WeaponView {
       texture('detail_leather.webp', false), texture('detail_cloth.webp', false),
     ]);
     const metal = new THREE.MeshStandardMaterial({ map: rc, roughnessMap: ro, metalnessMap: ro, aoMap: ro, normalMap: rn, roughness: 1, metalness: 1 });
+    metal.color.setScalar(1.05);
     for (const node of [...rifle.scene.children]) {
       node.traverse((o) => {
         const m = o as THREE.Mesh;
@@ -275,7 +278,10 @@ class Weapon implements WeaponView {
 
   setEnvironment(env: THREE.Texture | null, intensity: number, sunDir: THREE.Vector3, sunColor: THREE.Color, sunIntensity: number): void {
     this.scene.environment = env;
-    this.scene.environmentIntensity = intensity;
+    // the rifle is held in the open: a little more sky than the world gets, so dark metal keeps its edges,
+    // and at night the hands never vanish completely.
+    this.scene.environmentIntensity = Math.max(0.15, intensity * lerp(1.65, 1.3, clamp(intensity)));
+    this.fill.intensity = intensity * 0.12 + sunIntensity * 0.07;
     this.sunDir.copy(sunDir).normalize();
     this.sun.color.copy(sunColor);
     this.sun.intensity = sunIntensity;
@@ -290,7 +296,7 @@ class Weapon implements WeaponView {
 
   private syncLens(): void {
     if (!this.lens) return;
-    (this.lens.uniforms.uSky!.value as THREE.Color).copy(this.fx.ambient);
+    (this.lens.uniforms.uSky!.value as THREE.Color).copy(this.fx.ambient).multiply(new THREE.Color(0.80, 0.95, 1.12));
     (this.lens.uniforms.uGround!.value as THREE.Color).copy(this.fx.ambient).multiply(new THREE.Color(0.34, 0.33, 0.24));
   }
 
@@ -397,7 +403,7 @@ class Weapon implements WeaponView {
     p.lerp(POSE.low.p, clamp(low, 0, 1.6));
     r.lerp(v3(POSE.low.r.x, POSE.low.r.y, POSE.low.r.z), clamp(low, 0, 1.6));
     // the scope swings up on an arc instead of sliding straight in
-    const e = aim * aim * (3 - 2 * aim);
+    const e = step(0, 0.86, aim); // fully behind the glass when the overlay takes over
     p.lerp(POSE.aim.p, e);
     r.multiplyScalar(1 - e);
     p.y -= Math.sin(e * Math.PI) * 0.010;
@@ -519,6 +525,7 @@ class Weapon implements WeaponView {
       const grab = Math.sin(clamp(toKnob) * Math.PI);
       let rf = lerpFingers(lerpFingers(F.trigger, F.squeeze, squeeze), F.knob, toKnob);
       rf = lerpFingers(rf, F.open, grab * 0.75);
+      this.armR.pole.set(lerp(0.75, 1, toKnob), lerp(-0.75, -0.42, toKnob), 0.25);
       this.place(this.armR, rPos, rQ, rf);
 
       const magPos = HAND.mag.palm.clone();

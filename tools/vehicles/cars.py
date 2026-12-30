@@ -2,7 +2,7 @@
 import os
 from kitlib import *
 
-def wheel(R, W, rim, kind='alloy', dual=False, name='wheel', seg=90, spokes=5):
+def wheel(R, W, rim, kind='alloy', dual=False, name='wheel', seg=72, spokes=5):
     """Wheel around the x axis, outer face towards +x. R tyre radius, W tyre width, rim = rim radius."""
     h = W / 2; s = R - rim
     prof = [(-h * .78, rim - .004), (-h * .86, rim + .006), (-h * .90, rim + s * .10), (-h * .985, rim + s * .38), (-h, rim + s * .55), (-h * .975, rim + s * .74), (-h * .93, rim + s * .86), (-h * .86, R - .014), (-h * .78, R - .005)]
@@ -89,17 +89,17 @@ def _build_car(S):
         if S.get('nocabin'): return L
         zz = z + wsc * x * x * np.tanh((z - zc) / .4); r = Rf(zz); sr = slope(Rf, zz); gt = (y - (r - S.get('rcrown', .045) * x * x)) / np.sqrt(1 + sr * sr)
         gx = (x - (Wg(z) - tum * (y - ybelt) - S.get('gcurve', .10) * np.maximum(y - ybelt, 0) ** 2)) / math.sqrt(1 + tum * tum); G = smax(gx, gt, S.get('kroof', .09)); G = smax(G, .5 - y, .05)
-        if 'cabrear' in S: cr = S['cabrear']; G = smax(G, (cr[0] + cr[1] * (y - ybelt) + .05 * x * x) - z, .06)
-        G = smin(L, G, kf)
+        cr = S.get('cabrear', (zr + .14, 0)); G = smax(G, (cr[0] + cr[1] * (y - ybelt) + .05 * x * x) - z, .06)
+        G = smax(G, z - (zf - .15), .06); G = smin(L, G, kf)
         if 'bed' in S: b = S['bed']; box = np.maximum(np.maximum(x - b['w'], np.maximum(b['z0'] - z, z - b['z1'])), b['y'] - y); G = smax(G, -box, .02)
         return G
     h = S.get('voxel', .024); lo, hi = (-1.15, .05, zr - .15), (1.15, S['height'] + .15, zf + .15); fld = Field(F, lo, hi, h)
-    solid = fld.mesh(0, 'paint', S.get('keep', .42), 'solid'); print('solid', tris(solid))
+    solid = fld.mesh(0, 'paint', S.get('keep', .42) * .7, 'solid'); print('solid', tris(solid))
     # ---- cabin cavity
     c = S['cavity']
     def C(P): y, z = P[:, 1], P[:, 2]; off = .034 + .055 * np.clip((ybelt - .02 - y) / .06, 0, 1); return np.maximum(np.maximum(F(P) + off, c['floor'] - y), np.maximum(z - c['z1'] - .0 * y, c['z0'] - z))
     cav = Field(C, lo, hi, .04).mesh(0, 'interior', .5, 'cavity'); remat(cav, lambda m, p, n: 'headliner' if p.y > S['height'] - .16 else None)
-    gapfloor = fld.mesh(-.024, 'black', .3, 'gapfloor'); shell = cut(dup(solid), cav)
+    gapfloor = fld.mesh(-.024, 'black', .3, 'gapfloor', 2); shell = cut(dup(solid), cav)
     sheet = {}
     def sheetcut(tool, off, m, name):
         if off not in sheet: sheet[off] = fld.mesh(off, 'sheet', .5, 'sheet')
@@ -131,7 +131,7 @@ def _build_car(S):
     det = []
     def recess(axis, p, a, b, depth, m='black'):
         t = prism(axis, p, a, b, m); 
-        if depth not in sheet.setdefault('solid', {}): sheet['solid'][depth] = fld.mesh(-depth, m, .3, 'rs')
+        if depth not in sheet.setdefault('solid', {}): sheet['solid'][depth] = fld.mesh(-depth, m, .3, 'rs', 1)
         cut(t, dup(sheet['solid'][depth])); cut(shell, t)
     S['details'](dict(F=F, recess=recess, sheet=sheetcut, det=det, shell=lambda: shell, ray=lambda ax, p, a, b, off=0: ray(F, ax, p, a, b, off), wins=wins, S=S, cut=lambda *t: cut(shell, *t), zc=zc))
     stamp('details')

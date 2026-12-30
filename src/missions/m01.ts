@@ -2,9 +2,9 @@
 import * as THREE from 'three';
 import type { ActorStep, MissionDef } from '../core/types';
 import { createGrass, createTerrain, fbm, scatter, setWetness, smooth, type ScatterModel } from '../world';
-import { glow, hasModel, placeModels, stack, texture, type Placement } from './m01-build';
+import { canScatter, glow, placeModels, stack, texture, type Placement } from './m01-build';
 import { createMistBanks } from './m01-mist';
-import { buildWorks, inYard, onRoad, quarryHeight } from './m01-quarry';
+import { buildWorks, inYard, onHeap, onRoad, quarryHeight, WATER_LEVEL } from './m01-quarry';
 import { createCar, createTipper, follow } from './m01-vehicles';
 
 const TARGET = 'broker';
@@ -35,11 +35,11 @@ export const mission: MissionDef = {
     hints: ['Lie prone before you aim. The ledge carries the rifle.', 'Hold your breath only when you are ready to fire. You have about seven seconds.', 'He stands still during the phone call. There is no need to rush.'],
   },
   env: {
-    hdri: 'dawn_clear', hdriRotationDeg: 0, environmentIntensity: 0.42, backgroundIntensity: 0.62,
-    sun: { azimuthDeg: 62, elevationDeg: 9.5, color: '#ffc58c', intensity: 5.2 },
-    fog: { color: '#b3b0ae', sunColor: '#ffcf98', density: 0.0019, heightFalloff: 0.045, baseHeight: 0, skyBlend: 0.75 },
-    exposure: 0.92,
-    grade: { contrast: 1.04, saturation: 1.02, temperature: 0.06, shadowsTint: '#7a808a', highlightsTint: '#86807a', vignette: 0.32, grain: 0.28 },
+    hdri: 'dawn_clear', hdriRotationDeg: 0, environmentIntensity: 0.42, backgroundIntensity: 0.8,
+    sun: { azimuthDeg: 82, elevationDeg: 11.5, color: '#ffd0a0', intensity: 10.5 },
+    fog: { color: '#a3aab4', sunColor: '#ffcd98', density: 0.00115, heightFalloff: 0.04, baseHeight: 0, skyBlend: 0.75 },
+    exposure: 0.98,
+    grade: { contrast: 1.04, saturation: 1.02, temperature: -0.03, shadowsTint: '#76808e', highlightsTint: '#86807a', vignette: 0.32, grain: 0.28 },
     bloom: { strength: 0.5, threshold: 1.1, radius: 0.75 }, mirage: 0.04, weather: {}, air: { temperatureC: 7, pressureHpa: 1009, humidity: 0.88 },
   },
   wind: { bearingDeg: 250, speed: 0.8, gust: 0.5, gustPeriod: 14 },
@@ -50,15 +50,15 @@ export const mission: MissionDef = {
 
   async build(ctx) {
     ctx.progress(0.02, 'Cutting the terraces');
-    setWetness(0.6);
+    setWetness(0.34);
     const terrain = await createTerrain({
-      size: 3600, center: [0, -300], height: quarryHeight, segments: 720,
-      focus: [{ x: 0, z: -2, radius: 9, resolution: 0.22 }, { x: 0, z: -222, radius: 62, resolution: 0.5 }, { x: 0, z: -300, radius: 110, resolution: 1 }, { x: -20, z: -60, radius: 90, resolution: 1.4 }],
+      size: 3600, center: [0, -300], height: quarryHeight, segments: 300,
+      focus: [{ x: 0, z: -2, radius: 9, resolution: 0.22 }, { x: 0, z: -222, radius: 62, resolution: 0.5 }, { x: 0, z: -292, radius: 78, resolution: 1 }, { x: -118, z: -170, radius: 62, resolution: 1 }, { x: -10, z: -60, radius: 80, resolution: 1.5 }],
       layers: [
-        { texture: texture('grass_dry', 'rocky_terrain'), tint: '#b9b596' },
-        { texture: texture('gravel', 'dry_ground'), tint: '#cfc4b4', mask: (x, z, h) => Math.max(inYard(x, z), onRoad(x, z), z < -285 && h > 4 && h < 48 ? 0.85 : 0, z > -9 && z < 4 && Math.abs(x) < 7 ? 0.45 + fbm(x, z, 3, 3) : 0) },
-        { texture: texture('gravel_road', 'gravel'), tint: '#b9a894', mask: (x, z) => onRoad(x, z) * 0.9 },
-        { texture: texture('quarry', 'cliff'), tint: '#d6cbbd', slope: [33, 46] },
+        { texture: texture('grass', 'grass_dry'), tint: '#a5a183' },
+        { texture: texture('gravel', 'dry_ground'), tint: '#cfc4b4', mask: (x, z, h) => Math.max(inYard(x, z), onHeap(x, z), onRoad(x, z), z < -285 && h > 4 && h < 48 ? 0.85 : 0, z > -9 && z < 4 && Math.abs(x) < 7 ? 0.45 + fbm(x, z, 3, 3) : 0, smooth(0.12, 0.4, fbm(x + 90, z, 17, 4)) * 0.9) },
+        { texture: texture('sand_gravel', 'gravel'), tint: '#9d9a92', normalScale: 0.7, roughness: 1.25, mask: (x, z) => onRoad(x, z) * 0.9 },
+        { texture: texture('quarry', 'cliff'), tint: '#cfc8bf', slope: [33, 46], mask: (x, z) => 1 - onHeap(x, z) },
       ],
       macro: 0.55,
     });
@@ -89,14 +89,14 @@ export const mission: MissionDef = {
       { model: 'Barrel_02', at: [16.5, -231], yaw: 10 }, { model: 'Barrel_02', at: [17.2, -231.4], yaw: 70 }, { model: 'Barrel_01', at: [16.7, -231.9], yaw: 140 }, { model: 'Barrel_02', at: [18.6, -230.1], yaw: 0, y: ground(18.6, -230.1) + 0.24, tilt: [90, 30, 0] },
       { model: 'barrel_03', at: [41, -240.5] }, { model: 'barrel_03', at: [41.8, -240.9], yaw: 60 },
       ...[0, 1, 2, 3].map((i): Placement => ({ model: 'old_tyre', at: [44.5, -238.5], y: ground(44.5, -238.5) + i * 0.24, yaw: i * 40 })), { model: 'old_tyre', at: [45.6, -237.7], yaw: 20 }, { model: 'rusted_wheel_rim_01', at: [46.5, -238.6] },
-      { model: 'concrete_road_barrier', at: [34, -217.6], yaw: 3 }, { model: 'concrete_road_barrier', at: [37.2, -217.9], yaw: -5 }, { model: 'concrete_road_barrier_02', at: [-29, -211], yaw: 64 },
+      { model: 'concrete_road_barrier', at: [34, -217.6], yaw: 3 }, { model: 'concrete_road_barrier', at: [37.2, -217.9], yaw: -5 }, { model: 'concrete_road_barrier', at: [-29, -213], yaw: 64 },
       { model: 'portable_generator', at: [23.4, -240.6], yaw: -10 }, { model: 'metal_jerrycan_green', at: [22.2, -239.9], yaw: 30 }, { model: 'propane_tank', at: [34.2, -240.6] },
       { model: 'utility_box_02', at: [-27.8, -255.4], yaw: 0 }, { model: 'hand_truck', at: [-8.3, -228.4], yaw: 120 }, { model: 'dead_tree_trunk', at: [-31, -188], yaw: 40 },
     ];
     ctx.addStatic(await placeModels(ground, props));
 
     ctx.progress(0.6, 'Scattering stone');
-    const only = (...keys: string[]) => keys.filter(hasModel) as ScatterModel[];
+    const only = (...keys: string[]) => keys.filter(canScatter) as ScatterModel[];
     const rocks = async (keys: string[], o: Omit<Parameters<typeof scatter>[0], 'model' | 'ground'>, solid = true) => {
       const model = only(...keys);
       if (model.length) ctx.addStatic((await scatter({ ...o, model, ground })).object, { collide: solid });
@@ -107,32 +107,40 @@ export const mission: MissionDef = {
       rocks(['namaqualand_boulder_02', 'boulder_01', 'rock_07', 'rock_09'], { area: { x: 0, z: -75, width: 190, depth: 130 }, count: 120, scale: [0.4, 1.7], align: 0.6, sink: 0.25, slope: [4, 40], seed: 4 }),
       rocks(['namaqualand_stones_01', 'stone_01', 'sand_rocks_small_01'], { area: { x: -5, z: -222, width: 130, depth: 80 }, count: 420, scale: [0.35, 1.1], align: 0.9, sink: 0.2, mask: (x, z) => (onRoad(x, z) > 0.4 ? 0.06 : 0.75), seed: 5 }),
       // the hide: a boulder on each side, small stones along the lip
-      rocks(['boulder_01', 'namaqualand_boulder_03'], { points: [{ x: -3.9, z: -2.5, yaw: 0.7, scale: 0.75 }, { x: 4.7, z: -2.3, yaw: 2.4, scale: 0.95 }], sink: 0.24, seed: 6 }),
+      rocks([canScatter('boulder_01') ? 'boulder_01' : 'coast_rocks_05'], { points: [{ x: -3.3, z: -3.0, yaw: 0.7, scale: 0.62 }, { x: 3.9, z: -3.1, yaw: 2.4, scale: 0.8 }, { x: -5.6, z: -1.2, yaw: 1.9, scale: 0.9 }], sink: 0.24, seed: 6 }),
       rocks(['stone_01', 'namaqualand_stones_01'], { area: { x: 0, z: -1.6, width: 9, depth: 4 }, count: 34, scale: [0.12, 0.4], align: 0.9, sink: 0.3, mask: (x) => (Math.abs(x) < 0.7 ? 0.1 : 0.9), seed: 7 }),
       // vegetation
       rocks(['fir_a', 'fir_b', 'pine_a'], { area: { x: -60, z: -420, width: 520, depth: 170 }, count: 420, scale: [0.7, 1.25], spacing: 4, slope: [0, 24], height: [40, 400], mask: (x, z) => smooth(-0.25, 0.3, fbm(x, z, 60)), seed: 8 }, false),
-      rocks(['fir_a', 'fir_b', 'birch_a'], { area: { x: 210, z: -360, width: 380, depth: 330 }, count: 260, scale: [0.6, 1.1], spacing: 5, slope: [0, 26], mask: (x, z) => smooth(0, 0.35, fbm(x, z, 50)) * (1 - onRoad(x, z)) * smooth(110, 170, x), seed: 9 }, false),
+      rocks(['fir_a', 'fir_b', 'birch_a'], { area: { x: 210, z: -360, width: 380, depth: 330 }, count: 260, scale: [0.6, 1.1], spacing: 5, slope: [0, 26], mask: (x, z) => smooth(0, 0.35, fbm(x, z, 50)) * (1 - onRoad(x, z)) * smooth(110, 170, x) * (x < 230 && Math.abs(z + 222 + (x - 0) * 0.14) < 62 ? 0 : 1), seed: 9 }, false),
       rocks(['fir_a', 'pine_b', 'birch_a'], { area: { x: -210, z: -200, width: 200, depth: 420 }, count: 260, scale: [0.7, 1.2], spacing: 5, slope: [0, 26], height: [36, 200], seed: 10 }, false),
-      rocks(['bush_a', 'fir_young', 'shrub_02', 'shrub_03'], { area: { x: 0, z: -80, width: 200, depth: 120 }, count: 130, scale: [0.4, 0.95], slope: [0, 34], mask: (x, z) => smooth(-0.1, 0.3, fbm(x, z, 22)), seed: 11 }, false),
-      rocks(['bush_a', 'fir_young', 'birch_a'], { area: { x: -10, z: -300, width: 200, depth: 60 }, count: 60, scale: [0.35, 0.8], slope: [0, 26], height: [8, 46], seed: 12 }, false),
+      rocks(['bush_a', 'shrub_02', 'wild_rooibos_bush'], { area: { x: 0, z: -80, width: 220, depth: 130 }, count: 330, scale: [0.45, 1.15], slope: [0, 34], mask: (x, z) => smooth(0, 0.3, fbm(x, z, 22)), seed: 11 }, false),
+      rocks(['bush_a', 'wild_rooibos_bush', 'birch_a'], { area: { x: -10, z: -300, width: 200, depth: 60 }, count: 60, scale: [0.35, 0.8], slope: [0, 26], height: [8, 46], seed: 12 }, false),
       rocks(['weed_plant_02', 'nettle_plant', 'dandelion_01', 'grass_medium_01'], { area: { x: 0, z: -225, width: 120, depth: 90 }, count: 220, scale: [0.6, 1.3], slope: [0, 20], mask: (x, z) => (onRoad(x, z) > 0.1 ? 0 : 0.35 + smooth(0, 0.4, fbm(x, z, 12))), seed: 13 }, false),
     ]);
 
     ctx.progress(0.82, 'Growing grass');
     const grass = await Promise.all([
-      createGrass({ area: { x: 0, z: 0, radius: 9 }, ground, density: 16, height: [0.1, 0.34], color: '#6b6d3c', tip: '#b7a66e', dryness: 0.6, seeds: 0.25, softness: 0.7, clear: [{ x: 0, z: -1.6, radius: 0.75 }], mask: (x, z) => 0.25 + smooth(-0.1, 0.35, fbm(x, z, 2.6, 3)), seed: 2 }),
-      createGrass({ area: { x: 0, z: -70, width: 170, depth: 120 }, ground, density: 1.6, height: [0.25, 0.6], width: 0.014, color: '#6b6a3e', tip: '#a8996a', dryness: 0.6, mask: (x, z) => smooth(-0.15, 0.25, fbm(x, z, 14, 3)), seed: 3 }),
+      createGrass({ area: { x: 0, z: 0, radius: 9 }, ground, density: 16, height: [0.1, 0.34], color: '#6b6d3c', tip: '#b7a66e', dryness: 0.6, seeds: 0.25, softness: 0.7, mask: (x, z) => (Math.abs(x) < 1.1 - z * 0.12 && z < 0.4 ? 0 : 0.25) + (Math.abs(x) < 1.1 - z * 0.12 && z < 0.4 ? 0 : 1) * smooth(-0.1, 0.35, fbm(x, z, 2.6, 3)), seed: 2 }),
+      createGrass({ area: { x: 0, z: -70, width: 170, depth: 120 }, ground, density: 1.7, height: [0.3, 0.75], width: 0.016, color: '#6b6d42', tip: '#8c8761', dryness: 0.45, mask: (x, z) => smooth(-0.2, 0.2, fbm(x, z, 14, 3)), seed: 3 }),
     ]);
     for (const g of grass) ctx.addStatic(g.object, { collide: false });
 
     const banks: [number, number][] = [];
     for (let i = 0; i < 34; i++) banks.push([Math.sin(i * 12.9) * 95 - 5, -182 - ((i * 37) % 100)]);
-    const mist = createMistBanks({ points: banks, ground: (x, z) => Math.min(ground(x, z), 2.5), size: [42, 5.5], color: '#d3bfa8', opacity: 0.3, drift: [-0.1, 0.03] });
+    const mist = createMistBanks({ points: banks, ground: (x, z) => Math.min(ground(x, z), 2.5), size: [42, 5.5], color: '#d3bfa8', opacity: 0.2, drift: [-0.1, 0.03] });
     ctx.addStatic(mist.object, { collide: false, shadow: false });
+
+    // standing water wherever the yard dips below one level
+    const water = new THREE.Mesh(new THREE.PlaneGeometry(150, 100).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#17150f', roughness: 0.035, metalness: 0, envMapIntensity: 1.25 }));
+    water.position.set(-4, WATER_LEVEL, -222);
+    water.receiveShadow = true;
+    water.name = 'puddles';
+    water.userData.surface = 'water';
+    ctx.addStatic(water, { shadow: false });
 
     const halos: THREE.Sprite[] = [];
     for (const p of works.lamps) {
-      const halo = glow('#ff9a42', 3.6, 2.2);
+      const halo = glow('#ff9a42', 2.6, 1.6);
       halo.position.copy(p);
       const light = new THREE.PointLight('#ff9340', 60, 26, 2);
       light.position.copy(p).add(new THREE.Vector3(0, -0.4, 0.2));
@@ -249,7 +257,7 @@ export const mission: MissionDef = {
           if (time > 8) tell('prone', 'Get flat on the ledge. Prone is the steadiest you will ever be.');
         } else if (p.aimBlend < 0.6) {
           ctx.setObjective(ctx.hasFlag('parked') ? 'Look through the scope (right mouse)' : 'Watch the car. Look through the scope (right mouse)');
-          if (time > 14) tell('scope', 'Now get behind the glass. Use the wheel to bring him closer.');
+          if (time > 14) tell('scope', 'Now get behind the glass. Use the wheel to pull the yard closer.');
         } else if (!ctx.hasFlag('calling')) {
           ctx.setObjective(ranged ? 'Identify Harrow: charcoal suit, dark glasses, briefcase' : 'Find Harrow. Range him with F');
           if (ctx.hasFlag('at-crate')) tell('ident', 'Charcoal suit, dark glasses, briefcase. That is Harrow. Two hundred and twenty metres, hold dead on.');

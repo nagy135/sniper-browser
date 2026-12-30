@@ -73,14 +73,14 @@ def interior(S, x=.37, zs=.10, y=.42, rear=None, dash=.78, wheelz=.42, console=T
     o = []; yb = S['belt']
     for s in (1, -1): o += seat(s * x, y, zs)
     if rear is not None:
-        for s in (1, -1): o += seat(s * .34, y + .02, rear, .60, True, .60)
-        o.append(rbox((0, y + .05, rear), (.20, .14, .50), .04, 'seat')); o.append(rbox((0, y + .38, rear - .33), (.2, .52, .12), .04, 'seat', (-.28, 0, 0)))
+        for s in (1, -1): o += seat(s * .34, y - .03, rear, .60, True, .50)
+        o.append(rbox((0, y + .00, rear), (.20, .14, .50), .04, 'seat')); o.append(rbox((0, y + .30, rear - .33), (.2, .46, .12), .04, 'seat', (-.28, 0, 0)))
     w = S['plan'][len(S['plan']) // 2][1] * 2 - .26; top = ytop or yb - .02
     o += [rbox((0, top - .10, dash), (w, .20, .42), .07, 'interior', (.12, 0, 0), 4), rbox((0, top - .30, dash + .02), (w, .34, .30), .05, 'interior'), rbox((x, top + .015, dash - .10), (.36, .10, .22), .045, 'interior', (.1, 0, 0), 4), rbox((x, top + .015, dash - .205), (.27, .072, .012), .004, 'gloss', (.2, 0, 0)), rbox((0, top + .015, dash - .20), (.27, .15, .016), .006, 'gloss', (.18, 0, 0))]
     for s in (1, -1): o.append(rbox((s * (w / 2 - .12), top - .07, dash - .20), (.13, .07, .02), .008, 'black'))
     if console: o += [rbox((0, y - .02, zs + .15), (.20, .26, .95), .04, 'interior'), rbox((0, y + .13, zs - .10), (.17, .07, .34), .025, 'seat'), cyl((0, y + .16, zs + .32), .022, .10, 'y', 'interior', 12)]
-    o += steering(x, top - .06, wheelz + .02); t = roofline(S); o.append(rbox((0, t(S['zc'] + .02, .10), S['zc'] + .12), (.23, .062, .025), .012, 'interior', (.15, 0, 0)))
-    for s in (1, -1): o.append(rbox((s * .37, t(S['zc'], .045), S['zc'] + .02), (.40, .012, .15), .005, 'headliner', (.5, 0, 0)))
+    o += steering(x, top - .06, wheelz + .02); t = roofline(S); zq = next(z for z in np.linspace(S['zf'], S['zc'], 300) if t(z, 0) > S['ws']['y1']) - .10; o.append(rbox((0, t(zq, .13), zq + .02), (.23, .062, .025), .012, 'interior', (.15, 0, 0)))
+    for s in (1, -1): o.append(rbox((s * .37, t(zq - .04, .075), zq - .04), (.40, .012, .15), .005, 'headliner', (.25, 0, 0)))
     return o
 def under(S):
     zf, zr = S['zf'], S['zr']; o = [tube([(.42, .22, S['axles'][1] - .1), (.45, .24, zr + .35), (.45, .25, zr + .05)], .032, 'steel', 14)]
@@ -89,7 +89,7 @@ def under(S):
 
 # ================================================================= sedan
 def sedan():
-    S = dict(name='sedan', height=1.45, zf=2.37, zr=-2.38, belt=.985, beltslope=-.012, zc=-.25, axles=(1.42, -1.41), arch=.372, wheel=(.335, .225, .235), track=.795, tumble=.40, spokes=5, voxel=.024, keep=.45,
+    S = dict(name='sedan', height=1.45, zf=2.37, zr=-2.38, belt=.985, beltslope=-.012, zc=-.25, axles=(1.42, -1.41), arch=.372, wheel=(.335, .225, .235), track=.795, tumble=.40, spokes=5, voxel=.024,
         top=[(2.4, .66), (2.3, .735), (2.1, .80), (1.8, .855), (1.4, .915), (1.0, .965), (.5, .985), (-.6, .995), (-1.4, 1.03), (-1.9, 1.075), (-2.25, 1.085), (-2.38, 1.075)],
         roof=[(1.22, .86), (.42, 1.335), (.15, 1.415), (-.30, 1.448), (-.75, 1.425), (-1.12, 1.345), (-1.80, 1.075), (-2.2, .93)], roofblur=.085,
         bottom=[(2.4, .30), (2.1, .20), (1.9, .18), (-1.9, .19), (-2.1, .23), (-2.4, .34)], plan=[(2.4, .845), (1.9, .885), (1.4, .910), (.4, .920), (-.6, .920), (-1.4, .915), (-2.0, .885), (-2.4, .845)], gplan=[(1.0, .775), (.3, .815), (-.5, .815), (-1.2, .770), (-1.9, .70)],
@@ -113,7 +113,7 @@ def sedan():
         for s, k in SIDES: c['det'].append(tube(on(c, k, [(z, S['belt'] - .012 * z + .004) for z in np.linspace(.80, -1.50, 40)], .002), .005, 'chrome', 6)); c['det'].append(tube(on(c, k, [(z, .295) for z in np.linspace(.98, -.95, 24)], .003), .012, 'black', 8, .022))
         ypath(c, [(0, z) for z in np.linspace(-1.02, -1.20, 7)], .02, [.004, .012, .014, .016, .017, .015, .012], 'gloss', [.004, .015, .028, .04, .048, .05, .046]); c['det'].append(ellipsoid(on(c, 'f', [(0, .615)], .002)[0], (.05, .032, .008), 'chrome')); c['det'].append(ellipsoid(on(c, 'r', [(0, .985)], .002)[0], (.045, .028, .008), 'chrome'))
         c['det'] += under(S)
-    S['details'] = details; S['interior'] = lambda S: interior(S, rear=-.82); return S
+    S['details'] = details; S['interior'] = lambda S: interior(S, rear=-.72); return S
 
 # ================================================================= suv
 def suv():

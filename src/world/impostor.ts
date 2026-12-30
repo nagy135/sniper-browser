@@ -58,8 +58,13 @@ export function bakeImpostor(renderer: THREE.WebGLRenderer, src: ScatterSource):
         vIY=normalize(vec2(R[0].x,R[0].z)); objectNormal=transpose(R)*vec3(0.0,1.0,0.0); }
       #endif`,
     fragmentPars: 'uniform sampler2D iA,iN; varying vec2 vIU; varying vec2 vIY; vec3 kIN;',
-    fragment: /* glsl */ `{ vec4 t=texture2D(iA,vIU); if(t.a<0.34) discard; diffuseColor.rgb=t.rgb*t.rgb; vec3 n=normalize(texture2D(iN,vIU).xyz*2.0-1.0); kIN=vec3(n.x*vIY.x-n.z*vIY.y,n.y,n.x*vIY.y+n.z*vIY.x); kN=kIN; }`,
+    fragment: /* glsl */ `{ vec4 t=texture2D(iA,vIU); if(t.a<0.36) discard; t.rgb/=t.a; diffuseColor.rgb=t.rgb*t.rgb; vec4 nt=texture2D(iN,vIU); vec3 n=normalize(nt.xyz/max(nt.a,0.2)*2.0-1.0); kIN=vec3(n.x*vIY.x-n.z*vIY.y,n.y,n.x*vIY.y+n.z*vIY.x); kN=kIN*vec3(1.0,0.74,1.0); kN.y+=0.45*(kFbm(kPos.xz*0.9+vIU*vec2(90.0,24.0))-0.47); }`,
     normalCode: 'normal=normalize((viewMatrix*vec4(kIN,0.0)).xyz);',
+    lightCode: `
+#if NUM_DIR_LIGHTS > 0
+{ float bk=max(dot(geometryViewDir,-directLight.direction),0.0); reflectedLight.directDiffuse+=directLight.color*diffuseColor.rgb*vec3(1.15,1.12,0.55)*RECIPROCAL_PI*clamp(0.45-dot(normal,directLight.direction)*0.6,0.0,1.0)*(0.28+0.9*bk*bk*bk); }
+#endif
+reflectedLight.directSpecular*=0.2; reflectedLight.indirectSpecular*=0.1;`,
   });
   return { geometry, material };
 }

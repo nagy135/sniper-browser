@@ -34,7 +34,7 @@ const zoneColour: Record<BodyZone, string> = { head: '#f33', neck: '#f93', chest
 const drawCaps = () => { debug.clear(); for (const a of system.all() as ActorImpl[]) { a.fresh(); for (const c of a.capsules) { const m = new THREE.Mesh(new THREE.CapsuleGeometry(c.r, c.a.distanceTo(c.b), 6, 12), new THREE.MeshBasicMaterial({ color: zoneColour[c.zone], wireframe: true, transparent: true, opacity: 0.5 })); m.position.addVectors(c.a, c.b).multiplyScalar(0.5); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), c.b.clone().sub(c.a).normalize()); debug.add(m); } } };
 const step = (dt: number) => system.update(dt, camera);
 const dev = {
-  system, camera, scene, cam,
+  system, camera, scene, cam, renderer, createActorSystem,
   play(clip: string) { for (const a of system.all()) a.setScript([{ do: 'play', clip, seconds: 1e6 }]); },
   /** Shoot from the camera side at a zone */
   kill(index = 0, zone: BodyZone = 'chest', dir: [number, number, number] = [0, -0.1, -1], power = 2.2) {

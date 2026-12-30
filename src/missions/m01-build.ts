@@ -2,10 +2,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { SurfaceKind } from '../core/types';
-import { loadMaterial, loadModel, rng, type MaterialOptions, type ModelKey, type TextureKey } from '../world';
+import { loadMaterial, loadModel, rng, TREE_KEYS, type MaterialOptions, type ModelKey, type TextureKey } from '../world';
 import { MODEL_INFO, TEXTURE_INFO } from '../world/manifest';
 
 export const hasModel = (key: string): key is ModelKey => key in MODEL_INFO;
+export const canScatter = (key: string): boolean => hasModel(key) || (TREE_KEYS as readonly string[]).includes(key);
 /** First texture set that exists; later entries are fallbacks while the kit is incomplete */
 export const texture = (...keys: string[]): TextureKey => (keys.find((k) => k in TEXTURE_INFO) ?? 'concrete') as TextureKey;
 export const surfaceMaterial = (keys: string[], options: MaterialOptions = {}) => loadMaterial(texture(...keys), options);

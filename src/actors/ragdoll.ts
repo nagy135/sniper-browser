@@ -4,7 +4,7 @@ import { basis, setWorldQuat, wpos, wquat, type BoneMap } from './rig';
 
 const N = ['Pelvis', 'Spine2', 'Neck', 'Head', 'L_UpperArm', 'L_Forearm', 'L_Hand', 'R_UpperArm', 'R_Forearm', 'R_Hand', 'L_Thigh', 'L_Calf', 'L_Foot', 'R_Thigh', 'R_Calf', 'R_Foot', 'L_Toe0', 'R_Toe0'] as const;
 const [PEL, CHE, NEC, HEA, LSH, LEL, LHA, RSH, REL, RHA, LHI, LKN, LFO, RHI, RKN, RFO, LTO, RTO] = N.map((_, i) => i);
-const RADIUS = [0.115, 0.125, 0.07, 0.095, 0.075, 0.048, 0.035, 0.075, 0.048, 0.035, 0.095, 0.058, 0.055, 0.095, 0.058, 0.055, 0.03, 0.03];
+const RADIUS = [0.115, 0.125, 0.07, 0.112, 0.075, 0.048, 0.035, 0.075, 0.048, 0.035, 0.095, 0.058, 0.055, 0.095, 0.058, 0.055, 0.03, 0.03];
 const MASS = [6, 8, 2, 3, 3, 1.5, 1, 3, 1.5, 1, 4, 2.5, 1.5, 4, 2.5, 1.5, 0.8, 0.8];
 const ZONE: Record<BodyZone, number[]> = { head: [HEA, NEC], neck: [NEC, HEA, CHE], chest: [CHE, LSH, RSH, NEC], abdomen: [CHE, PEL, LHI, RHI], pelvis: [PEL, LHI, RHI], arm: [LEL, LSH, CHE], leg: [LKN, LFO, LHI] };
 interface Link { a: number; b: number; min: number; max: number; k: number; brace?: boolean }
@@ -16,13 +16,13 @@ const STEP = 1 / 120;
 /** Position-based ragdoll seeded from the animated pose. Only the ground height function is collided with. */
 export class Ragdoll {
   readonly p: THREE.Vector3[]; private o: THREE.Vector3[]; private links: Link[] = [];
-  private rest = new Map<string, THREE.Quaternion>(); private f0: Record<string, THREE.Quaternion> = {};
+  private rest = new Map<string, THREE.Quaternion>(); private f0: Record<string, THREE.Quaternion> = {}; private p0: THREE.Vector3[];
   private acc = 0; private time = 0; private calm = 0; settled = false; private impacted = false;
   constructor(private bones: BoneMap, private root: THREE.Bone, private scale: number, velocity: THREE.Vector3, impulse: THREE.Vector3, zone: BodyZone, hit: THREE.Vector3, private ground: (x: number, z: number, y: number) => number, private onImpact: () => void) {
     this.p = N.map((n) => wpos(bones[n], V()));
     const up = V().setFromMatrixColumn(bones.Head.matrixWorld, 0).normalize(); this.p[HEA].addScaledVector(up, HEAD_UP * scale);
     for (const [name, b] of Object.entries(bones)) this.rest.set(name, wquat(b, Q()));
-    this.frames(this.f0);
+    this.frames(this.f0); this.p0 = this.p.map((x) => x.clone());
     const L = (a: number, b: number, lo = 1, hi = 1, k = 1, brace = false) => { const D = this.p[a].distanceTo(this.p[b]); this.links.push({ a, b, min: D * lo, max: D * hi, k, brace }); };
     const abs = (a: number, b: number, min: number, max: number, k = 0.6) => this.links.push({ a, b, min: min * scale, max: max * scale, k });
     // Torso: two rigid triangles joined by a spine that bends a little
@@ -92,6 +92,12 @@ export class Ragdoll {
     return out;
   }
 
+  private lids: { bone: THREE.Bone; from: THREE.Vector3; to: THREE.Vector3 }[] | null = null;
+  private closeEyes(): void {
+    this.lids ??= ['L', 'R'].flatMap((s) => { const bone = this.bones[`${s}EyeBlinkTop`]; if (!bone) return []; const from = bone.position.clone(); return [{ bone, from, to: from.clone().add(V().set(-0.0095, 0.0015, 0)) }]; });
+    const k = Math.min(1, Math.max(0, (this.time - 0.25) / 0.3)); for (const l of this.lids) l.bone.position.lerpVectors(l.from, l.to, k * 0.85);
+  }
+
   private apply(): void {
     const b = this.bones, f1 = this.frames({}); const inv = this.root.parent!; inv.updateWorldMatrix(true, false);
     const delta = (k: string) => qa.copy(f1[k]).multiply(qb.copy(this.f0[k]).invert()).clone();
@@ -99,9 +105,9 @@ export class Ragdoll {
     this.root.position.copy(inv.worldToLocal(d.copy(this.p[PEL])));
     const rot = (name: string, r: THREE.Quaternion) => { const bone = b[name]; if (bone) setWorldQuat(bone, qc.copy(r).multiply(this.rest.get(name)!)); };
     setWorldQuat(this.root, qc.copy(dPel).multiply(this.rest.get('Root')!)); rot('Pelvis', dPel);
-    rot('Spine', dPel.clone().slerp(dChe, 0.33)); rot('Spine1', dPel.clone().slerp(dChe, 0.66)); rot('Spine2', dChe); rot('Neck', dChe.clone().slerp(dHead, 0.5)); rot('Head', dHead); rot('L_Clavicle', dChe); rot('R_Clavicle', dChe);
+    rot('Spine', dPel.clone().slerp(dChe, 0.33)); rot('Spine1', dPel.clone().slerp(dChe, 0.66)); rot('Spine2', dChe); rot('Neck', dChe.clone().slerp(dHead, 0.5)); rot('Head', dHead); this.closeEyes(); rot('L_Clavicle', dChe); rot('R_Clavicle', dChe);
     const swing = (name: string, base: THREE.Quaternion, i: number, j: number): THREE.Quaternion => {
-      e.set(1, 0, 0).applyQuaternion(this.rest.get(name)!).applyQuaternion(base); f.subVectors(this.p[j], this.p[i]).normalize(); const r = Q().setFromUnitVectors(e, f).multiply(base); rot(name, r); return r;
+      e.subVectors(this.p0[j], this.p0[i]).normalize().applyQuaternion(base); f.subVectors(this.p[j], this.p[i]).normalize(); const r = Q().setFromUnitVectors(e, f).multiply(base); rot(name, r); return r;
     };
     const lu = swing('L_UpperArm', dChe, LSH, LEL), ll = swing('L_Forearm', lu, LEL, LHA); rot('L_Hand', ll);
     const ru = swing('R_UpperArm', dChe, RSH, REL), rl = swing('R_Forearm', ru, REL, RHA); rot('R_Hand', rl);

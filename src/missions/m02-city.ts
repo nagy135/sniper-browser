@@ -19,14 +19,14 @@ export interface CityMaterials { materials: Record<string, THREE.Material>; temp
 export async function cityMaterials(): Promise<CityMaterials> {
   const glow = streetGlow(1.15), wall = { streaks: 0.45, macro: 0.4, lightCode: glow, key: 'cw' };
   const [wallA, wallB, wallC, stone, trimstone, brick, tiles, slate, roofing, cobble, paving, wood, planks, terrace] = await Promise.all([
-    texture(['plaster_yellow', 'plaster_beige'], wall), texture(['plaster_beige', 'plaster_worn'], wall), texture(['plaster_white'], wall),
+    texture(['plaster_beige'], wall), texture(['plaster_grey', 'plaster_worn'], wall), texture(['plaster_white'], wall),
     texture(['sandstone'], { macro: 0.35, lightCode: glow, key: 'cs', tint: '#ffffff' }), texture(['concrete', 'plaster_white'], { macro: 0.3, streaks: 0.35, lightCode: glow, key: 'ct', normalScale: 0.5 }),
     texture(['brick_red', 'plaster_worn'], { macro: 0.4 }), texture(['roof_tiles'], { macro: 0.6 }), texture(['roof_slate', 'roof_grey', 'roof_tiles'], { macro: 0.5 }), texture(['roof_gravel', 'bitumen', 'concrete_floor'], { macro: 0.5 }),
-    texture(['cobble', 'concrete_floor'], { macro: 0.5, lightCode: streetGlow(0.7), key: 'cg', roughness: 0.72 }), texture(['concrete_pavers', 'concrete_floor'], { macro: 0.4, lightCode: streetGlow(0.8), key: 'cp' }),
+    texture(['cobble', 'asphalt', 'concrete_floor'], { macro: 0.5, lightCode: streetGlow(0.22), key: 'cg', roughness: 0.72 }), texture(['concrete_pavers', 'concrete_floor'], { macro: 0.4, lightCode: streetGlow(0.8), key: 'cp' }),
     texture(['wood_floor', 'wood_planks'], { macro: 0.3 }), texture(['wood_planks'], { macro: 0.3 }), texture(['tiles', 'concrete_floor'], { macro: 0.3 }),
   ]);
   const vertex = <T extends THREE.MeshStandardMaterial>(m: T, surface: string): T => { m.vertexColors = true; m.userData.surface = surface; return m; };
-  const flood = await texture(['concrete', 'plaster_white'], { macro: 0.3, streaks: 0.4, lightCode: floodLight(1.5, 6, 26), key: 'cf' });
+  const flood = await texture(['plaster_white'], { macro: 0.3, streaks: 0.4, lightCode: floodLight(1.5, 6, 26), key: 'cf' });
   const copper = vertex(paint('#ffffff', { roughness: 0.62, metalness: 0.15, macro: 0.7, streaks: 0.5, lightCode: floodLight(0.55, 40, 22, [1, 0.8, 0.55]), key: 'cc' }), 'metal');
   const materials: Record<string, THREE.Material> = {
     wallA, wallB, wallC, stone, trimstone, brick, tiles, slate, roofing, cobble, paving, wood, planks, terrace, flood, copper,
@@ -38,7 +38,7 @@ export async function cityMaterials(): Promise<CityMaterials> {
   materials.tiles.side = materials.slate.side = THREE.DoubleSide;
   (materials.fabric as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
   const trim = vertex(paint('#ffffff', { roughness: 0.75, macro: 0.2, lightCode: streetGlow(0.9), key: 'cv' }), 'plaster');
-  trim.color.setRGB(0.42, 0.42, 0.42);
+  trim.color.setRGB(0.44, 0.415, 0.37);
   return { materials, templates: windowTemplates(trim, windowMaterial(2.1)) };
 }
 
@@ -109,7 +109,7 @@ export function buildCity(ctx: MissionContext, m: CityMaterials): { lamps: [numb
   const cells = new Cells(180), pools: Parameters<typeof lightPools>[0] = [];
   /* streets */
   const ground = cells.at(5, -5, 'ground');
-  ground.quad('cobble', [-420, 0, 260], [420, 0, 260], [420, 0, -760], [-420, 0, -760], [1.25, 1.2, 1.15]);
+  ground.quad('cobble', [-420, 0, 260], [420, 0, 260], [420, 0, -760], [-420, 0, -760], [0.5, 0.48, 0.46]);
   /* blocks: [x0, x1] × [z0, z1] */
   const columns: [number, number][] = [[-5, 55], [67, 128], [140, 206], [219, 290], [-88, -27], [-160, -100], [-236, -172], [-316, -250]];
   const rows: [number, number][] = [[-98, -50], [-160, -110], [-222, -172], [-290, -234], [-352, -300], [-415, -364], [-480, -427], [-546, -492]];
@@ -120,7 +120,7 @@ export function buildCity(ctx: MissionContext, m: CityMaterials): { lamps: [numb
     if ((middle || x0 === -88) && z0 === -290) continue; // the square
     if (middle && z0 === -352) continue; // party building and neighbour
     const line = z0 < -160 && z1 > -300; // must stay under the line of fire
-    const r = rng(seed * 3), detail = z1 < -480 || Math.abs(x0 + x1) > 440 ? 0 : near || (z1 > -300 && Math.abs(x0 + x1) < 320) ? 2 : 1;
+    const r = rng(seed * 3), detail = z1 < -480 || Math.abs(x0 + x1) > 440 ? 0 : near || (z1 > -300 && Math.abs(x0 + x1) < 270) ? 2 : 1;
     block(cells, x0, x1, z0, z1, seed, { floors: line ? [4, 5] : [4, 6], detail, yaw: middle || x0 === -88 ? 0 : (r() - 0.5) * 7 });
   }
   // Beside and behind the tower
@@ -128,11 +128,11 @@ export function buildCity(ctx: MissionContext, m: CityMaterials): { lamps: [numb
   for (const [x0, x1] of [[-88, -27], [-14, 50]] as [number, number][]) for (const z of [40, 108]) block(cells, x0, x1, z, z + 54, seed++, { floors: [4, 5], detail: z === 40 ? 1 : 0 });
   /* far quarters climbing the hills */
   const r = rng(99);
-  for (let i = 0; i < 620; i++) {
-    const a = (r() - 0.5) * 2.1, d = 600 + r() * r() * 1100, x = Math.sin(a) * d, z = -Math.cos(a) * d;
+  for (let i = 0; i < 900; i++) {
+    const a = (r() - 0.5) * 2.1, d = 600 + r() * r() * 1000, x = Math.sin(a) * d, z = -Math.cos(a) * d;
     if (z > -565 || (Math.abs(x + 18) < 55 && z > -720)) continue;
     const b = cells.at(Math.round(x / 700) * 700, -900, 'hill');
-    house(b, { x, z, y: hill(x, z) - 1.5, yaw: (r() - 0.5) * 60, w: 14 + r() * 24, d: 11 + r() * 5, floors: 3 + Math.floor(r() * 3), seed: i + 700, detail: 0, viewer: VIEWER, lit: 0.4 });
+    house(b, { x, z, y: hill(x, z) - 1.5, yaw: (r() - 0.5) * 60, w: d > 900 ? 9 + r() * 9 : 13 + r() * 14, d: 10 + r() * 4, floors: d > 900 ? 1 + Math.floor(r() * 2) : 3 + Math.floor(r() * 2), seed: i + 700, detail: 0, viewer: VIEWER, lit: 0.4 });
   }
   const far = cells.at(0, -900, 'land');
   const terrain = new THREE.PlaneGeometry(6400, 3600, 150, 90).rotateX(-Math.PI / 2).translate(0, 0, -2100), p = terrain.attributes.position;
@@ -149,7 +149,7 @@ export function buildCity(ctx: MissionContext, m: CityMaterials): { lamps: [numb
   for (let x = 4; x <= 56; x += 17) { lamps.push([x, -241]); lamps.push([x, -286]); }
   for (let x = -80; x <= -36; x += 17) { lamps.push([x, -241]); lamps.push([x, -286]); }
   for (let z = -60; z > -540; z -= 26) { lamps.push([61, z]); lamps.push([-94, z]); }
-  for (const [x, z] of lamps) { streetLamp(cells.at(x, z), x, 0.05, z, 4.6); pools.push({ x, y: 0.2, z, r: 11, color: [1.25, 0.62, 0.22] }); }
+  for (const [x, z] of lamps) { streetLamp(cells.at(x, z), x, 0.05, z, 4.6); pools.push({ x, y: 0.2, z, r: 7.5, color: z < -300 ? [0.3, 0.14, 0.045] : [0.52, 0.25, 0.08] }); }
   ctx.addStatic(lightPools(pools), { collide: false, shadow: false });
   square(cells);
   tower(cells.at(5, 5, 'tower'));
@@ -169,7 +169,7 @@ function square(cells: Cells): void {
 
 /** Bell tower. The hide is the belfry, floor at BELL, open arches on all sides. */
 function tower(b: Batch): void {
-  const s: RGB = [2.1, 1.95, 1.7], dark = mul(s, 0.72), y = BELL, R = 2.75, wood: RGB = [0.75, 0.62, 0.5];
+  const s: RGB = [2.1, 1.95, 1.7], pale: RGB = [0.95, 0.86, 0.7], dark = mul(s, 0.72), y = BELL, R = 2.75, wood: RGB = [0.75, 0.62, 0.5];
   b.with(0, 0, 0.6, 0, () => {
     b.box('stone', 0, 0, 0, 6.8, y - 1.1, 6.8, dark, 'b'); b.box('trimstone', 0, y - 1.1, 0, 7.5, 0.35, 7.5, s, ''); b.box('trimstone', 0, y - 0.75, 0, 7.1, 0.35, 7.1, s, ''); b.box('stone', 0, y - 0.4, 0, 6.7, 0.34, 6.7, s, '');
     b.quad('planks', [-3, y, 3], [3, y, 3], [3, y, -3], [-3, y, -3], wood);
@@ -177,19 +177,19 @@ function tower(b: Batch): void {
     for (const i of [-1, 1]) for (const k of [-1, 1]) b.box('stone', i * 2.95, y - 0.1, k * 2.95, 0.85, 5.6, 0.85, s, 'b');
     for (const yaw of [0, 90, 180, 270]) b.with(0, y, 0, yaw, () => {
       const north = yaw === 180, z = R + 0.2;
-      for (const x of [-1.22, 1.22]) { b.box('trimstone', x, 0, z, 0.44, 0.22, 0.44, s, 'b'); b.lathe('trimstone', x, 0.22, z, [[0.2, 0], [0.21, 0.05], [0.165, 0.12], [0.15, 1.9], [0.19, 1.98], [0.17, 2.04], [0.25, 2.26]], 16, s); b.box('trimstone', x, 2.46, z, 0.56, 0.16, 0.56, s, ''); }
+      for (const x of [-1.22, 1.22]) { b.box('trimstone', x, 0, z, 0.44, 0.22, 0.44, pale, 'b'); b.lathe('trimstone', x, 0.22, z, [[0.2, 0], [0.21, 0.05], [0.165, 0.12], [0.15, 1.9], [0.19, 1.98], [0.17, 2.04], [0.25, 2.26]], 20, pale); b.box('trimstone', x, 2.46, z, 0.56, 0.16, 0.56, pale, ''); }
       const bays: [number, number][] = [[-2.53, -1.0], [-1.0, 1.0], [1.0, 2.53]];
       for (const [x0, x1] of bays) {
         const c = (x0 + x1) / 2, w = (x1 - x0) / 2 - 0.12, spring = 2.62, top = 4.7, N = 12;
         for (const f of [-1, 1]) for (let i = 0; i < N; i++) { const a = Math.PI * (i / N), e = Math.PI * ((i + 1) / N), zf = z + f * 0.24, A: [number, number, number] = [c - Math.cos(a) * w, spring + Math.sin(a) * w, zf], B: [number, number, number] = [c - Math.cos(e) * w, spring + Math.sin(e) * w, zf];
-          if (f > 0) b.quad('stone', A, B, [B[0], top, zf], [A[0], top, zf], s); else b.quad('stone', B, A, [A[0], top, zf], [B[0], top, zf], s);
+          if (f > 0) b.quad('stone', [B[0], top, zf], [A[0], top, zf], A, B, s, -B[0], -top); else b.quad('stone', [A[0], top, zf], [B[0], top, zf], B, A, s, A[0], -top);
           if (f > 0) b.quad('trimstone', [A[0], A[1], z - 0.24], [B[0], B[1], z - 0.24], B, A, s); }
         for (const e of [x0, x1]) b.box('stone', e, spring, z, 0.26, top - spring, 0.48, s, '');
       }
       // Parapet. North side, seen from inside: left bay with a timber rail, middle solid, right bay open at floor level
       if (!north) b.box('stone', 0, 0, z, 5.1, 0.86, 0.42, s, 'b');
-      else { b.box('stone', 0.85, 0, z, 3.4, 0.84, 0.42, s, 'b'); b.box('trimstone', 0.85, 0.84, z, 3.4, 0.1, 0.52, s, '');
-        b.box('stone', -1.02, 0, z, 0.36, 0.84, 0.42, s, 'b'); b.box('planks', 1.9, 1.24, z, 1.5, 0.17, 0.2, wood, ''); b.box('iron', -1.86, 0.92, z, 1.4, 0.05, 0.05, [0.06, 0.055, 0.05], ''); b.box('iron', -1.86, 0.62, z + 0.12, 1.4, 0.035, 0.035, [0.12, 0.07, 0.05], ''); }
+      else { b.box('stone', 0.85, 0, z - 0.04, 3.4, 0.66, 0.3, s, 'b'); b.box('stone', 0.85, 0.66, z - 0.04, 3.4, 0.09, 0.36, mul(s, 0.9), '');
+        b.box('stone', -1.02, 0, z - 0.04, 0.36, 0.66, 0.3, s, 'b'); b.box('planks', 1.9, 1.24, z, 1.5, 0.17, 0.2, wood, ''); b.box('iron', -1.86, 0.92, z, 1.4, 0.05, 0.05, [0.06, 0.055, 0.05], ''); b.box('iron', -1.86, 0.62, z + 0.12, 1.4, 0.035, 0.035, [0.12, 0.07, 0.05], ''); }
       b.box('trimstone', 0, 4.7, z + 0.05, 6.6, 0.3, 0.7, s, '');
     });
     // Bell frame, ceiling and bell
@@ -208,7 +208,7 @@ function tower(b: Batch): void {
 
 /** Facade of the party building and the lower neighbour, without the terrace itself */
 export function partyBuildings(b: Batch): void {
-  house(b, { x: PARTY.x, z: PARTY.z, w: PARTY.w, d: PARTY.d, floors: 5, floorHeight: 4.1, seed: 5, roof: 'none', lit: 0.55, detail: 2, wall: 'wallC', color: [2.0, 1.85, 1.55], shops: true });
+  house(b, { x: PARTY.x, z: PARTY.z, w: PARTY.w, d: PARTY.d, floors: 5, floorHeight: 4.1, seed: 5, roof: 'none', lit: 0.55, detail: 2, wall: 'flood', color: [1.5, 1.28, 1.04], shops: true });
   house(b, { x: LOWER.x, z: LOWER.z, w: LOWER.w, d: LOWER.d, floors: 4, floorHeight: 4.46, seed: 9, roof: 'none', lit: 0.4, detail: 2, wall: 'wallA', color: [1.7, 1.45, 1.15], shops: true });
   const y = LOWER.y, col: RGB = [1.7, 1.45, 1.15];
   b.quad('roofing', [LOWER.x - 12, y, LOWER.z + 9], [LOWER.x + 12, y, LOWER.z + 9], [LOWER.x + 12, y, LOWER.z - 9], [LOWER.x - 12, y, LOWER.z - 9], [1.5, 1.42, 1.35]);

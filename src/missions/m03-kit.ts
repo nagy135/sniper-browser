@@ -373,3 +373,34 @@ export class Route {
     return { x: a[0] + (b[0] - a[0]) * t, z: a[1] + (b[1] - a[1]) * t };
   }
 }
+
+/** Tint that brings a texture set to a wanted average colour (linear RGB), whatever its scan looked like. */
+export function toned(average: readonly number[], wanted: [number, number, number], amount = 1): THREE.Color {
+  const f = (i: number) => Math.min(6, 1 + (wanted[i] / Math.max(0.01, average[i]) - 1) * amount);
+  return new THREE.Color(f(0), f(1), f(2));
+}
+
+const canopySnow = { impostor: { value: 0 }, leaf: { value: 0 } };
+/**
+ * Conifer crowns have mostly upward normals, so the global snow cover turns them into white blobs. This gives trees their own amount.
+ * The tree materials are cached between missions: call `releaseCanopySnow` when the mission ends.
+ */
+export function setCanopySnow(root: THREE.Object3D, near: number, far: number): void {
+  canopySnow.leaf.value = near;
+  canopySnow.impostor.value = far;
+  root.traverse((o) => {
+    const m = (o as THREE.Mesh).material as THREE.Material | undefined;
+    if (!m || m.userData.canopySnow || !m.userData.kitPatched) return;
+    m.userData.canopySnow = true;
+    const amount = m.name.startsWith('impostor') ? canopySnow.impostor : canopySnow.leaf;
+    const previous = m.onBeforeCompile;
+    m.onBeforeCompile = (shader, renderer) => {
+      previous.call(m, shader, renderer);
+      shader.uniforms.kitSnow = amount;
+    };
+    m.needsUpdate = true;
+  });
+}
+export function releaseCanopySnow(): void {
+  canopySnow.leaf.value = canopySnow.impostor.value = 0;
+}

@@ -222,17 +222,19 @@ export type Space = 'open' | 'urban' | 'valley' | 'indoor';
  */
 export function impulse(space: Space, shot = false, seed = 7): Stereo {
   const P = {
-    open: { len: 3.2, rt: 0.62, diff: 0.10, lp0: 2600, lp1: 260, pre: 0.06, slaps: [[0.41, 0.28, 0.05], [0.78, 0.2, 0.09], [1.32, 0.12, 0.14]], early: [] as number[] },
-    urban: { len: 3, rt: 0.42, diff: 0.2, lp0: 5200, lp1: 520, pre: 0.012, slaps: [[0.072, 0.5, 0.006], [0.118, 0.44, 0.008], [0.205, 0.4, 0.012], [0.33, 0.3, 0.02], [0.52, 0.24, 0.03], [0.86, 0.14, 0.05]], early: [0.011, 0.019, 0.031, 0.044] },
-    valley: { len: 5.6, rt: 1.15, diff: 0.12, lp0: 2200, lp1: 190, pre: 0.09, slaps: [[0.52, 0.42, 0.05], [0.94, 0.36, 0.08], [1.48, 0.27, 0.12], [2.25, 0.2, 0.18], [3.2, 0.11, 0.26]], early: [] as number[] },
-    indoor: { len: 1.6, rt: 0.2, diff: 0.5, lp0: 7500, lp1: 900, pre: 0.002, slaps: [] as number[][], early: [0.003, 0.0052, 0.0081, 0.0117, 0.0163, 0.0212, 0.029] },
+    open: { len: 3.2, rt: 0.62, diff: 0.7, lp0: 2600, lp1: 260, pre: 0.06, slaps: [[0.41, 0.28, 0.05], [0.78, 0.2, 0.09], [1.32, 0.12, 0.14]], early: [] as number[] },
+    urban: { len: 3, rt: 0.42, diff: 0.8, lp0: 5200, lp1: 520, pre: 0.012, slaps: [[0.072, 0.5, 0.006], [0.118, 0.44, 0.008], [0.205, 0.4, 0.012], [0.33, 0.3, 0.02], [0.52, 0.24, 0.03], [0.86, 0.14, 0.05]], early: [0.011, 0.019, 0.031, 0.044] },
+    valley: { len: 5.6, rt: 1.15, diff: 0.75, lp0: 2200, lp1: 190, pre: 0.09, slaps: [[0.52, 0.42, 0.05], [0.94, 0.36, 0.08], [1.48, 0.27, 0.12], [2.25, 0.2, 0.18], [3.2, 0.11, 0.26]], early: [] as number[] },
+    indoor: { len: 1.6, rt: 0.2, diff: 1.3, lp0: 7500, lp1: 900, pre: 0.002, slaps: [] as number[][], early: [0.003, 0.0052, 0.0081, 0.0117, 0.0163, 0.0212, 0.029] },
   }[space];
   const len = shot ? P.len : Math.min(P.len, space === 'valley' ? 3.4 : 2.2);
   return [0, 1].map((ch) => {
     const y = buf(len), r = rng(seed + ch * 31);
     const d = noise(len, seed * 3 + ch);
-    mul(d, (t) => (t < P.pre ? (t / P.pre) ** 2 : 1) * (0.75 * Math.exp(-(t - P.pre) / P.rt) + 0.25 * Math.exp(-(t - P.pre) / (P.rt * 2.1))) * P.diff);
-    add(y, d);
+    mul(d, (t) => (t < P.pre ? (t / P.pre) ** 2 : 1) * (0.75 * Math.exp(-(t - P.pre) / P.rt) + 0.25 * Math.exp(-(t - P.pre) / (P.rt * 2.1))));
+    let ed = 0;
+    for (const v of d) ed += v * v;
+    add(y, d, 0, P.diff / Math.sqrt(ed)); // energies, so slaps and tail balance independently of their lengths
     for (const e of P.early) y[Math.round((e * (1 + (r() - 0.5) * 0.25)) * SR)]! += (0.55 - e * 9) * (r() > 0.5 ? 1 : -1);
     for (const s of P.slaps) {
       const [at, g, smear] = s as [number, number, number];
@@ -240,7 +242,7 @@ export function impulse(space: Space, shot = false, seed = 7): Stereo {
       mul(n, (t) => (1 - Math.exp(-t / (smear * 0.18))) * Math.exp(-t / smear));
       let e = 0;
       for (const v of n) e += v * v;
-      add(y, n, at * (1 + (r() - 0.5) * 0.03), (g * pan) / Math.sqrt(e) * (shot ? 1.5 : 1));
+      add(y, n, at * (1 + (r() - 0.5) * 0.03), ((g * pan) / Math.sqrt(e)) * (shot ? 1.6 : 1));
     }
     const o = sweep(y, 'lp', (t) => P.lp1 + (P.lp0 - P.lp1) * Math.exp(-t / (len * 0.2)), 0.6);
     return fade(filt(o, 'hp', 45), 0, len * 0.3);

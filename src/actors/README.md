@@ -82,7 +82,7 @@
 | `wave` | Waves |
 | `crouch` | Crouches |
 | `cower` | Cowers, hands over the head |
-| `work` | Works with both hands at waist height |
+| `work` | Works with raised hands at a panel, valve or engine |
 | `guard-idle` | Rifle at low ready, slow scan |
 | `guard-stand` | Stands guard, hands low |
 | `guard-aim` | Rifle shouldered, scanning |
@@ -100,7 +100,7 @@ Add a colour with a suffix: `scarf-red`, `beanie-navy`, `hardhat-white`, `cap-#3
 
 ## Tint (`spec.tint`)
 
-A CSS colour multiplied with the clothing. White changes nothing. Dark suits can only get darker.
+A CSS colour that shifts the hue of the clothing and leaves skin and hair alone. White changes nothing. Light clothes take it well, black suits hardly at all.
 
 ## Example
 
@@ -119,7 +119,33 @@ await ctx.actors.spawn({
 });
 ```
 
+## API
+
+```ts
+import { createActorSystem, CATALOGUE, CHARACTER_KEYS, CLIPS, PROPS, ACCESSORIES } from './actors';
+const actors = createActorSystem({ hasFlag, anisotropy });   // ActorSystem plus preload(models)
+```
+
+Events: `escaped` (end of `escape` reached), `killed` (hit), `fell` (body reached the ground), and any `emit` step.
+Downloads: 0.3 to 1.1 MB per character, 3 MB for the clips. Decoded assets are cached across missions, GPU memory is freed by `dispose()`.
+
+## Behaviour when alarmed
+
+- Target: flinches after about 0.1 s, frozen for 0.6 s, then runs `escape`. Without one: runs to its farthest scripted waypoint, or across level ground away from the shot.
+- Civilian: reacts after 0.2 to 1.2 s, then follows `escape` if given, otherwise runs to its farthest scripted waypoint (half of them) or cowers on the spot. Civilians without waypoints always cower, so nobody runs off a roof.
+- Guard: turns to the shot, shoulders the rifle and scans. A guard without a rifle crouches.
+
+## Script notes
+
 - `walk` and `run` go in a straight line: add waypoints around obstacles.
-- A target without `escape` runs away from the shot. Reaching the end of `escape` emits `escaped`.
+- Speeds pick the gait: under 1.12 m/s stroll, under 1.6 walk, under 2.4 brisk walk, under 4 jog, above that sprint.
+- Use `prop: 'none'` to disarm the soldier and tactical models, which carry a rifle by default.
 - `play` with `seconds: 0` runs the clip once. A script with one very long `play` keeps the actor there.
-- Sitting: put the actor's position where the feet go. The seat centre is about 0.45 m behind it and 0.45 m high.
+- Sitting: the actor's position is the centre of the seat at ground level. Seat height 0.45 m, feet about 0.45 m in front, back rest about 0.2 m behind.
+- `lean`: put the actor about 0.35 m in front of the wall, facing away from it.
+
+## Rebuilding the assets
+
+Needs the Rocketbox files listed in `tools/characters/selection.json` under `.cache/rb` (same folder layout as the repository, clips as `.cache/rb/anim/<m|f>_<key>.fbx`).
+`node tools/characters/build-characters.mjs [--only key,key]` and `node tools/characters/build-clips.mjs`.
+Test bench: `/dev-actors.html` (query options are listed in `src/dev/actors.ts`).

@@ -37,7 +37,7 @@ void main() {
   vec2 p = vUv * 2.0 - 1.0; float r = length(p);
   vec2 q = p * 1.6 + vMisc.x * 37.0;
   float n = noise(q) * 0.5 + noise(q * 2.3 + vMisc.y) * 0.3 + noise(q * 5.1 - vMisc.y) * 0.2;
-  float a = smoothstep(1.0, 0.1, r + (n - 0.5) * 0.9) * (0.45 + 0.9 * n);
+  float a = smoothstep(1.0, 0.1, r + (n - 0.5) * 0.9) * (0.1 + 1.6 * n * n);
   a *= vCol.a; if (!(a > 0.002)) discard;
   gl_FragColor = vec4(clamp(vCol.rgb * (0.75 + 0.5 * n), 0.0, 64.0), clamp(a, 0.0, 1.0));
 }`;
@@ -127,7 +127,7 @@ export class Effects {
     const r = () => Math.random() - 0.5;
     const n = Math.round(9 * this.density);
     for (let i = 0; i < n; i++) {
-      this.add({ p: muzzle.clone().addScaledVector(forward, 0.02 + i * 0.03), v: forward.clone().multiplyScalar(2.6 - i * 0.12 + r()).add(new THREE.Vector3(r() * 0.35, r() * 0.3 + 0.05, r() * 0.35)), life: 0.5 + Math.random() * 0.7, size: 0.018 + Math.random() * 0.02, grow: 0.30, alpha: 0.13, color: new THREE.Color(0.85, 0.86, 0.88), lit: 1, drag: 5, rise: 0.12 });
+      this.add({ p: muzzle.clone().addScaledVector(forward, 0.02 + i * 0.05).add(new THREE.Vector3(r() * 0.03, r() * 0.03, r() * 0.03)), v: forward.clone().multiplyScalar(2.6 - i * 0.12 + r()).add(new THREE.Vector3(r() * 0.35, r() * 0.3 + 0.05, r() * 0.35)), life: 0.5 + Math.random() * 0.7, size: 0.012 + Math.random() * 0.035, grow: 0.22 + Math.random() * 0.2, alpha: 0.085, color: new THREE.Color(0.85, 0.86, 0.88), lit: 1, drag: 5, rise: 0.12 });
     }
     // lazy wisp from the bore
     for (let i = 0; i < 6 * this.density; i++) {

@@ -51,7 +51,9 @@ class GameUi implements Ui {
     this.root = root; this.actions = actions; this.list = missions;
     this.settings = { ...settings }; this.progress = progress;
     root.classList.add('cb');
-    root.replaceChildren(this.hudView.root, this.cam.root, this.intel, this.menu, this.subs, this.toasts, this.black);
+    const still = document.createElement('div');
+    still.className = 'title-still';
+    root.replaceChildren(still, this.hudView.root, this.cam.root, this.intel, this.menu, this.subs, this.toasts, this.black);
     this.hudView.showFps = settings.showFps;
     this.menu.addEventListener('click', (e) => this.onClick(e));
     this.menu.addEventListener('input', (e) => this.onInput(e));
@@ -82,6 +84,7 @@ class GameUi implements Ui {
     this.current = screen;
     this.shownAt = performance.now();
     this.root.dataset.screen = screen;
+    this.root.classList.toggle('at-title', screen === 'title' || ((screen === 'settings' || screen === 'controls') && this.back === 'title'));
     this.toggleIntel(false);
     this.loadBar = this.loadLabel = null;
     if (screen === 'hud' && from !== 'pause') this.hudView.reset();

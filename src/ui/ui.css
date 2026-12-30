@@ -66,6 +66,10 @@ html { font-size: clamp(13px, min(5px + 0.7vw, 5px + 1.25vh), 34px); }
 .cb .stars.large { font-size: 2.6rem; }
 
 /* ---- title and pause ---- */
+.cb .title-still { position: absolute; inset: 0; display: none; background: #000 url('./assets/title.webp') 60% 50% / cover; }
+.cb.at-title .title-still { display: block; animation: title-drift 40s ease-out both; }
+@keyframes title-drift { from { transform: scale(1.06) translateX(.8%); } }
+@media (prefers-reduced-motion: reduce) { .cb.at-title .title-still { animation: none; } }
 .cb .screen-title, .cb .screen-pause, .cb .screen-unsupported { background: linear-gradient(90deg, rgb(0 0 0 / .74), rgb(0 0 0 / .5) 32%, rgb(0 0 0 / .08) 62%, transparent); }
 .cb .screen-pause { background-color: rgb(0 0 0 / .42); }
 .cb .screen-unsupported { background-color: var(--steel); }

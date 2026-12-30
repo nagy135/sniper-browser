@@ -4,6 +4,7 @@ import bpy, bmesh, math, numpy as np, openvdb as vdb
 from mathutils import Vector, Matrix, Euler
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
+import faulthandler; faulthandler.dump_traceback_later(int(__import__("os").environ.get("DUMP", "600")), repeat=True)
 import time, collections; T0 = time.time(); TM = collections.Counter(); TN = collections.Counter()
 def timed(f):
     def g(*a, **k):
@@ -28,7 +29,10 @@ def curve(pts, sigma=0.08):
     if sigma > 0:
         d = T[1] - T[0]; n = int(3 * sigma / d) + 1; k = np.exp(-0.5 * (np.arange(-n, n + 1) * d / sigma) ** 2); k /= k.sum()
         Y = np.convolve(np.pad(Y, n, mode='reflect', reflect_type='odd'), k, 'valid')
-    return lambda q: np.interp(q, T, Y)
+    lo, inv, n = T[0], 1 / (T[1] - T[0]), len(T) - 2
+    def f(q):
+        u = (np.asarray(q, float) - lo) * inv; i = np.clip(u.astype(np.int32) if u.ndim else int(u), 0, n); a = Y[i]; return a + (Y[i + 1] - a) * np.clip(u - i, 0, 1)
+    return f
 def slope(f, q, e=0.01): return (f(q + e) - f(q - e)) / (2 * e)
 def grad(F, P, e=1.5e-3):
     g = np.empty_like(P)
@@ -95,9 +99,9 @@ class Field:
         g = np.stack(np.meshgrid(*[s.lo[i] + np.arange(n[i]) * h for i in range(3)], indexing='ij'), -1).reshape(-1, 3)
         s.a = np.clip(F(g), -.2, 4 * h).reshape(n).astype(np.float32)
     @timed
-    def mesh(s, off=0.0, m='paint', keep=1.0, name='S'):
+    def mesh(s, off=0.0, m='paint', keep=1.0, name='S', it=3):
         G = vdb.FloatGrid(4 * s.h); G.copyFromArray(s.a); P, Q = G.convertToQuads(isovalue=off)
-        P = project(s.F, P.astype(float) * s.h + s.lo, off); Q = Q.astype(int)
+        P = project(s.F, P.astype(float) * s.h + s.lo, off, it); Q = Q.astype(int)
         a, b, c = P[Q[:, 0]], P[Q[:, 1]], P[Q[:, 2]]
         if (np.cross(b - a, c - a) * (a - P.mean(0))).sum() < 0: Q = Q[:, ::-1]
         bm = bmesh.new(); vs = [bm.verts.new(p) for p in P]
@@ -107,7 +111,7 @@ class Field:
         bmesh.ops.triangulate(bm, faces=bm.faces[:]); o = from_bm(bm, name, m)
         if keep < 1:
             d = o.modifiers.new('d', 'DECIMATE'); d.ratio = keep; d.use_symmetry = False; applymods(o)
-            co = np.empty(len(o.data.vertices) * 3); o.data.vertices.foreach_get('co', co); co = project(s.F, co.reshape(-1, 3), off, 3); o.data.vertices.foreach_set('co', co.ravel()); o.data.update()
+            co = np.empty(len(o.data.vertices) * 3); o.data.vertices.foreach_get('co', co); co = project(s.F, co.reshape(-1, 3), off, max(1, it - 1)); o.data.vertices.foreach_set('co', co.ravel()); o.data.update()
         return o
 def ray(F, axis, p, a, b, off=0.0):
     """First surface point along an axis from coordinate a (outside) to b. p = the point with the axis value ignored."""
@@ -196,7 +200,7 @@ def lathe(profile, m, seg=64, axis='x', c=(0, 0, 0), radial=None):
             if radial: r = r + radial(k, i)
             y, z = math.cos(a) * r, math.sin(a) * r; V.append((c[0] + h, c[1] + y, c[2] + z) if axis == 'x' else (c[0] + z, c[1] + h, c[2] + y))
     for k in range(seg):
-        j = (k + 1) % seg; F += [(k * n + i, k * n + i + 1, j * n + i + 1, j * n + i) for i in range(n - 1)]
+        j = (k + 1) % seg; F += [(j * n + i, j * n + i + 1, k * n + i + 1, k * n + i) for i in range(n - 1)]
     return raw(V, F, m, 'lathe')
 
 # ---------------------------------------------------------------- finishing

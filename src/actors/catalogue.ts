@@ -7,7 +7,7 @@ export interface CatalogueEntry {
   description: string;
   /** Headgear already modelled on the mesh: extra hats are ignored on these. */
   builtInHeadgear?: boolean;
-  /** `ActorSpec.tint` multiplies the clothing texture, so light clothes take colour best. */
+  /** `ActorSpec.tint` shifts the hue of the clothing, so light clothes take colour best. */
   tint: 'good' | 'dark-only';
   /** Default idle when a script gives no clip */
   idle?: string;
@@ -61,7 +61,7 @@ export const CLIPS: Record<string, string> = {
   drink: 'Drinks from the right hand (cup appears by itself)', 'drink-idle': 'Holds a drink', smoke: 'Smokes (cigarette appears by itself)',
   clipboard: 'Holds and reads a clipboard (appears by itself)', 'clipboard-write': 'Writes on the clipboard', umbrella: 'Holds an umbrella up (appears by itself)',
   'sit-idle': 'Sits on a chair, seat height 0.45 m', 'sit-look': 'Sits and looks around', 'sit-talk': 'Sits and gestures', 'sit-table': 'Sits with arms on a table',
-  lean: 'Leans back against a wall behind the actor', cheer: 'Cheers', clap: 'Claps', wave: 'Waves', crouch: 'Crouches', cower: 'Cowers, hands over the head', work: 'Works with both hands at waist height',
+  lean: 'Leans back against a wall behind the actor', cheer: 'Cheers', clap: 'Claps', wave: 'Waves', crouch: 'Crouches', cower: 'Cowers, hands over the head', work: 'Works with raised hands at a panel, valve or engine',
   'guard-idle': 'Rifle at low ready, slow scan', 'guard-stand': 'Stands guard, hands low', 'guard-aim': 'Rifle shouldered, scanning', startled: 'Flinches',
 };
 

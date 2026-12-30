@@ -40,12 +40,12 @@ export interface Capsule { zone: BodyZone; a: THREE.Vector3; b: THREE.Vector3; r
 type End = [bone: string, along?: number, forward?: number];
 /** Offsets: `along` = bone X axis (towards the next joint), `forward` = the actor's face direction, metres. */
 const CAPS: [BodyZone, End, End, number][] = [
-  ['head', ['Head', 0.07, 0.018], ['Head', 0.118, 0.014], 0.098], ['head', ['Head', 0.02, 0.05], ['Head', 0.05, 0.055], 0.062], ['neck', ['Neck', -0.01], ['Head', 0.01], 0.062],
-  ['chest', ['Spine1', 0.02, 0.02], ['Neck', -0.07, 0.01], 0.142], ['chest', ['Spine2', 0.05, 0.01], ['L_UpperArm', -0.02], 0.088], ['chest', ['Spine2', 0.05, 0.01], ['R_UpperArm', -0.02], 0.088],
+  ['head', ['Head', 0.075, 0.002], ['Head', 0.118, -0.004], 0.1], ['head', ['Head', 0.02, 0.038], ['Head', 0.05, 0.042], 0.062], ['neck', ['Neck', -0.01], ['Head', 0.01], 0.062],
+  ['chest', ['Spine1', 0.02, 0.02], ['Neck', -0.07, 0.01], 0.142], ['chest', ['Spine2', 0.05, 0.01], ['L_UpperArm', -0.045], 0.08], ['chest', ['Spine2', 0.05, 0.01], ['R_UpperArm', -0.045], 0.08],
   ['abdomen', ['Spine', 0.0, 0.015], ['Spine1', 0.0, 0.02], 0.138], ['pelvis', ['L_Thigh', 0], ['R_Thigh', 0], 0.118],
   ...(['L', 'R'] as const).flatMap((s): [BodyZone, End, End, number][] => [
-    ['arm', [`${s}_UpperArm`], [`${s}_Forearm`], 0.055], ['arm', [`${s}_Forearm`], [`${s}_Hand`], 0.044], ['arm', [`${s}_Hand`], [`${s}_Hand`, 0.14], 0.042],
-    ['leg', [`${s}_Thigh`, 0.06], [`${s}_Calf`], 0.08], ['leg', [`${s}_Calf`], [`${s}_Foot`], 0.058], ['leg', [`${s}_Foot`, 0.03], [`${s}_Toe0`, 0.03], 0.045],
+    ['arm', [`${s}_UpperArm`], [`${s}_Forearm`], 0.055], ['arm', [`${s}_Forearm`], [`${s}_Hand`], 0.044], ['arm', [`${s}_Hand`], [`${s}_Hand`, 0.12], 0.036],
+    ['leg', [`${s}_Thigh`, 0.06], [`${s}_Calf`], 0.08], ['leg', [`${s}_Calf`], [`${s}_Foot`], 0.058], ['leg', [`${s}_Foot`, 0.03], [`${s}_Toe0`, 0.02], 0.042],
   ]),
 ];
 export const makeCapsules = (): Capsule[] => CAPS.map(([zone, , , r]) => ({ zone, a: new THREE.Vector3(), b: new THREE.Vector3(), r }));

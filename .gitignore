@@ -4,3 +4,4 @@ dist
 *.local
 /shots
 /.cache
+__pycache__/

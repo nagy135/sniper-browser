@@ -5,6 +5,7 @@ import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import type { SurfaceKind } from '../core/types';
 import { kit, worldUniforms } from './core';
+import { foliageOptions } from './foliage';
 import { patchSurface, type SurfaceOptions } from './materials';
 import { MODEL_INFO, SKY_INFO, TEXTURE_INFO, type ModelKey, type SkyKey, type TextureKey } from './manifest';
 export type { ModelKey, SkyKey, TextureKey } from './manifest';
@@ -56,14 +57,17 @@ export function loadTextureSet(key: TextureKey, repeat?: number | [number, numbe
 export interface MaterialOptions extends SurfaceOptions {
   /** Multiplies the albedo */
   tint?: THREE.ColorRepresentation;
+  /** Recolours the texture so that its average becomes this colour (keeps the detail). Use instead of `tint` for painted plaster and concrete */
+  albedo?: THREE.ColorRepresentation;
   roughness?: number; metalness?: number; normalScale?: number; repeat?: number | [number, number]; side?: THREE.Side; vertexColors?: boolean;
 }
 /** Shared, cached material for a texture set with macro variation, wetness and snow support. */
 export function loadMaterial(key: TextureKey, o: MaterialOptions = {}): Promise<THREE.MeshStandardMaterial> {
-  return once(`mat:${key}:${JSON.stringify({ ...o, tint: o.tint === undefined ? 0 : new THREE.Color(o.tint).getHex() })}`, async () => {
+  return once(`mat:${key}:${JSON.stringify({ ...o, tint: o.tint === undefined ? 0 : new THREE.Color(o.tint).getHex(), albedo: o.albedo === undefined ? 0 : new THREE.Color(o.albedo).getHex() })}`, async () => {
     const s = await loadTextureSet(key, o.repeat);
-    const { tint = '#ffffff', roughness = 1, metalness = 0, normalScale = 1, side = THREE.FrontSide, vertexColors = false, repeat: _r, ...surface } = o;
+    const { tint = '#ffffff', albedo, roughness = 1, metalness = 0, normalScale = 1, side = THREE.FrontSide, vertexColors = false, repeat: _r, ...surface } = o;
     const m = new THREE.MeshStandardMaterial({ map: s.map, normalMap: s.normalMap, roughnessMap: s.armMap, aoMap: s.armMap, color: tint, roughness, metalness, side, vertexColors, normalScale: new THREE.Vector2(normalScale, normalScale) });
+    if (albedo !== undefined) { const c = new THREE.Color(albedo), a = s.average; m.color.setRGB(Math.min(4, c.r / Math.max(0.02, a.r)), Math.min(4, c.g / Math.max(0.02, a.g)), Math.min(4, c.b / Math.max(0.02, a.b))); }
     m.name = key; m.userData.surface = s.surface;
     return patchSurface(m, surface);
   });
@@ -106,8 +110,7 @@ export function loadModel(key: ModelKey): Promise<ModelAsset> {
       if (!mat.userData.kitPatched) {
         for (const t of [mat.map, mat.normalMap, mat.roughnessMap, mat.metalnessMap, mat.aoMap]) if (t) t.anisotropy = Math.min(8, kit.anisotropy);
         if (mat.alphaTest > 0 || mat.transparent) { mat.transparent = false; mat.alphaTest = Math.max(mat.alphaTest, 0.35); mat.side = THREE.DoubleSide; }
-        const leaf = info.surface === 'foliage';
-        patchSurface(mat, { macro: leaf ? 0.12 : 0.1, wet: true, snow: true });
+        if (info.surface === 'foliage') patchSurface(mat, foliageOptions(Math.max(1, info.size[1]), mat.alphaTest > 0)); else patchSurface(mat, { macro: 0.1 });
       }
       if (!parts.includes(part)) parts.push(part);
       (lods[lod] ??= []).push({ geometry: g, material: mat, part, name: mat.name }); (meta[lod] ??= []).push({ offset, part });
@@ -142,6 +145,8 @@ export interface Sky {
   /** Fade the lower sky into the fog colour: 0 none … 1 full at the horizon */
   setHorizon(color: THREE.Color, blend: number, height?: number): void;
   setIntensity(v: number): void;
+  /** Multiply the sky colour, e.g. `overcast` with '#33415c' for a clouded night. Tint the IBL through `scene.environmentIntensity` and a HemisphereLight. */
+  setTint(color: THREE.ColorRepresentation): void;
   dispose(): void;
 }
 /** three.js equirect convention: u = atan2(z, x) / 2π + 0.5 */
@@ -153,9 +158,9 @@ export async function loadSky(key: SkyKey, options: { rotationDeg?: number; inte
     once(`sky:${key}`, async () => { const t = await textureLoader.loadAsync(`${kit.base}/hdri/${key}_sky.jpg`); t.colorSpace = THREE.NoColorSpace; t.wrapS = THREE.RepeatWrapping; t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; t.magFilter = THREE.LinearFilter; return t; }),
   ]);
   const material = new THREE.ShaderMaterial({
-    uniforms: { map: { value: map }, peak: { value: info.peak }, bottom: { value: THREE.MathUtils.degToRad(info.bottom) }, rot: { value: 0 }, intensity: { value: options.intensity ?? 1 }, horizon: { value: new THREE.Vector4(1, 1, 1, 0) }, horizonHeight: { value: 0.12 }, texel: { value: new THREE.Vector2(1 / (map.image as { width: number }).width, 1 / (map.image as { height: number }).height) } },
+    uniforms: { map: { value: map }, peak: { value: info.peak }, bottom: { value: THREE.MathUtils.degToRad(info.bottom) }, rot: { value: 0 }, intensity: { value: options.intensity ?? 1 }, tint: { value: new THREE.Color(1, 1, 1) }, horizon: { value: new THREE.Vector4(1, 1, 1, 0) }, horizonHeight: { value: 0.12 }, texel: { value: new THREE.Vector2(1 / (map.image as { width: number }).width, 1 / (map.image as { height: number }).height) } },
     vertexShader: `varying vec3 vDir; void main(){ vDir=position; vec4 p=projectionMatrix*vec4(mat3(viewMatrix)*position,1.0); gl_Position=p.xyww; gl_Position.z=p.w*0.9999995; }`,
-    fragmentShader: /* glsl */ `varying vec3 vDir; uniform sampler2D map; uniform float peak,bottom,rot,intensity,horizonHeight; uniform vec4 horizon; uniform vec2 texel;
+    fragmentShader: /* glsl */ `varying vec3 vDir; uniform sampler2D map; uniform float peak,bottom,rot,intensity,horizonHeight; uniform vec4 horizon; uniform vec2 texel; uniform vec3 tint;
       vec3 dec(vec2 uv){ vec3 c=texture2D(map,uv).rgb; return pow(c,vec3(2.2)); }
       float h(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
       void main(){ vec3 d=normalize(vDir); float c=cos(rot),s=sin(rot); vec3 r=vec3(c*d.x-s*d.z,d.y,s*d.x+c*d.z);
@@ -163,7 +168,7 @@ export async function loadSky(key: SkyKey, options: { rotationDeg?: number; inte
         vec2 uv=vec2(u,v); // smooth the magnified background with a small tent so 8-bit steps and texels never show in the scope
         vec2 o=texel*0.55; vec3 col=(dec(uv+o)+dec(uv-o)+dec(uv+vec2(o.x,-o.y))+dec(uv+vec2(-o.x,o.y)))*0.25;
         col=min(col,vec3(0.997)); vec3 hi=max(col-0.8,0.0); col=mix(col,0.8-0.2*log(max(1.0-hi/0.2,0.02)),step(0.8,col));
-        col*=peak*intensity; col*=1.0+(h(gl_FragCoord.xy)-0.5)*0.012;
+        col*=peak*intensity*tint; col*=1.0+(h(gl_FragCoord.xy)-0.5)*0.012;
         float hb=horizon.a*(1.0-smoothstep(0.0,horizonHeight,d.y)); col=mix(col,horizon.rgb,hb); gl_FragColor=vec4(col,1.0); }`,
     side: THREE.BackSide, depthWrite: false, depthTest: true, fog: false, toneMapped: false,
   });
@@ -175,6 +180,7 @@ export async function loadSky(key: SkyKey, options: { rotationDeg?: number; inte
     sunColor: new THREE.Color().setRGB(...info.sun.color), horizonColor: new THREE.Color().setRGB(...info.horizon), zenithColor: new THREE.Color().setRGB(...info.zenith), averageColor: new THREE.Color().setRGB(...info.average),
     setRotation(deg) { const r = THREE.MathUtils.degToRad(deg); material.uniforms.rot.value = r; sky.sunDirection.copy(base).applyAxisAngle(new THREE.Vector3(0, 1, 0), r); sky.sunAzimuthDeg = (THREE.MathUtils.radToDeg(Math.atan2(sky.sunDirection.x, -sky.sunDirection.z)) + 360) % 360; },
     setHorizon(color, blend, height = 0.12) { (material.uniforms.horizon.value as THREE.Vector4).set(color.r, color.g, color.b, blend); material.uniforms.horizonHeight.value = height; },
+    setTint(c) { (material.uniforms.tint.value as THREE.Color).set(c); },
     setIntensity(v) { material.uniforms.intensity.value = v; },
     dispose() { dome.removeFromParent(); dome.geometry.dispose(); material.dispose(); },
   };

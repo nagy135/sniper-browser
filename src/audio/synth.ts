@@ -113,8 +113,10 @@ function breath(len: number, seed: number, inward: boolean, effort: number): Buf
   add(out, sweep(n, 'bp', (t) => 620 * shift(t), 2.2), 0, 0.5 * effort);
   add(out, sweep(n, 'bp', (t) => (inward ? 1750 : 1350) * shift(t), 2.6), 0, 0.9);
   add(out, sweep(n, 'bp', (t) => (inward ? 3300 : 2700) * shift(t), 2.4), 0, inward ? 0.75 : 0.5);
-  add(out, filt(n, 'hp', 5200), 0, inward ? 0.14 : 0.1);
-  return [fade(mul(out, env), 0.02, 0.08)];
+  add(out, filt(n, 'hp', 5200), 0, inward ? 0.09 : 0.05);
+  const flutter = pink(len, seed + 9), slow = filt(flutter, 'lp', 14);
+  const p = peakOf(slow) || 1;
+  return [fade(filt(mul(out, (t) => env(t) * (0.82 + (0.3 * (slow[Math.floor(t * 48000)] ?? 0)) / p)), 'lp', 7500), 0.02, 0.08)];
 }
 function heartbeat(): Buf[] {
   const lub = glide(0.22, (t) => 44 + 26 * Math.exp(-t / 0.02), decay(0.045, 0.008)), dub = glide(0.16, (t) => 54 + 30 * Math.exp(-t / 0.014), decay(0.03, 0.006));
@@ -205,8 +207,14 @@ function casing(kind: 'hard' | 'metal' | 'wood' | 'soft', v: number): Buf[] {
   const s = 700 + v * 17, r = rng(s), y = buf(1.1), b = 3050 + r() * 500;
   let at = 0, gap = 0.13 + r() * 0.05, g = 1;
   for (let i = 0; i < (kind === 'soft' ? 2 : 7); i++) {
-    const d = (kind === 'hard' ? 0.05 : kind === 'metal' ? 0.045 : 0.03) * (0.6 + r() * 0.6);
-    if (kind !== 'soft') add(y, modal(0.35, [[b * (1 + r() * 0.01), d, 0.6], [b * 1.62, d * 0.8, 0.45], [b * 2.31, d * 0.6, 0.35], [b * 3.37, d * 0.4, 0.2]], s + i), at, g * 0.6);
+    const d = (kind === 'hard' ? 0.034 : kind === 'metal' ? 0.03 : 0.02) * (0.6 + r() * 0.6);
+    if (kind !== 'soft') {
+      // Thin brass cylinder: split mode pairs beat against each other, and every bounce strikes a different spot
+      const modes: [number, number, number][] = [];
+      for (const [m, w] of [[1, 0.5], [1.58, 0.55], [2.24, 0.5], [2.93, 0.4], [3.71, 0.28]] as const) { const q = b * m * (0.995 + r() * 0.01), h = w * (0.25 + r()); modes.push([q, d * (0.5 + r() * 0.5) / Math.sqrt(m), h], [q * (1.006 + r() * 0.01), (d * 0.6) / Math.sqrt(m), h * 0.7]); }
+      add(y, modal(0.35, modes, s + i), at, g * 0.45);
+      add(y, filt(burst(0.02, s + i, 0.0012), 'hp', 3000), at, g * 0.7);
+    }
     if (kind === 'metal') add(y, modal(0.3, [[420, 0.05, 0.4], [1130, 0.035, 0.3]], s + i), at, g * 0.5);
     if (kind === 'wood') add(y, modal(0.1, [[260, 0.016, 0.6], [640, 0.01, 0.4]], s + i), at, g * 0.7);
     if (kind === 'soft') { add(y, filt(burst(0.08, s + i, 0.01, 0.001), 'bp', 900, 0.7), at, g); add(y, modal(0.06, [[b, 0.008, 0.2]], s), at, g); }

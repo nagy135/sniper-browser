@@ -176,15 +176,15 @@ export interface ContainerYard { object: THREE.Group; proxy: THREE.Mesh; boxes: 
 export function createContainers(spots: ContainerSpot[], o: { seed?: number; bin?: number; near: (s: ContainerSpot) => boolean }): ContainerYard {
   const r = rng(o.seed ?? 4), group = new THREE.Group(); group.name = 'containers';
   const fine = containerGeometry(true), coarse = containerGeometry(false);
-  const body = patchSurface(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.52, metalness: 0.0 }), {
+  const body = patchSurface(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.78, metalness: 0.0 }), {
     macro: 0.3, streaks: 0.55, key: 'container',
     fragmentPars: 'varying vec3 cL;', vertexPars: 'varying vec3 cL;', vertexBegin: 'cL=position;',
     // Rust at the edges, seams and roof; faded paint
     fragment: /* glsl */ `{ float ed=smoothstep(0.42,0.0,cL.y)*0.55+smoothstep(2.3,2.59,cL.y)*0.45+smoothstep(5.75,6.1,abs(cL.z))*0.35; vec2 rq=vec2(cL.z+cL.x*1.7+floor(kPos.x)*3.1,cL.y*1.0+floor(kPos.z*0.08)*7.0);
-      float rn=kFbm(rq*2.1)*0.75+kFbm(rq*vec2(9.0,2.5)+4.0)*0.35; float ru=smoothstep(0.66,0.80,rn+ed*0.34); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.115,0.044,0.018)*(0.6+rn),ru*0.85);
+      float rn=kFbm(rq*2.1)*0.75+kFbm(rq*vec2(9.0,2.5)+4.0)*0.35; float fine=kFbm(rq*vec2(26.0,19.0)); float ru=smoothstep(0.70,0.82,rn+ed*0.34+(fine-0.47)*0.22); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.052,0.021,0.011)*(0.5+fine*1.3),ru*0.9);
       diffuseColor.rgb*=0.82+0.3*kFbm(rq*0.7+11.0); }`,
   });
-  const steel = paint('#6d6e6c', { roughness: 0.5, metalness: 0.45, macro: 0.4 });
+  const steel = paint('#6d6e6c', { roughness: 0.5, metalness: 0.45, macro: 0.3, streaks: 0.5 });
   const atlas = decalAtlas();
   const decal = patchSurface(new THREE.MeshStandardMaterial({ map: atlas, transparent: true, depthWrite: false, roughness: 0.55, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), {
     key: 'container-decal', macro: 0.3, streaks: 0.4, vertexPars: 'attribute vec4 rect;', vertexBegin: 'vMapUv=vec2(rect.x+uv.x*rect.z,1.0-rect.y-(1.0-uv.y)*rect.w);',

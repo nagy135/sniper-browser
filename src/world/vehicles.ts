@@ -130,9 +130,20 @@ export function loadVehicleModel(key: string): Promise<THREE.Group> {
 /* Materials                                                           */
 /* ------------------------------------------------------------------ */
 interface Finish { dirt: number; snow: number; wet: number }
-const DIRT_PARS = /* glsl */ `varying vec3 vObj; varying vec3 vObjN; uniform vec3 uFinish; float kDirt=0.0;`;
+const DIRT_PARS = /* glsl */ `varying vec3 vObj; varying vec3 vObjN; uniform vec3 uFinish; float kDirt=0.0; float kBead=0.0;`;
 /** Object-space dust, mud, own snow and rain beads. Doors and wheels keep y relative to the ground, so the dirt line runs through. */
 export function finish<T extends THREE.MeshStandardMaterial>(m: T, f: Finish, o: { macro?: number; dirtScale?: number; key?: string; fragment?: string; roughnessCode?: string } = {}): T {
+  // Three declares clearcoatNormal only after the normal maps, so the beads reach the clear coat in a later chunk.
+  m.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <clearcoat_normal_fragment_maps>', `#include <clearcoat_normal_fragment_maps>
+      #ifdef USE_CLEARCOAT
+        clearcoatNormal=mix(clearcoatNormal,normal,max(kBead,kSnowAmt));
+      #endif`)
+      .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+      #ifdef USE_CLEARCOAT
+        material.clearcoat*=1.0-0.95*max(kDirt,kSnowAmt);
+      #endif`);
+  };
   return patchSurface(m, {
     macro: o.macro ?? 0, wet: true, snow: true, key: `veh|${o.key ?? ''}|${o.dirtScale ?? 1}`,
     uniforms: { uFinish: { value: new THREE.Vector3(f.dirt * (o.dirtScale ?? 1), f.snow, f.wet) } },
@@ -153,9 +164,7 @@ export function finish<T extends THREE.MeshStandardMaterial>(m: T, f: Finish, o:
         float h=kHash(c); vec2 q=fract(g)-0.5-(vec2(kHash(c+2.3),kHash(c+5.1))-0.5)*0.4; float r=0.14+0.24*h; float d=length(q); if(h>0.35&&d<r) o2=q/r*0.55;
         vec3 t1=vp.y>0.6?vec3(1,0,0):(vp.x>vp.z?vec3(0,0,1):vec3(1,0,0)); vec3 t2=vp.y>0.6?vec3(0,0,1):vec3(0,1,0);
         vec3 kw=normalize(kN+(mat3(1.0)*(t1*o2.x+t2*o2.y))*w*vis); normal=normalize(mix(normal,normalize((viewMatrix*vec4(kw,0.0)).xyz),step(0.0001,dot(o2,o2)))); 
-        #ifdef USE_CLEARCOAT
-          clearcoatNormal=mix(clearcoatNormal,normal,step(0.0001,dot(o2,o2)));
-        #endif
+        kBead=step(0.0001,dot(o2,o2));
         } } }`,
   });
 }
@@ -190,7 +199,7 @@ export function vehicleMaterials(f: Finish, color: THREE.ColorRepresentation, ca
     tipper: finish(std({ color: cargo, roughness: 0.58, metalness: 0.15 }), f, { key: 'tip', macro: 0.35, dirtScale: 1.3, fragment: 'float tw=kFbm(vObj.zy*vec2(3.0,5.0)+vObj.x); float ts=smoothstep(0.60,0.68,tw+0.25*kNoise(vObj.zy*40.0)-0.12); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.17,0.075,0.035),ts*0.85);' }),
     black: plain('#101112', 0.62, 0, 0.8), gloss: plain('#08090a', 0.12, 0, 0.6), rubber: plain('#0d0d0e', 0.86, 0, 0.7),
     tyre: finish(std({ color: '#141414', roughness: 0.92 }), { ...f, dirt: Math.min(1, f.dirt * 1.0 + 0.1) }, { dirtScale: 0.45, macro: 0.2, key: 'tyre' }),
-    alloy: plain('#a9adb1', 0.3, 0.9, 0.55), steel: plain('#84888c', 0.45, 0.85, 0.8), chrome: plain('#d4d7da', 0.09, 1, 0.5), disc: plain('#6f7072', 0.38, 0.95, 0.3), frame: plain('#17181a', 0.7, 0.2, 1.2),
+    alloy: plain('#a9adb1', 0.3, 0.9, 0.55), steel: plain('#84888c', 0.45, 0.85, 0.8), chrome: plain('#d4d7da', 0.09, 1, 0.5), steelrim: plain('#5d6164', 0.42, 0.6, 1.1), disc: plain('#6f7072', 0.38, 0.95, 0.3), frame: plain('#17181a', 0.7, 0.2, 1.2),
     interior: plain('#1a1a1c', 0.82, 0, 0), seat: plain('#232326', 0.74, 0, 0), headliner: plain('#8f8c84', 0.95, 0, 0),
     glass: finish(phys({ color: '#0c1412', roughness: 0.02, metalness: 0, transparent: true, opacity: 0.42, clearcoat: 1, clearcoatRoughness: 0.02, specularIntensity: 1, depthWrite: false }), f, { dirtScale: 0.35 }),
     glassDark: finish(phys({ color: '#050607', roughness: 0.03, transparent: true, opacity: 0.86, clearcoat: 1, clearcoatRoughness: 0.02, depthWrite: false }), f, { dirtScale: 0.35 }),
@@ -202,6 +211,7 @@ export function vehicleMaterials(f: Finish, color: THREE.ColorRepresentation, ca
     antifoul: plain('#4a1c18', 0.8, 0, 0, 0.4),
     teak: finish(std({ color: '#8a6238', roughness: 0.6 }), { ...f, dirt: 0 }, { key: 'teak', macro: 0.3, fragment: 'float pl=abs(fract(vObj.x*13.0)-0.5); diffuseColor.rgb*=0.75+0.35*kNoise(vec2(floor(vObj.x*13.0)*7.0,vObj.z*0.8))+0.2*kNoise(vec2(vObj.x*160.0,vObj.z*5.0)); diffuseColor.rgb=mix(vec3(0.015),diffuseColor.rgb,smoothstep(0.03,0.055,0.5-pl));' }),
     wood: finish(std({ color: '#7d5a38', roughness: 0.7 }), { ...f, dirt: f.dirt * 0.5 }, { key: 'wood', macro: 0.35, fragment: 'diffuseColor.rgb*=0.7+0.5*kNoise(vec2((vObj.x+vObj.y)*70.0,vObj.z*2.5));' }),
+    gravel: finish(std({ color: '#5f5a52', roughness: 0.95 }), { ...f, dirt: f.dirt * 0.4 }, { key: 'gravel', macro: 0.4, fragment: '{ float gv=kNoise(vObj.xz*42.0), g2=kNoise(vObj.xz*19.0+7.0); diffuseColor.rgb*=0.35+0.75*smoothstep(0.2,0.8,gv)+0.35*g2; }' }),
     sail: plain('#d8d5cb', 0.9, 0, 0, 0.2),
   };
   for (const [name, l] of Object.entries(LAMPS)) {

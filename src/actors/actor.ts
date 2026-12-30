@@ -1,23 +1,23 @@
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { Actor, ActorHit, ActorSpec, ActorStep, BodyZone } from '../core/types';
-import { tinted, type ClipMeta, type ModelAsset } from './assets';
+import { tinted, underHat, type ClipMeta, type ModelAsset } from './assets';
 import { CATALOGUE } from './catalogue';
-import { accessory, buildProp, type PropKind } from './props';
+import { accessory, buildProp, sling, type PropKind } from './props';
 import { Ragdoll } from './ragdoll';
 import { basis, makeCapsules, rotateWorld, setWorldQuat, twoBone, updateCapsules, wpos, wquat, type BoneMap, type Capsule } from './rig';
 
 /** Clips built on another clip plus a procedural upper-body pose. */
-type Overlay = 'point' | 'cower' | 'startled' | 'lean' | 'rifle-low' | 'rifle-aim' | 'guard' | 'smoke' | 'board' | 'write';
+type Overlay = 'point' | 'cower' | 'startled' | 'lean' | 'rifle-low' | 'rifle-aim' | 'guard' | 'smoke' | 'board' | 'write' | 'call';
 const VIRTUAL: Record<string, { base: string; overlay: Overlay }> = {
   point: { base: 'idle-breathe', overlay: 'point' }, cower: { base: 'crouch', overlay: 'cower' }, startled: { base: 'idle-breathe', overlay: 'startled' }, lean: { base: 'idle-breathe', overlay: 'lean' },
   'guard-idle': { base: 'idle-2', overlay: 'rifle-low' }, 'guard-aim': { base: 'idle-breathe', overlay: 'rifle-aim' }, 'guard-stand': { base: 'idle-2', overlay: 'guard' }, smoke: { base: 'drink', overlay: 'smoke' },
-  clipboard: { base: 'idle-breathe', overlay: 'board' }, 'clipboard-write': { base: 'idle-breathe', overlay: 'write' },
+  phone: { base: 'phone', overlay: 'call' }, clipboard: { base: 'idle-breathe', overlay: 'board' }, 'clipboard-write': { base: 'idle-breathe', overlay: 'write' },
 };
 /** Props a clip brings along */
 const CLIP_PROP: Record<string, PropKind> = { phone: 'phone', 'phone-text': 'phone', drink: 'cup', 'drink-idle': 'cup', smoke: 'cigarette', clipboard: 'clipboard', 'clipboard-write': 'clipboard', umbrella: 'umbrella' };
 const TWO_HANDED = new Set<PropKind>(['rifle']);
-const LEFT_HAND = new Set<PropKind>(['clipboard']);
+const LEFT_HAND = new Set<PropKind>(['clipboard', 'umbrella']);
 /** Finger curl per prop, radians per joint: [fingers, thumb] */
 const CURL: Partial<Record<PropKind, [number, number]>> = { briefcase: [1.15, 0.5], cup: [0.62, 0.35], glass: [0.7, 0.45], umbrella: [1.0, 0.5], phone: [0.42, 0.3], radio: [0.75, 0.4], rifle: [0.95, 0.45], clipboard: [0.55, 0.1], pen: [0.7, 0.45], cigarette: [0.35, 0.2] };
 
@@ -28,6 +28,9 @@ export const bearingToYaw = (deg: number): number => { const b = THREE.MathUtils
 const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
 const approach = (x: number, to: number, step: number): number => (Math.abs(to - x) <= step ? to : x + Math.sign(to - x) * step);
 const smooth = (x: number): number => { const t = THREE.MathUtils.clamp(x, 0, 1); return t * t * (3 - 2 * t); };
+
+/** Props and accessories are built per actor; skinned meshes belong to the shared asset cache. */
+function disposeProp(root: THREE.Object3D): void { root.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !(o as THREE.SkinnedMesh).isSkinnedMesh) { m.geometry.dispose(); for (const x of Array.isArray(m.material) ? m.material : [m.material]) x.dispose(); } }); }
 
 export interface ActorHost {
   ground(x: number, z: number, y: number): number;
@@ -99,7 +102,7 @@ export class ActorImpl implements Actor {
   private setupAccessories(): void {
     const anchors: Record<string, THREE.Group> = {}; const bone = { head: 'Head', neck: 'Neck', chest: 'Spine2' } as const; let hatOn = !!this.entry?.builtInHeadgear;
     for (const spec of this.spec.accessories ?? []) {
-      const a = accessory(spec, this.asset.headFit); if (!a) continue; if (a.headgear) { if (hatOn) continue; hatOn = true; }
+      const a = accessory(spec, this.asset.headFit); if (!a) continue; if (a.headgear) { if (hatOn) continue; hatOn = true; this.asset.mesh.forEach((m) => { if (/head|opacity/.test((m.material as THREE.Material).name)) this.meshes.find((x) => x.geometry === m.geometry)!.geometry = underHat(m, this.asset.headFit); }); }
       let g = anchors[a.bone]; if (!g) { const b = this.bones[bone[a.bone]]; g = anchors[a.bone] = new THREE.Group(); g.quaternion.copy(wquat(b, Q()).invert()); b.add(g); }
       g.add(a.object);
     }
@@ -108,7 +111,7 @@ export class ActorImpl implements Actor {
     const object = buildProp(kind); const hand: Held['hand'] = kind === 'rifle-slung' ? 'back' : TWO_HANDED.has(kind) ? 'both' : LEFT_HAND.has(kind) ? 'L' : 'R';
     object.traverse((o) => { o.userData.actorId = this.id; });
     if (hand === 'both') this.rifleAnchor.add(object);
-    else if (hand === 'back') { const b = this.bones.Spine2, g = new THREE.Group(); g.quaternion.copy(wquat(b, Q()).invert()); object.position.set(0.03, -0.02, -0.17); object.rotation.set(0, Math.PI / 2, 0); object.rotateX(0); object.rotation.set(-Math.PI / 2 - 0.0, 0, 0); object.rotateY(0.45); g.add(object); b.add(g); }
+    else if (hand === 'back') { const b = this.bones.Spine2, g = new THREE.Group(); g.quaternion.copy(wquat(b, Q()).invert()); object.position.set(-0.03, -0.06, -0.165); object.rotation.set(-Math.PI / 2, 0, 0); object.rotateY(0.5); g.add(object, sling(this.asset.headFit)); b.add(g); }
     else this.grips[hand].add(object);
     this.held.push({ kind, object, hand, clip });
   }
@@ -117,7 +120,7 @@ export class ActorImpl implements Actor {
     if (kind === 'cup' && this.held.some((h) => !h.clip && (h.kind === 'glass' || h.kind === 'cup'))) kind = undefined;
     if (kind && this.held.some((h) => h.kind === kind && !h.clip)) kind = undefined;
     const old = this.held.find((h) => h.clip); if (old?.kind === kind) return;
-    if (old) { old.object.removeFromParent(); this.held.splice(this.held.indexOf(old), 1); }
+    if (old) { old.object.removeFromParent(); disposeProp(old.object); this.held.splice(this.held.indexOf(old), 1); }
     if (kind) this.hold(kind, true);
     for (const h of this.held) if (!h.clip && h.hand === 'R') h.object.visible = !(kind && !LEFT_HAND.has(kind));
   }
@@ -239,7 +242,7 @@ export class ActorImpl implements Actor {
   }
 
   /** Make bones and capsules current even when animation is throttled. */
-  fresh(): void { if (this.alive && this.lag > 0.012) this.pose(this.lag); this.object.updateMatrixWorld(true); updateCapsules(this.capsules, this.bones, this.scale); }
+  fresh(): void { if (this.alive && this.lag > 1e-4) this.pose(this.lag); this.object.updateMatrixWorld(true); updateCapsules(this.capsules, this.bones, this.scale); }
 
   /** Evaluate the skeleton. */
   pose(dt: number): void {
@@ -260,7 +263,7 @@ export class ActorImpl implements Actor {
 
   private overlays(dt: number): void {
     const B = this.bones; this.overlayT += dt; _f.set(Math.sin(this.yaw), 0, Math.cos(this.yaw)); _r.set(-Math.cos(this.yaw), 0, Math.sin(this.yaw)); // forward, right
-    for (const o of ['point', 'cower', 'startled', 'lean', 'rifle-low', 'rifle-aim', 'guard', 'smoke', 'board', 'write'] as Overlay[]) this.overlayW[o] = approach(this.overlayW[o] ?? (o === this.overlay && this.time < 0.05 ? 1 : 0), o === this.overlay ? 1 : 0, dt / (o === 'startled' ? 0.14 : 0.3));
+    for (const o of ['point', 'cower', 'startled', 'lean', 'rifle-low', 'rifle-aim', 'guard', 'smoke', 'board', 'write', 'call'] as Overlay[]) this.overlayW[o] = approach(this.overlayW[o] ?? (o === this.overlay && this.time < 0.05 ? 1 : 0), o === this.overlay ? 1 : 0, dt / (o === 'startled' ? 0.14 : 0.3));
     const W = (o: Overlay) => smooth(this.overlayW[o] ?? 0); const f = _f.clone(), r = _r.clone(), S = this.scale;
     const bend = (name: string, axis: THREE.Vector3, angle: number) => rotateWorld(B[name], Q().setFromAxisAngle(axis, angle));
     // Glance: slow drift, or towards the source of alarm
@@ -277,12 +280,27 @@ export class ActorImpl implements Actor {
     const co = W('cower'); if (co > 0) {
       bend('Spine1', r, -0.22 * co); bend('Neck', r, -0.3 * co); bend('Head', r, -0.25 * co); const head = wpos(B.Head, V()).addScaledVector(V().setFromMatrixColumn(B.Head.matrixWorld, 0).normalize(), 0.13);
       for (const [s, sg] of [['L', -1], ['R', 1]] as const) twoBone(B[`${s}_UpperArm`], B[`${s}_Forearm`], B[`${s}_Hand`], head.clone().addScaledVector(r, sg * 0.125).addScaledVector(f, -0.0), V().copy(f).addScaledVector(r, sg * 0.7).addScaledVector(UP, -0.4), co);
+      for (const [s, sg] of [['L', -1], ['R', 1]] as const) this.orientHand(s, V().copy(UP).multiplyScalar(0.55).addScaledVector(r, -sg * 0.75).addScaledVector(f, -0.35).normalize(), V().copy(f).negate().addScaledVector(UP, 0.2).normalize(), co);
     }
+    this.footing(f);
     const po = W('point'); if (po > 0) { const sh = wpos(B.R_UpperArm, V()); const d = V().copy(f).addScaledVector(r, 0.12).addScaledVector(UP, 0.02); twoBone(B.R_UpperArm, B.R_Forearm, B.R_Hand, sh.addScaledVector(d, 0.53 * S), V().copy(UP).negate().add(r), po); this.orientHand('R', d.clone().normalize(), UP, po); this.curl('R', 1.2, 0.6, po, true); }
     const gd = W('guard'); if (gd > 0) { const p = wpos(B.Pelvis, V()).addScaledVector(f, 0.2).addScaledVector(UP, -0.02); for (const [s, sg] of [['L', -1], ['R', 1]] as const) twoBone(B[`${s}_UpperArm`], B[`${s}_Forearm`], B[`${s}_Hand`], p.clone().addScaledVector(r, sg * 0.06).addScaledVector(f, s === 'R' ? 0.035 : 0), V().copy(r).multiplyScalar(sg).addScaledVector(f, -0.4), gd); }
     for (const h of this.held) { const c = CURL[h.kind]; if (c && h.object.visible && h.hand !== 'back') for (const s of h.hand === 'both' ? (['L', 'R'] as const) : [h.hand]) this.curl(s, c[0], c[1], 1, h.kind === 'rifle' && s === 'R'); }
     const board = this.held.find((h) => h.kind === 'clipboard'); if (board) this.poseBoard(board.object, f, r, Math.max(W('board'), W('write')), W('write'));
-    const brolly = this.held.find((h) => h.kind === 'umbrella'); if (brolly?.object.visible) { const g = this.grips.R; g.updateWorldMatrix(true, false); brolly.object.quaternion.copy(wquat(g, Q()).invert().multiply(Q().setFromAxisAngle(r, 0.1).multiply(Q().setFromAxisAngle(UP, this.yaw)))); }
+    const brolly = this.held.find((h) => h.kind === 'umbrella'); if (brolly?.object.visible) { const g = this.grips.L; g.updateWorldMatrix(true, false); brolly.object.quaternion.copy(wquat(g, Q()).invert().multiply(Q().setFromAxisAngle(r, 0.1).multiply(Q().setFromAxisAngle(UP, this.yaw)))); }
+    const call = W('call'), cell = this.held.find((h) => h.kind === 'phone' && h.object.visible); if (call > 0) {
+      // Phone on the right ear, lower end towards the mouth
+      const hx = V().setFromMatrixColumn(B.Head.matrixWorld, 0).normalize(), hf = V().setFromMatrixColumn(B.Head.matrixWorld, 1).normalize(), hr = V().crossVectors(hf, hx).normalize(); const ear = wpos(B.Head, V()).addScaledVector(hx, 0.088 * S).addScaledVector(hf, 0.012 * S).addScaledVector(hr, 0.088 * S);
+      const y = V().copy(hx).multiplyScalar(0.8).addScaledVector(hf, -0.6).normalize(), z = V().copy(hr).negate().addScaledVector(hf, -0.12); z.addScaledVector(y, -z.dot(y)).normalize(); const x = V().crossVectors(y, z), mid = ear.clone().addScaledVector(y, -0.05 * S);
+      const dirF = V().copy(hx).multiplyScalar(0.94).addScaledVector(hf, -0.22).addScaledVector(hr, -0.16).normalize(); const wrist = mid.clone().addScaledVector(y, -0.012 * S).addScaledVector(dirF, -0.096 * S).addScaledVector(hr, 0.03 * S);
+      twoBone(B.R_UpperArm, B.R_Forearm, B.R_Hand, wrist, V().copy(f).multiplyScalar(0.35).addScaledVector(r, 0.75).addScaledVector(UP, -1.2), call); this.orientHand('R', dirF, V().copy(hf).negate().addScaledVector(hx, 0.1), call); this.curl('R', 0.5, 0.35, call);
+      if (cell) { const g = this.grips.R; g.updateWorldMatrix(true, false); cell.object.quaternion.copy(wquat(g, Q()).invert().multiply(Q().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)))); cell.object.position.copy(g.worldToLocal(mid.addScaledVector(hr, 0.004))); }
+    }
+    const bag = this.held.find((h) => h.kind === 'briefcase' && h.object.visible); if (bag) {
+      const w = 0.9 * smooth(1 - W('cower') - W('startled')); const sh = wpos(B.R_UpperArm, V()), now = wpos(B.R_Hand, V()).sub(sh).dot(f); const p = sh.addScaledVector(UP, -0.515 * S).addScaledVector(r, 0.075 * S).addScaledVector(f, THREE.MathUtils.clamp(now, -0.2, 0.2) * 0.3);
+      if (!/^sit/.test(this.current)) { twoBone(B.R_UpperArm, B.R_Forearm, B.R_Hand, p, V().copy(f).multiplyScalar(-1).addScaledVector(r, 0.25), w); this.orientHand('R', V().copy(UP).negate(), f, w); }
+      const g = this.grips.R; g.updateWorldMatrix(true, false); bag.object.quaternion.copy(wquat(g, Q()).invert().multiply(Q().setFromAxisAngle(UP, this.yaw - Math.PI / 2)));
+    }
     if (this.hasRifle) this.poseRifle(f, r, W('rifle-aim'));
   }
 
@@ -319,6 +337,14 @@ export class ActorImpl implements Actor {
   private curl(s: 'L' | 'R', fingers: number, thumb: number, w: number, index = false): void {
     for (const [b, c] of this.curlAxis) { if (c.hand !== s) continue; const first = b.name.includes('Finger1'); const a = c.thumb ? thumb * 0.6 : index && first ? fingers * (this.overlay === 'point' ? 0 : 0.35) : fingers; b.quaternion.slerp(_p.copy(c.q).multiply(_q.setFromAxisAngle(c.axis, a)), w); }
   }
+  /** Move the feet onto sloping ground and drop the hips to the lower foot. */
+  private footing(f: THREE.Vector3): void {
+    if (/^sit/.test(this.current)) return; const B = this.bones, base = this.position.y; const lift: Record<string, number> = {}; let low = 0;
+    for (const s of ['L', 'R']) { const p = wpos(B[`${s}_Toe0`], _v); const q = wpos(B[`${s}_Foot`], _w); const y = this.host.ground((p.x + q.x) / 2, (p.z + q.z) / 2, base + 0.3) - base; lift[s] = Math.abs(y) < 0.32 ? y : 0; low = Math.min(low, lift[s]); }
+    if (Math.abs(lift.L) < 0.008 && Math.abs(lift.R) < 0.008) return;
+    this.rootBone.position.y += low / this.scale; this.object.updateMatrixWorld(true);
+    for (const s of ['L', 'R']) { const d = lift[s] - low; if (d < 0.004) continue; const foot = B[`${s}_Foot`], q = wquat(foot, Q()); const p = wpos(foot, V()); p.y += d; twoBone(B[`${s}_Thigh`], B[`${s}_Calf`], foot, p, V().copy(f)); setWorldQuat(foot, q); }
+  }
   /** Keep the feet where the clip put them after the hips moved. */
   private plantFeet(f: THREE.Vector3, _r: THREE.Vector3, ahead: number, w: number): void {
     for (const s of ['L', 'R'] as const) { const foot = this.bones[`${s}_Foot`]; const q = wquat(foot, Q()); const p = wpos(foot, V()); const y = this.position.y + 0.085 * this.scale; p.addScaledVector(f, ahead); p.y = THREE.MathUtils.lerp(p.y, y, w); twoBone(this.bones[`${s}_Thigh`], this.bones[`${s}_Calf`], foot, p, V().copy(f)); setWorldQuat(foot, q); }
@@ -332,5 +358,8 @@ export class ActorImpl implements Actor {
       this.object.worldToLocal(_v); o.position.copy(_v); if (p.flat) { const world = wquat(o, Q()).slerp(p.flat, 1 - Math.exp(-dt * 12)); o.quaternion.copy(wquat(this.object, Q()).invert().multiply(world)); if (p.t > 2) this.falling.splice(i, 1); } else o.rotateX(p.spin.x * dt), o.rotateY(p.spin.y * dt);
     }
   }
-  dispose(): void { this.mixer.stopAllAction(); this.mixer.uncacheRoot(this.mixer.getRoot()); this.object.removeFromParent(); for (const m of this.meshes) m.skeleton.dispose(); }
+  dispose(): void { this.mixer.stopAllAction(); this.mixer.uncacheRoot(this.mixer.getRoot()); this.object.removeFromParent();
+    disposeProp(this.object);
+    for (const m of this.meshes) { m.skeleton.dispose(); if (this.spec.tint) (m.material as THREE.Material).dispose(); }
+  }
 }
