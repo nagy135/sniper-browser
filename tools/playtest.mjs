@@ -4,9 +4,11 @@
  *   node tools/playtest.mjs m01 [m02 …] [--at 20,60,100]
  */
 import { chromium } from 'playwright-core';
+import { takeSlot } from './slot.mjs';
 const a = process.argv.slice(2);
 const i = a.indexOf('--at');
 const times = (i >= 0 ? a.splice(i, 2)[1] : '20,60,100').split(',').map(Number);
+await takeSlot();
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--mute-audio'] });
 let failed = 0;
 for (const id of a) {
