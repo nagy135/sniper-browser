@@ -1,0 +1,47 @@
+# COLD BORE: one target, one round
+
+Working title of the repository: `sniper-browser-elite`. In-game title: **COLD BORE** (the first shot from a cold barrel).
+
+A hyper-realistic browser sniper game. Each mission is one contract, one target, and usually one shot. The tension is
+in observation, identification, stance, breathing, range and wind. It is not a run-and-gun shooter: the player stays in
+a small hide and never clears rooms. Shooting anyone except the target fails the mission.
+
+## Pillars
+1. **Looks real.** PBR scans, HDRI light, soft shadows, height fog, real scope optics, natural colour grade. No stylised or low-poly look, no neon.
+2. **One shot matters.** Bullet drop, wind drift, flight time. A miss alarms the target, who escapes unless a hurried second shot lands.
+3. **Know who you shoot.** Several missions hide the target among other people. The briefing lists "tells" that the player must observe.
+4. **Restraint.** No gore: a small dust/fabric puff and a believable fall. Fictional places, people and organisations only.
+
+## Controls
+Mouse aim · RMB scope · LMB fire · Wheel zoom · Shift hold breath · C crouch · Z prone (X = prone too) · WASD move inside the hide ·
+Q/E lean · R reload/cycle · B binocular rangefinder · F range the point under the crosshair · ↑↓ elevation turret · ←→ windage turret · Backspace zero turrets · Tab intel · Esc pause
+
+## Missions
+| # | Codename | Setting | Range | Twist |
+|---|---|---|---|---|
+| 1 | First Light | Quarry works, dawn mist | 220 m | Tutorial: stance, breath, zoom. Arms broker meets a truck. |
+| 2 | Last Toast | Rooftop party above an old city, dusk | 310 m | Identify the host among guests by his tells |
+| 3 | Whiteout | Snowbound mountain checkpoint, snowfall | 480 m | Gusting crosswind, visibility comes and goes |
+| 4 | Dead Freight | Container port, night rain | 360 m | Fire under thunder or the ship's horn to stay unheard |
+| 5 | Long Grass | Farm at golden hour | 420 m | A patrol walks near your hide; stay prone and still |
+| 6 | Glasshouse | Office tower, overcast blue hour | 540 m | Shot through glass between offices; short windows |
+| 7 | Slack Water | Lake pier, launch passing at speed | 380 m | Moving target: lead it |
+| 8 | The Long One | Desert fort, noon mirage | 1,150 m | Two-second flight time, dial the turrets |
+
+## Code layout and ownership
+- `src/core`: renderer, post-processing, loop, input, player, ballistics, mission runner, kill cam, contract in `types.ts`
+- `src/actors`: characters, animation, scripts, hit capsules, falls. Assets in `public/assets/characters`
+- `src/weapon`: rifle viewmodel, arms, muzzle effects, scope overlay. Assets in `public/assets/weapon`
+- `src/world`: asset loaders, terrain, grass, trees, snow, rain, water, buildings, props. Assets in `public/assets/{models,textures,hdri}`
+- `src/audio`: WebAudio synthesis and samples
+- `src/ui`: DOM/CSS menus, briefing, HUD, debrief
+- `src/missions`: `m01.ts` … `m08.ts`
+- `src/dev`: small isolated test scenes, reachable as `/dev-<name>.html`
+
+## Rules
+- TypeScript strict. No `any` unless unavoidable. Match the contract in `src/core/types.ts`; ask the lead before changing it.
+- Shader materials must include the standard fog chunks and leave tone mapping to post-processing (output linear HDR).
+- Frame budget: 60 fps at 1440p on an Apple M-series laptop at `high`. Under 600 draw calls and 3 M triangles per view. Instance everything repeated.
+- Assets must be CC0, MIT or similarly permissive. Record each source, author and licence in `docs/CREDITS.md` (append only to your own section).
+- Prefer WebP textures: 2K for hero surfaces, 1K or less elsewhere. GLB with meshopt compression. Total download per mission below about 60 MB; repo below about 350 MB.
+- No AI attribution anywhere.
