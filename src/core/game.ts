@@ -54,7 +54,7 @@ export class Game implements UiActions {
       if (this.mode === 'play' && !this.automated) this.pause();
     };
     canvas.addEventListener('click', () => {
-      if (this.mode === 'play' && !this.input.locked) void this.input.lock();
+      if (this.mode === 'play' && !this.input.locked && !this.automated) void this.input.lock();
     });
     addEventListener('pointerdown', () => void m.audio.resume());
     addEventListener('keydown', (e) => {
@@ -118,7 +118,11 @@ export class Game implements UiActions {
     this.input.enabled = true;
     this.m.audio.focus(0);
     this.m.ui.show('hud', { mission: this.current ?? undefined });
-    void this.input.lock();
+    if (this.automated) return;
+    // Browsers refuse the lock for about a second after Esc; fall back to the pause screen instead of an uncontrollable game.
+    void this.input.lock().then(() => {
+      if (!this.input.locked) this.pause();
+    });
   }
 
   quitToMenu(): void {
@@ -185,10 +189,7 @@ export class Game implements UiActions {
       this.pipeline.resize();
       // A few hidden frames settle shaders, LODs and shadows before the first visible one.
       ui.loading(0.97, 'Settling in');
-      for (let i = 0; i < 3; i++) {
-        this.step(1 / 60, false);
-        await new Promise((r) => setTimeout(r, 0));
-      }
+      await this.warmUp(session);
       ui.loading(1, 'Ready');
     } catch (error) {
       console.error(error);
@@ -209,6 +210,25 @@ export class Game implements UiActions {
       if (!this.input.locked) this.pause();
     }
   }
+
+  /** Draw every kind of frame once behind the loading screen, so that nothing compiles when the player first aims or fires. */
+  private async warmUp(session: Session): Promise<void> {
+    const p = session.player.state;
+    const breathe = () => new Promise((r) => setTimeout(r, 0));
+    const lens = { distance: 1, range: 1, bokeh: 2 };
+    for (const view of ['hip', 'scope', 'spotter', 'kill', 'hip'] as const) {
+      p.usingSpotter = view === 'spotter';
+      p.aimBlend = view === 'scope' || view === 'spotter' ? 1 : 0;
+      this.warmLens = view === 'kill' ? lens : null;
+      this.step(1 / 60, true);
+      await breathe();
+    }
+    p.usingSpotter = false;
+    p.aimBlend = 0;
+    session.time = 0;
+  }
+
+  private warmLens: { distance: number; range: number; bokeh: number } | null = null;
 
   private teardown(): void {
     if (!this.session) return;
@@ -304,7 +324,7 @@ export class Game implements UiActions {
     this.pipeline.render(dt, {
       showWeapon: !kill && !this.freeCamera && !s.optical && !p.usingSpotter && this.mode !== 'debrief',
       overlay, time: s.time, player: p, rifle: s.rifle.state, mirage: s.mission.env.mirage, wind: s.wind, light: this.lightLevel,
-      blur: kill ? 0.7 : s.optical ? 0 : 0.45, blurClear: kill ? 1.2 : 0, lens: kill ? s.killCam!.lens : null,
+      blur: kill ? 0.7 : s.optical ? 0 : 0.45, blurClear: kill ? 1.2 : 0, lens: kill ? s.killCam!.lens : this.warmLens,
     });
   }
 
@@ -383,7 +403,11 @@ export class Game implements UiActions {
     bench: (frames = 40): number => {
       const gl = this.pipeline.renderer.getContext();
       const px = new Uint8Array(4);
-      const sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      const sync = () => {
+        this.pipeline.renderer.setRenderTarget(null);
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      };
+      for (let i = 0; i < 3; i++) this.step(1 / 60, true);
       sync();
       const t = performance.now();
       for (let i = 0; i < frames; i++) this.step(1 / 60, true);

@@ -8,17 +8,18 @@ import { Ragdoll } from './ragdoll';
 import { basis, makeCapsules, rotateWorld, setWorldQuat, twoBone, updateCapsules, wpos, wquat, type BoneMap, type Capsule } from './rig';
 
 /** Clips built on another clip plus a procedural upper-body pose. */
-type Overlay = 'point' | 'cower' | 'startled' | 'lean' | 'rifle-low' | 'rifle-aim' | 'guard' | 'smoke';
+type Overlay = 'point' | 'cower' | 'startled' | 'lean' | 'rifle-low' | 'rifle-aim' | 'guard' | 'smoke' | 'board' | 'write';
 const VIRTUAL: Record<string, { base: string; overlay: Overlay }> = {
   point: { base: 'idle-breathe', overlay: 'point' }, cower: { base: 'crouch', overlay: 'cower' }, startled: { base: 'idle-breathe', overlay: 'startled' }, lean: { base: 'idle-breathe', overlay: 'lean' },
   'guard-idle': { base: 'idle-2', overlay: 'rifle-low' }, 'guard-aim': { base: 'idle-breathe', overlay: 'rifle-aim' }, 'guard-stand': { base: 'idle-2', overlay: 'guard' }, smoke: { base: 'drink', overlay: 'smoke' },
+  clipboard: { base: 'idle-breathe', overlay: 'board' }, 'clipboard-write': { base: 'idle-breathe', overlay: 'write' },
 };
 /** Props a clip brings along */
 const CLIP_PROP: Record<string, PropKind> = { phone: 'phone', 'phone-text': 'phone', drink: 'cup', 'drink-idle': 'cup', smoke: 'cigarette', clipboard: 'clipboard', 'clipboard-write': 'clipboard', umbrella: 'umbrella' };
 const TWO_HANDED = new Set<PropKind>(['rifle']);
 const LEFT_HAND = new Set<PropKind>(['clipboard']);
 /** Finger curl per prop, radians per joint: [fingers, thumb] */
-const CURL: Partial<Record<PropKind, [number, number]>> = { briefcase: [1.15, 0.5], cup: [0.62, 0.35], glass: [0.7, 0.45], umbrella: [1.0, 0.5], phone: [0.42, 0.3], radio: [0.75, 0.4], rifle: [0.95, 0.45], clipboard: [0.5, 0.2] };
+const CURL: Partial<Record<PropKind, [number, number]>> = { briefcase: [1.15, 0.5], cup: [0.62, 0.35], glass: [0.7, 0.45], umbrella: [1.0, 0.5], phone: [0.42, 0.3], radio: [0.75, 0.4], rifle: [0.95, 0.45], clipboard: [0.55, 0.1], pen: [0.7, 0.45], cigarette: [0.35, 0.2] };
 
 const UP = new THREE.Vector3(0, 1, 0);
 const V = () => new THREE.Vector3(), Q = () => new THREE.Quaternion();
@@ -259,7 +260,7 @@ export class ActorImpl implements Actor {
 
   private overlays(dt: number): void {
     const B = this.bones; this.overlayT += dt; _f.set(Math.sin(this.yaw), 0, Math.cos(this.yaw)); _r.set(-Math.cos(this.yaw), 0, Math.sin(this.yaw)); // forward, right
-    for (const o of ['point', 'cower', 'startled', 'lean', 'rifle-low', 'rifle-aim', 'guard', 'smoke'] as Overlay[]) this.overlayW[o] = approach(this.overlayW[o] ?? (o === this.overlay && this.time < 0.05 ? 1 : 0), o === this.overlay ? 1 : 0, dt / (o === 'startled' ? 0.14 : 0.3));
+    for (const o of ['point', 'cower', 'startled', 'lean', 'rifle-low', 'rifle-aim', 'guard', 'smoke', 'board', 'write'] as Overlay[]) this.overlayW[o] = approach(this.overlayW[o] ?? (o === this.overlay && this.time < 0.05 ? 1 : 0), o === this.overlay ? 1 : 0, dt / (o === 'startled' ? 0.14 : 0.3));
     const W = (o: Overlay) => smooth(this.overlayW[o] ?? 0); const f = _f.clone(), r = _r.clone(), S = this.scale;
     const bend = (name: string, axis: THREE.Vector3, angle: number) => rotateWorld(B[name], Q().setFromAxisAngle(axis, angle));
     // Glance: slow drift, or towards the source of alarm
@@ -280,16 +281,31 @@ export class ActorImpl implements Actor {
     const po = W('point'); if (po > 0) { const sh = wpos(B.R_UpperArm, V()); const d = V().copy(f).addScaledVector(r, 0.12).addScaledVector(UP, 0.02); twoBone(B.R_UpperArm, B.R_Forearm, B.R_Hand, sh.addScaledVector(d, 0.53 * S), V().copy(UP).negate().add(r), po); this.orientHand('R', d.clone().normalize(), UP, po); this.curl('R', 1.2, 0.6, po, true); }
     const gd = W('guard'); if (gd > 0) { const p = wpos(B.Pelvis, V()).addScaledVector(f, 0.2).addScaledVector(UP, -0.02); for (const [s, sg] of [['L', -1], ['R', 1]] as const) twoBone(B[`${s}_UpperArm`], B[`${s}_Forearm`], B[`${s}_Hand`], p.clone().addScaledVector(r, sg * 0.06).addScaledVector(f, s === 'R' ? 0.035 : 0), V().copy(r).multiplyScalar(sg).addScaledVector(f, -0.4), gd); }
     for (const h of this.held) { const c = CURL[h.kind]; if (c && h.object.visible && h.hand !== 'back') for (const s of h.hand === 'both' ? (['L', 'R'] as const) : [h.hand]) this.curl(s, c[0], c[1], 1, h.kind === 'rifle' && s === 'R'); }
+    const board = this.held.find((h) => h.kind === 'clipboard'); if (board) this.poseBoard(board.object, f, r, Math.max(W('board'), W('write')), W('write'));
+    const brolly = this.held.find((h) => h.kind === 'umbrella'); if (brolly?.object.visible) { const g = this.grips.R; g.updateWorldMatrix(true, false); brolly.object.quaternion.copy(wquat(g, Q()).invert().multiply(Q().setFromAxisAngle(r, 0.1).multiply(Q().setFromAxisAngle(UP, this.yaw)))); }
     if (this.hasRifle) this.poseRifle(f, r, W('rifle-aim'));
+  }
+
+  /** Clipboard on the left forearm, page towards the face; carried at the side when no clipboard clip is active. */
+  private poseBoard(o: THREE.Object3D, f: THREE.Vector3, r: THREE.Vector3, up: number, write: number): void {
+    const B = this.bones, S = this.scale; const chest = wpos(B.Spine2, V());
+    if (up > 0.01) {
+      const hand = chest.clone().addScaledVector(f, 0.27 * S).addScaledVector(UP, -0.19 * S).addScaledVector(r, -0.07 * S); twoBone(B.L_UpperArm, B.L_Forearm, B.L_Hand, hand, V().copy(r).multiplyScalar(-0.8).addScaledVector(UP, -1), up); this.orientHand('L', V().copy(r).multiplyScalar(0.75).addScaledVector(f, 0.55).normalize(), V().copy(f).addScaledVector(UP, 0.4).addScaledVector(r, -0.75).normalize(), up);
+      rotateWorld(B.Neck, Q().setFromAxisAngle(r, -0.2 * up)); rotateWorld(B.Head, Q().setFromAxisAngle(r, -0.24 * up));
+    }
+    const g = this.grips.L; g.updateWorldMatrix(true, false); const y = V().copy(f).addScaledVector(UP, 0.55).normalize(), x = V().copy(r).multiplyScalar(1), z = V().crossVectors(x, y).normalize(); const q = Q().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+    const held = wquat(g, Q()).invert().multiply(q); const c = g.worldToLocal(wpos(g, V()).addScaledVector(y, 0.06).addScaledVector(x, 0.055).addScaledVector(z, 0.028)); const side = Q().setFromEuler(new THREE.Euler(0, 0, Math.PI / 2)); o.quaternion.copy(side.slerp(held, up)); o.position.set(0.02, 0.0, 0.016).lerp(c, up);
+    if (write > 0.01) { const t = this.time, busy = smooth(Math.sin(t * 0.5 + this.seed) * 3 + 1.6); const p = wpos(g, V()).addScaledVector(x, (0.16 + Math.sin(t * 1.1) * 0.03 * busy) * S).addScaledVector(y, 0.02 + Math.sin(t * 9) * 0.004 * busy).addScaledVector(z, 0.085 + (1 - busy) * 0.05); twoBone(B.R_UpperArm, B.R_Forearm, B.R_Hand, p, V().copy(r).multiplyScalar(0.8).addScaledVector(UP, -1), write); this.orientHand('R', V().copy(r).multiplyScalar(-0.75).addScaledVector(f, 0.55).addScaledVector(UP, -0.15).normalize(), V().copy(UP).addScaledVector(f, 0.4).normalize(), write); }
   }
 
   /** Two-handed hold: the rifle hangs in front of the chest and both hands are solved onto it. */
   private poseRifle(f: THREE.Vector3, r: THREE.Vector3, aim: number): void {
     const B = this.bones, S = this.scale; const chest = wpos(B.Spine2, V()); const cf = V().setFromMatrixColumn(B.Spine2.matrixWorld, 1).normalize(); if (cf.dot(f) < 0) cf.negate(); cf.lerp(f, 0.5).setY(0).normalize(); const cr = V().crossVectors(cf, UP).normalize();
     const low = V().copy(cf).multiplyScalar(0.42).addScaledVector(cr, -0.72).addScaledVector(UP, -0.62).normalize(), up = V().copy(f).addScaledVector(UP, Math.sin(this.time * 0.7) * 0.02).normalize(); const muzzle = low.lerp(up, aim).normalize();
-    const pos = chest.clone().addScaledVector(cf, 0.2 * S + 0.05 * aim).addScaledVector(cr, (0.13 - 0.02 * aim) * S).addScaledVector(UP, (-0.12 + 0.17 * aim) * S);
+    const pos = chest.clone().addScaledVector(cf, 0.2 * S + 0.1 * aim).addScaledVector(cr, (0.13 - 0.02 * aim) * S).addScaledVector(UP, (-0.12 + 0.245 * aim) * S);
     const top = V().copy(UP).addScaledVector(cf, 0.35 * (1 - aim)).normalize(); const z = muzzle, x = V().crossVectors(top, z).normalize(), y = V().crossVectors(z, x);
     const q = Q().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)); const a = this.rifleAnchor; a.position.copy(this.object.worldToLocal(pos.clone())); a.quaternion.copy(wquat(this.object, Q()).invert().multiply(q));
+    if (aim > 0) { rotateWorld(B.Head, Q().setFromAxisAngle(f, 0.16 * aim)); rotateWorld(B.Neck, Q().setFromAxisAngle(r, -0.12 * aim)); }
     // wrist targets sit behind the palm
     const R = pos.clone().addScaledVector(y, -0.045).addScaledVector(z, -0.075).addScaledVector(x, -0.022), L = pos.clone().addScaledVector(z, 0.24).addScaledVector(y, -0.03).addScaledVector(x, 0.045);
     twoBone(B.R_UpperArm, B.R_Forearm, B.R_Hand, R, V().copy(cr).multiplyScalar(0.8).addScaledVector(UP, -0.9).addScaledVector(cf, -0.4)); twoBone(B.L_UpperArm, B.L_Forearm, B.L_Hand, L, V().copy(cr).multiplyScalar(-0.7).addScaledVector(UP, -1));

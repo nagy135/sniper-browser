@@ -1,25 +1,170 @@
 {
  "characters": {
-  "suit-black": "Professions/Business_Male_01", "suit-navy": "Professions/Business_Male_02", "suit-charcoal": "Professions/Business_Male_03",
-  "waistcoat-bald": "Professions/Business_Male_04", "suit-violet-tie": "Professions/Business_Male_05", "waiter": "Professions/Business_Male_06",
-  "business-woman-navy": "Professions/Business_Female_01", "business-woman-burgundy": "Professions/Business_Female_02", "business-woman-charcoal": "Professions/Business_Female_04",
-  "party-woman-dark": "Adults/Female_Party_02", "party-woman-brown": "Adults/Female_Adult_11", "woman-cardigan": "Adults/Female_Adult_09",
-  "elder-blazer": "Adults/Male_Adult_03", "man-sweater": "Adults/Male_Adult_02", "man-jacket": "Adults/Male_Adult_07", "farmer-vest": "Adults/Male_Adult_05",
-  "worker-overalls": "Professions/Construction_Male_02", "worker-hivis-yellow": "Professions/Construction_Male_08", "worker-hivis-orange": "Professions/Construction_Male_07",
-  "farmhand": "Professions/Gardener_Male_01", "lumberjack": "Professions/Delivery_Male_01",
-  "soldier-cap": "Professions/Military_Male_02", "soldier-helmet": "Professions/Military_Male_04", "guard-tactical": "Professions/Police_Male_02",
-  "guard-security": "Professions/Security_Male_01", "pilot": "Professions/Pilot_Male_01"
+  "suit-black": "Professions/Business_Male_01",
+  "suit-navy": "Professions/Business_Male_02",
+  "suit-charcoal": "Professions/Business_Male_03",
+  "waistcoat-bald": "Professions/Business_Male_04",
+  "suit-violet-tie": "Professions/Business_Male_05",
+  "waiter": "Professions/Business_Male_06",
+  "business-woman-navy": "Professions/Business_Female_01",
+  "business-woman-burgundy": "Professions/Business_Female_02",
+  "business-woman-charcoal": "Professions/Business_Female_04",
+  "party-woman-dark": "Adults/Female_Party_02",
+  "party-woman-brown": "Adults/Female_Adult_11",
+  "woman-cardigan": "Adults/Female_Adult_09",
+  "elder-blazer": "Adults/Male_Adult_03",
+  "man-sweater": "Adults/Male_Adult_02",
+  "man-jacket": "Adults/Male_Adult_07",
+  "farmer-vest": "Adults/Male_Adult_05",
+  "worker-overalls": "Professions/Construction_Male_02",
+  "worker-hivis-yellow": "Professions/Construction_Male_08",
+  "worker-hivis-orange": "Professions/Construction_Male_07",
+  "farmhand": "Professions/Gardener_Male_01",
+  "lumberjack": "Professions/Delivery_Male_01",
+  "soldier-cap": "Professions/Military_Male_02",
+  "soldier-helmet": "Professions/Military_Male_04",
+  "guard-tactical": "Professions/Police_Male_02",
+  "guard-security": "Professions/Security_Male_01",
+  "pilot": "Professions/Pilot_Male_01"
  },
  "clips": {
-  "idle-1": "idle_neutral_01", "idle-2": "idle_neutral_02", "idle-3": "idle_neutral_03", "idle-breathe": "idle_breathe_02", "idle-waiting": "idle_waiting_01", "idle-nervous": "idle_nervous_03",
-  "look-around": "idle_look_around_01", "look-around-2": "idle_look_around_03", "touch-face": "idle_touch_face_01", "scratch-head": "idle_scratch_head_01", "yawn": "idle_yawn_01", "stretch": "idle_stretch_arms_01",
-  "walk": "walk_neutral", "walk-slow": "walk_stroll_01", "walk-brisk": "walk_fast_01", "run": "run_neutral", "run-panic": "run_fast_01",
-  "talk-1": "gestic_talk_neutral_01", "talk-2": "gestic_talk_relaxed_01", "talk-3": "gestic_talk_excited_01", "talk-angry": "gestic_talk_angry_01",
-  "listen": "gestic_listen_accept_05", "laugh": "gestic_laugh_loud", "shrug": "gestic_shrug_01", "present": "gestic_presentation_right_01", "thoughtful": "gestic_thoughtful_01",
-  "phone": "cell_phone_talk_01", "phone-text": "cell_phone_textmessage", "drink": "drink_drinking", "drink-idle": "drink_idle",
-  "clipboard": "documents_idle", "clipboard-write": "documents_note", "umbrella": "umbrella_idle_01",
-  "sit-idle": "sit_chair_idle_neutral_01", "sit-look": "sit_chair_idle_look_around", "sit-talk": "sit_chair_gestic_shrug_02", "sit-table": "sit_table_idle_neutral_01",
-  "cheer": "cheer_01", "clap": "claphands_01", "wave": "wave_01", "crouch": "crouch_idle", "crouch-in": "crouch_in", "crouch-out": "crouch_out", "work": "work_mid"
+  "idle-1": "idle_neutral_01",
+  "idle-2": "idle_neutral_02",
+  "idle-3": "idle_neutral_03",
+  "idle-breathe": "idle_breathe_02",
+  "idle-waiting": "idle_waiting_01",
+  "idle-nervous": "idle_nervous_03",
+  "look-around": "idle_look_around_01",
+  "look-around-2": "idle_look_around_03",
+  "touch-face": "idle_touch_face_01",
+  "scratch-head": "idle_scratch_head_01",
+  "yawn": "idle_yawn_01",
+  "stretch": "idle_stretch_arms_01",
+  "walk": "walk_neutral",
+  "walk-slow": "walk_stroll_01",
+  "walk-brisk": "walk_fast_01",
+  "run": "run_neutral",
+  "run-panic": "run_fast_01",
+  "talk-1": "gestic_talk_neutral_01",
+  "talk-2": "gestic_talk_relaxed_01",
+  "talk-3": "gestic_talk_excited_01",
+  "talk-angry": "gestic_talk_angry_01",
+  "listen": "gestic_listen_accept_05",
+  "laugh": "gestic_laugh_loud",
+  "shrug": "gestic_shrug_01",
+  "present": "gestic_presentation_right_01",
+  "thoughtful": "gestic_thoughtful_01",
+  "phone": "cell_phone_talk_01",
+  "phone-text": "cell_phone_textmessage",
+  "drink": "drink_drinking",
+  "drink-idle": "drink_idle",
+  "clipboard": "documents_idle",
+  "clipboard-write": "documents_note",
+  "umbrella": "umbrella_idle_01",
+  "sit-idle": "sit_chair_idle_neutral_01",
+  "sit-look": "sit_chair_idle_look_around",
+  "sit-talk": "sit_chair_gestic_shrug_02",
+  "sit-table": "sit_table_idle_neutral_01",
+  "cheer": "cheer_01",
+  "clap": "claphands_01",
+  "wave": "wave_01",
+  "crouch": "crouch_idle",
+  "crouch-in": "crouch_in",
+  "crouch-out": "crouch_out",
+  "work": "work_mid"
  },
- "femaleClips": ["idle-1", "idle-2", "idle-3", "idle-breathe", "idle-waiting", "look-around", "walk", "walk-slow", "walk-brisk", "run", "run-panic", "talk-1", "talk-2", "talk-3", "listen", "laugh", "phone", "drink", "drink-idle", "sit-idle", "sit-look", "sit-talk", "crouch", "crouch-in", "wave", "clap"]
+ "femaleClips": [
+  "idle-1",
+  "idle-2",
+  "idle-3",
+  "idle-breathe",
+  "idle-waiting",
+  "look-around",
+  "walk",
+  "walk-slow",
+  "walk-brisk",
+  "run",
+  "run-panic",
+  "talk-1",
+  "talk-2",
+  "talk-3",
+  "listen",
+  "laugh",
+  "phone",
+  "drink",
+  "drink-idle",
+  "sit-idle",
+  "sit-look",
+  "sit-talk",
+  "crouch",
+  "crouch-in",
+  "wave",
+  "clap"
+ ],
+ "patches": {
+  "sm024_body": [
+   {
+    "clone": [
+     0.1314,
+     0.52,
+     0.0829,
+     0.1029,
+     0.0,
+     0.1086
+    ]
+   },
+   {
+    "clone": [
+     0.7971,
+     0.5229,
+     0.0657,
+     0.1086,
+     0.0,
+     0.1114
+    ]
+   }
+  ],
+  "sm005_body": [
+   {
+    "clone": [
+     0.1386,
+     0.5229,
+     0.0714,
+     0.1086,
+     0.0,
+     0.1114
+    ]
+   },
+   {
+    "clone": [
+     0.7943,
+     0.5257,
+     0.0714,
+     0.1114,
+     0.0,
+     0.1143
+    ]
+   }
+  ],
+  "m158_body": [
+   {
+    "fill": [
+     0.4343,
+     0.2571,
+     0.1286,
+     0.0529
+    ],
+    "color": "#1b1c1d"
+   },
+   {
+    "fill": [
+     0.3943,
+     0.4257,
+     0.0886,
+     0.0414
+    ],
+    "color": "#1a1b1c"
+   }
+  ]
+ }
 }

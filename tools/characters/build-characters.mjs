@@ -8,10 +8,22 @@ const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i < 0 ?
 const src = arg('src', '.cache/rb'), out = arg('out', 'public/assets/characters'), only = arg('only')?.split(','), SIZE = +arg('size', 1024);
 const NIO = await io(); fs.mkdirSync(out, { recursive: true });
 
-async function texture(file, { size, alpha, quality }) {
+/** Paint over real-world insignia: clone a neighbouring area or fill with a plain patch. Rectangles are fractions of the texture. */
+async function patched(img, list, w, h) {
+  const base = await img.png().toBuffer(), over = [];
+  for (const p of list) {
+    const [x, y, W, H] = (p.clone ?? p.fill).map((v, i) => Math.round(v * (i % 2 ? h : w))); const f = Math.round(Math.min(W, H) * 0.1);
+    const mask = Buffer.from(`<svg width="${W}" height="${H}"><defs><filter id="b"><feGaussianBlur stdDeviation="${f / 2}"/></filter></defs><rect x="${f}" y="${f}" width="${W - 2 * f}" height="${H - 2 * f}" fill="#fff" filter="url(#b)"/></svg>`);
+    const src = p.clone ? await sharp(base).extract({ left: x + Math.round(p.clone[4] * w), top: y + Math.round(p.clone[5] * h), width: W, height: H }).ensureAlpha().png().toBuffer() : await sharp({ create: { width: W, height: H, channels: 4, background: p.color } }).png().toBuffer();
+    over.push({ input: await sharp(src).composite([{ input: mask, blend: 'dest-in' }]).png().toBuffer(), left: x, top: y });
+  }
+  return sharp(await sharp(base).composite(over).png().toBuffer());
+}
+async function texture(file, { size, alpha, quality, patches }) {
   const b = fs.readFileSync(file); const t = new TGALoader().parse(b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
   let s = sharp(Buffer.from(t.data.buffer, t.data.byteOffset, t.data.byteLength), { raw: { width: t.width, height: t.height, channels: 4 } });
   if (!alpha) s = s.removeAlpha();
+  if (patches) s = await patched(s, patches, t.width, t.height);
   if (t.width > size) s = s.resize(size, Math.round(size * t.height / t.width), { kernel: 'lanczos3' });
   return s.webp({ quality, alphaQuality: 90, effort: 5, smartSubsample: true }).toBuffer();
 }
@@ -71,7 +83,7 @@ async function build(key, rel) {
     const alpha = /opacity|glasses/.test(mat); const size = Math.min(SIZE, /opacity|helmet|equip|pistol|tools|glasses/.test(mat) ? 512 : SIZE);
     const col = files.find((f) => f.startsWith(`${mat}_color`)) ?? files.find((f) => f.startsWith(`${mat}_opacity_color`)) ?? files.find((f) => f.startsWith(mat.replace(/_opacity$/, '')) && /color/.test(f));
     const nor = files.find((f) => f === `${mat}_normal.tga`);
-    if (col) material.setBaseColorTexture(doc.createTexture(`${mat}_color`).setMimeType('image/webp').setImage(await texture(path.join(texDir, col), { size, alpha, quality: 84 }))); else missing.push(`${mat} colour`);
+    if (col) material.setBaseColorTexture(doc.createTexture(`${mat}_color`).setMimeType('image/webp').setImage(await texture(path.join(texDir, col), { size, alpha, quality: 84, patches: selection.patches[mat] }))); else missing.push(`${mat} colour`);
     if (nor && !alpha) material.setNormalTexture(doc.createTexture(`${mat}_normal`).setMimeType('image/webp').setImage(await texture(path.join(texDir, nor), { size, alpha: false, quality: 86 }))); else if (!alpha) missing.push(`${mat} normal`);
     if (alpha) material.setAlphaMode('MASK').setAlphaCutoff(0.4).setDoubleSided(true);
     gm.addPrimitive(doc.createPrimitive().setMaterial(material).setIndices(acc('SCALAR', new Uint16Array(G.idx)))

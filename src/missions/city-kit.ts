@@ -1,6 +1,7 @@
 /** Geometry batching, materials and window shading shared by the city missions (m02, m06). */
 import * as THREE from 'three';
-import { loadMaterial, loadModel, paint, patchSurface, register, rng, TEXTURE_INFO, MODEL_INFO, type MaterialOptions, type ModelAsset, type ModelKey, type TextureKey } from '../world';
+import { loadMaterial, loadModel, paint, patchSurface, register, rng, type MaterialOptions, type ModelAsset, type ModelKey, type TextureKey } from '../world';
+import { MODEL_INFO, TEXTURE_INFO } from '../world/manifest';
 import type { MissionContext, SurfaceKind } from '../core/types';
 
 export type V3 = [number, number, number];
@@ -312,7 +313,9 @@ export function windowTemplates(trim: THREE.Material, glass: THREE.Material): Re
 /* ------------------------------------------------------------------ */
 export interface HouseOptions {
   x: number; z: number; yaw?: number; y?: number; w: number; d: number; floors: number; seed: number;
-  roof?: 'gable' | 'hip' | 'mansard' | 'flat';
+  roof?: 'gable' | 'hip' | 'mansard' | 'flat' | 'none';
+  /** Leave out windows and trim on faces that point away from this position */
+  viewer?: [number, number];
   /** Sides with windows: s = front (+Z), n, e, w. Default all */
   sides?: string;
   lit?: number;
@@ -331,7 +334,7 @@ export function house(b: Batch, o: HouseOptions): void {
   b.with(o.x, o.y ?? 0, o.z, o.yaw ?? 0, () => {
     const faces: [string, number, number, number][] = [['s', 0, o.w, o.d], ['e', 90, o.d, o.w], ['n', 180, o.w, o.d], ['w', 270, o.d, o.w]];
     for (const [side, yaw, W, D] of faces) b.with(0, 0, 0, yaw, () => {
-      const z = D / 2, open = sides.includes(side), front = side === 's';
+      const z = D / 2, e = b.m.elements, away = o.viewer ? e[8] * (o.viewer[0] - e[12] - e[8] * z) + e[10] * (o.viewer[1] - e[14] - e[10] * z) < 0 : false, open = sides.includes(side) && !away, front = side === 's';
       b.quad(wall, [-W / 2, 0, z], [W / 2, 0, z], [W / 2, H, z], [-W / 2, H, z], base);
       if (!open) return;
       if (detail > 0) {
@@ -398,6 +401,7 @@ function roofs(b: Batch, o: HouseOptions, kind: string, H: number, r: () => numb
   const w = o.w, d = o.d, e = 0.45, X = w / 2, Z = d / 2, key = o.roofKey ?? (r() < 0.72 ? 'tiles' : 'slate');
   const tile: RGB = key === 'tiles' ? mul([1.15 + r() * 0.3, 1.1 + r() * 0.3, 1.05 + r() * 0.3], 0.75 + r() * 0.45) : mul([1, 1, 1.05], 0.8 + r() * 0.5);
   const lamp = (): number => (r() < lit * 0.8 ? 0.5 + r() * 0.6 : 0);
+  if (kind === 'none') return;
   if (kind === 'flat') {
     b.quad('roofing', [-X, H - 0.4, Z], [X, H - 0.4, Z], [X, H - 0.4, -Z], [-X, H - 0.4, -Z], [1.2, 1.15, 1.1]);
     for (const [x, z, a, c] of [[0, Z, w, 0.3], [0, -Z, w, 0.3], [X, 0, 0.3, d], [-X, 0, 0.3, d]] as [number, number, number, number][]) b.box(wall, x, H - 0.4, z, a + 0.3, 1, c + (c === d ? 0.3 : 0), base, 'b');
