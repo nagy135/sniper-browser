@@ -1,0 +1,174 @@
+{
+ "m:idle-1": {
+  "duration": 10.967
+ },
+ "m:idle-2": {
+  "duration": 14
+ },
+ "m:idle-3": {
+  "duration": 14
+ },
+ "m:idle-breathe": {
+  "duration": 9.3
+ },
+ "m:idle-waiting": {
+  "duration": 14
+ },
+ "m:idle-nervous": {
+  "duration": 13.567
+ },
+ "m:look-around": {
+  "duration": 3.933
+ },
+ "m:look-around-2": {
+  "duration": 11.167
+ },
+ "m:touch-face": {
+  "duration": 5.267
+ },
+ "m:scratch-head": {
+  "duration": 4.267
+ },
+ "m:yawn": {
+  "duration": 8.533
+ },
+ "m:stretch": {
+  "duration": 5.933
+ },
+ "m:walk": {
+  "duration": 1.067,
+  "speed": 1.402
+ },
+ "m:walk-slow": {
+  "duration": 1.567,
+  "speed": 0.693
+ },
+ "m:walk-brisk": {
+  "duration": 1.067,
+  "speed": 1.495
+ },
+ "m:run": {
+  "duration": 0.767,
+  "speed": 3.075
+ },
+ "m:run-panic": {
+  "duration": 0.6,
+  "speed": 5.839
+ },
+ "m:talk-1": {
+  "duration": 14
+ },
+ "m:talk-2": {
+  "duration": 14
+ },
+ "m:talk-3": {
+  "duration": 14
+ },
+ "m:talk-angry": {
+  "duration": 14
+ },
+ "m:listen": {
+  "duration": 8.967
+ },
+ "m:laugh": {
+  "duration": 14
+ },
+ "m:shrug": {
+  "duration": 1.133
+ },
+ "m:present": {
+  "duration": 14
+ },
+ "m:thoughtful": {
+  "duration": 12.8
+ },
+ "m:phone": {
+  "duration": 14
+ },
+ "m:phone-text": {
+  "duration": 14
+ },
+ "m:drink": {
+  "duration": 14
+ },
+ "m:drink-idle": {
+  "duration": 14
+ },
+ "m:clipboard": {
+  "duration": 14
+ },
+ "m:clipboard-write": {
+  "duration": 9.367
+ },
+ "m:umbrella": {
+  "duration": 14
+ },
+ "m:sit-idle": {
+  "duration": 14
+ },
+ "m:sit-look": {
+  "duration": 7.967
+ },
+ "m:sit-talk": {
+  "duration": 2.633
+ },
+ "m:sit-table": {
+  "duration": 14
+ },
+ "m:cheer": {
+  "duration": 14
+ },
+ "m:clap": {
+  "duration": 6.3
+ },
+ "m:wave": {
+  "duration": 2.133
+ },
+ "m:crouch": {
+  "duration": 6.167
+ },
+ "m:crouch-in": {
+  "duration": 4.5,
+  "once": true
+ },
+ "m:crouch-out": {
+  "duration": 4.5,
+  "once": true
+ },
+ "m:work": {
+  "duration": 10.933
+ },
+ "f:idle-1": {
+  "duration": 14
+ },
+ "f:idle-2": {
+  "duration": 10.533
+ },
+ "f:walk": {
+  "duration": 1.233,
+  "speed": 1.295
+ },
+ "f:walk-slow": {
+  "duration": 1.4,
+  "speed": 0.926
+ },
+ "f:run": {
+  "duration": 0.833,
+  "speed": 3.157
+ },
+ "f:talk-1": {
+  "duration": 14
+ },
+ "f:talk-2": {
+  "duration": 14
+ },
+ "f:phone": {
+  "duration": 14
+ },
+ "f:drink-idle": {
+  "duration": 14
+ },
+ "f:sit-idle": {
+  "duration": 14
+ }
+}

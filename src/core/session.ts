@@ -1,0 +1,602 @@
+import * as THREE from 'three';
+import { Ballistics, LOAD } from './ballistics';
+import { CollisionWorld } from './collision';
+import type { Effects } from './effects';
+import type { Environment } from './environment';
+import type { Input } from './input';
+import { KillCam } from './killcam';
+import { DEG, bearingToVector, bearingToYaw, clamp, noise1, vectorToBearing } from './math';
+import { Player, type PlayerWorld } from './player';
+import { Rifle } from './rifle';
+import { lethal, score } from './score';
+import { Shot, type ShotHit } from './shot';
+import type {
+  Actor, ActorSystem, AudioSystem, BodyZone, HudState, MissionContext, MissionDef, MissionResult, MissionRuntime, RangeReading, Settings, ShotRecord, Ui, WeaponView,
+} from './types';
+
+export interface SessionDeps {
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  renderer: THREE.WebGLRenderer;
+  environment: Environment;
+  effects: Effects;
+  audio: AudioSystem;
+  ui: Ui;
+  weapon: WeaponView | null;
+  input: Input;
+  settings: Settings;
+  createActors(): ActorSystem;
+  onEnd(result: MissionResult): void;
+}
+
+interface RadioLine {
+  speaker: string;
+  text: string;
+  at: number;
+  seconds: number;
+}
+
+const FORWARD = new THREE.Vector3(0, 0, -1);
+const HEARING_MASK = 0.5;
+
+/** One attempt at one mission: world, player, rifle, bullets, alarm state and outcome. */
+export class Session implements PlayerWorld {
+  readonly player: Player;
+  readonly rifle: Rifle;
+  readonly collision = new CollisionWorld();
+  readonly actors: ActorSystem;
+  readonly ballistics: Ballistics;
+  runtime!: MissionRuntime;
+  time = 0;
+  timeScale = 1;
+  killCam: KillCam | null = null;
+  ended = false;
+  private groundFn: (x: number, z: number, y?: number) => number = () => 0;
+  private readonly flags = new Set<string>();
+  private readonly flagListeners = new Map<string, (() => void)[]>();
+  private readonly shots: ShotRecord[] = [];
+  private live: { shot: Shot; record: ShotRecord; origin: THREE.Vector3; heard: boolean } | null = null;
+  private readonly radio: RadioLine[] = [];
+  private radioBusyUntil = 0;
+  private objective = '';
+  private range: RangeReading | null = null;
+  private solution: HudState['solution'] = null;
+  private rangeCooldown = 0;
+  private alarm: HudState['alarm'] = 'none';
+  private alarmAt = Infinity;
+  private pendingAlarm: { at: number; source: THREE.Vector3 } | null = null;
+  private detected = false;
+  private ending: { success: boolean; reason: string; in: number } | null = null;
+  private lookRange = 200;
+  private lookTimer = 0;
+  private noise = 0;
+  private readonly windVector = new THREE.Vector3();
+  private readonly tmp = new THREE.Vector3();
+  private readonly aim = new THREE.Quaternion();
+  private readonly euler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly focusPoint = new THREE.Vector3();
+  readonly staticRoots: THREE.Object3D[] = [];
+  private readonly shadowOnlyDynamic: THREE.Object3D[] = [];
+
+  constructor(readonly mission: MissionDef, private readonly d: SessionDeps) {
+    this.player = new Player(d.input, d.audio);
+    this.player.difficulty = d.settings.difficulty;
+    this.rifle = new Rifle(d.audio);
+    this.actors = d.createActors();
+    this.ballistics = new Ballistics(LOAD, mission.env.air);
+    d.scene.add(this.actors.root, d.effects.root);
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Loading                                                           */
+  /* ---------------------------------------------------------------- */
+  async build(progress: (fraction: number, label: string) => void): Promise<void> {
+    const { d, mission } = this;
+    this.actors.setGround((x, z, y) => this.groundFn(x, z, y));
+    this.actors.onEvent((actor, event) => {
+      if (event === 'escaped' && actor.id === this.runtime?.targetId) this.end(false, `${mission.brief.target.name} got away.`, 0.6);
+      else this.setFlag(event);
+    });
+    const ctx: MissionContext = {
+      scene: d.scene, renderer: d.renderer, camera: d.camera, quality: d.settings.quality, difficulty: d.settings.difficulty,
+      actors: this.actors, audio: d.audio,
+      addStatic: (o, opt) => {
+        d.scene.add(o);
+        this.staticRoots.push(o);
+        if (opt?.collide !== false) this.collision.addStatic(o);
+        if (opt?.shadow === false) o.traverse((m) => (m.castShadow = false));
+      },
+      addDynamic: (o, opt) => {
+        d.scene.add(o);
+        this.shadowOnlyDynamic.push(o);
+        if (opt?.collide !== false) this.collision.addDynamic(o);
+        if (opt?.shadow === false) o.traverse((m) => (m.castShadow = false));
+      },
+      setGround: (fn) => (this.groundFn = fn),
+      windAt: (p, t, out) => this.windAt(p, t, out),
+      say: (speaker, text, o) => this.say(speaker, text, o?.delay ?? 0, o?.seconds),
+      setObjective: (t) => (this.objective = t),
+      flag: (n) => this.setFlag(n),
+      hasFlag: (n) => this.flags.has(n),
+      onFlag: (n, cb) => this.flagListeners.set(n, [...(this.flagListeners.get(n) ?? []), cb]),
+      progress,
+      fail: (reason) => this.end(false, reason, 0.8),
+    };
+    this.objective = mission.brief.objectives[0] ?? '';
+    this.runtime = await mission.build(ctx);
+    this.rifle.equip(mission.shooter);
+    this.player.spawn(mission.shooter, this);
+    // Bake static shadows without actors or moving objects.
+    const hidden = [this.actors.root, ...this.shadowOnlyDynamic].filter((o) => o.visible);
+    hidden.forEach((o) => (o.visible = false));
+    const bounds = new THREE.Box3();
+    const target = this.actors.get(this.runtime.targetId);
+    if (target) bounds.expandByPoint(target.position);
+    bounds.expandByPoint(this.player.state.eye);
+    bounds.expandByScalar(60);
+    d.environment.bakeSceneShadow(bounds);
+    d.scene.updateMatrixWorld(true);
+    d.renderer.compile(d.scene, d.camera);
+    d.camera.position.copy(this.player.state.eye);
+    d.renderer.render(d.scene, d.camera);
+    hidden.forEach((o) => (o.visible = true));
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* World queries                                                     */
+  /* ---------------------------------------------------------------- */
+  ground(x: number, z: number, y: number): number {
+    return this.groundFn(x, z, y);
+  }
+
+  /** Something solid under the fore-end, just ahead of the shooter */
+  support(eye: THREE.Vector3, yaw: number): boolean {
+    const f = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+    for (const ahead of [0.45, 0.8]) {
+      const a = eye.clone().addScaledVector(f, ahead).add(new THREE.Vector3(0, -0.04, 0));
+      const b = a.clone().add(new THREE.Vector3(0, -0.42, 0));
+      if (this.collision.raycast(a, b)) return true;
+    }
+    return false;
+  }
+
+  windAt(p: THREE.Vector3, t: number, out: THREE.Vector3): THREE.Vector3 {
+    const w = this.mission.wind;
+    const phase = (t / w.gustPeriod) * 2 + (p.x + p.z) * 0.004;
+    const gust = Math.max(0, noise1(phase, 11) * 0.75 + noise1(phase * 2.7, 12) * 0.3);
+    const swing = noise1(t / (w.gustPeriod * 1.8), 13) * 16;
+    // Wind picks up a little away from ground cover
+    const height = clamp(0.88 + (p.y - this.player.feet.y) * 0.004, 0.75, 1.2);
+    return bearingToVector(w.bearingDeg + swing, out).multiplyScalar((w.speed + w.gust * gust) * height);
+  }
+
+  private aimDirection(out: THREE.Vector3): THREE.Vector3 {
+    this.euler.set(this.player.aimPitch, this.player.aimYaw, 0);
+    this.aim.setFromEuler(this.euler);
+    return out.copy(FORWARD).applyQuaternion(this.aim);
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Flags, radio, alarm                                               */
+  /* ---------------------------------------------------------------- */
+  setFlag(name: string): void {
+    if (this.flags.has(name)) return;
+    this.flags.add(name);
+    this.flagListeners.get(name)?.forEach((cb) => cb());
+  }
+
+  say(speaker: string, text: string, delay = 0, seconds?: number): void {
+    this.radio.push({ speaker, text, at: this.time + delay, seconds: seconds ?? clamp(1.6 + text.length * 0.055, 2.4, 8) });
+  }
+
+  private updateRadio(): void {
+    if (this.time < this.radioBusyUntil) return;
+    const i = this.radio.findIndex((l) => l.at <= this.time);
+    if (i < 0) return;
+    const [line] = this.radio.splice(i, 1);
+    this.radioBusyUntil = this.time + line.seconds + 0.35;
+    this.d.audio.play('radio-open', { volume: 0.5 });
+    this.d.audio.play('radio-close', { volume: 0.4, delay: line.seconds });
+    if (this.d.settings.subtitles) this.d.ui.subtitle(line.speaker, line.text, line.seconds);
+  }
+
+  raiseAlarm(source: THREE.Vector3): void {
+    if (this.alarm === 'alarmed' || this.ending) return;
+    this.alarm = 'alarmed';
+    this.alarmAt = this.time;
+    this.detected = true;
+    for (const a of this.actors.all()) if (a.alive) a.alarm(source);
+    this.setFlag('alarm');
+    this.runtime.onAlarm?.(source);
+    this.player.stress(16);
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Shooting                                                          */
+  /* ---------------------------------------------------------------- */
+  fire(): void {
+    if (this.live || this.ending) return;
+    if (!this.rifle.tryFire()) return;
+    const { d, player, rifle } = this;
+    const p = player.state;
+    const los = this.aimDirection(new THREE.Vector3());
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.aim);
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.aim);
+    const bore = this.ballistics.zeroAngle(rifle.state.zeroRange) + rifle.state.elevationMil * 0.001;
+    const direction = los.clone().multiplyScalar(Math.cos(bore)).addScaledVector(up, Math.sin(bore)).addScaledVector(right, rifle.state.windageMil * 0.001).normalize();
+    if (p.aimBlend < 0.85) {
+      // Fired from the hip: no optical reference
+      direction.addScaledVector(right, (Math.random() - 0.5) * 0.03).addScaledVector(up, (Math.random() - 0.5) * 0.03).normalize();
+    }
+    const origin = p.eye.clone().addScaledVector(up, -LOAD.sightHeight);
+    const make = () => new Shot(origin, direction, los, this.ballistics, this.collision, this.actors, (q, t, o) => this.windAt(q, t, o), this.time, rifle.state.shotsFired);
+    const record: ShotRecord = {
+      range: 0, flightTime: 0, impactVelocity: 0, drop: 0, windDrift: 0, magnification: p.aimBlend > 0.8 ? p.magnification : 1, stance: p.stance,
+      heldBreath: p.holdingBreath, heartRate: Math.round(p.heartRate), outcome: 'miss',
+    };
+    const masked = this.runtime.noiseMask?.(this.time) ?? 0;
+    const heard = masked < HEARING_MASK;
+    this.live = { shot: make(), record, origin, heard };
+    if (this.runtime.noiseMask && heard) this.detected = true;
+    this.runtime.onShot?.({ origin, direction, time: this.time, masked });
+    this.setFlag('shot-fired');
+
+    d.audio.play('shot', { reverb: this.reverb });
+    d.weapon?.fire();
+    player.kick();
+    if (p.stance === 'prone') {
+      for (let i = 0; i < 9; i++) {
+        const at = origin.clone().addScaledVector(direction, 0.9 + Math.random() * 0.7).addScaledVector(right, (Math.random() - 0.5) * 1.1);
+        at.y = this.groundFn(at.x, at.z, at.y) + 0.05;
+        d.effects.puff(at, right.clone().multiplyScalar((Math.random() - 0.5) * 3).addScaledVector(direction, 1.2).add(new THREE.Vector3(0, 0.5, 0)), '#9a8f80', 0.22, 0.9 + Math.random() * 0.7, 0.16);
+      }
+    }
+
+    const target = this.actors.get(this.runtime.targetId);
+    if (target?.alive) {
+      const predicted: ShotHit = make().predict({ id: target.id, velocity: target.velocity.clone() });
+      if (d.settings.killCam && predicted.kind === 'actor' && predicted.actor.actorId === target.id && lethal(predicted.actor.zone)) {
+        this.killCam = new KillCam(this.live.shot, target, predicted.time, predicted.actor.zone, this.collision, predicted.actor.point.distanceTo(origin));
+      } else if (heard && !(predicted.kind === 'actor' && predicted.actor.actorId === target.id)) {
+        // Report reaches them after the bullet does
+        this.pendingAlarm = { at: this.time + target.position.distanceTo(origin) / this.ballistics.sound + 0.15, source: origin };
+      }
+    }
+  }
+
+  reverb: 'open' | 'urban' | 'valley' | 'indoor' = 'open';
+
+  private resolve(hit: ShotHit): void {
+    const { shot, record, origin } = this.live!;
+    const { d } = this;
+    this.live = null;
+    d.effects.hideBullet();
+    record.flightTime = hit.time;
+    record.impactVelocity = hit.speed;
+    const end = hit.kind === 'actor' ? hit.actor.point : hit.kind === 'world' ? hit.world.point : shot.bullet.position;
+    record.range = end.distanceTo(origin);
+    const along = this.tmp.copy(end).sub(origin).dot(shot.sightLine);
+    const ideal = shot.origin.clone().addScaledVector(shot.sightLine, along);
+    const crossRight = new THREE.Vector3(-shot.sightLine.z, 0, shot.sightLine.x).normalize();
+    record.windDrift = end.clone().sub(ideal).dot(crossRight) - along * this.rifle.state.windageMil * 0.001;
+    const bore = this.ballistics.zeroAngle(this.rifle.state.zeroRange) + this.rifle.state.elevationMil * 0.001;
+    record.drop = along * Math.tan(bore) - (end.y - ideal.y) / Math.max(0.2, Math.cos(Math.asin(clamp(shot.sightLine.y, -1, 1))));
+
+    if (hit.kind === 'actor') {
+      const a = this.actors.get(hit.actor.actorId)!;
+      record.zone = hit.actor.zone;
+      record.outcome = a.spec.role;
+      d.effects.impact(hit.actor.point, hit.actor.normal, 'fabric', 1);
+      const impulse = shot.bullet.velocity.clone().multiplyScalar(LOAD.massGrams / 1000);
+      const isTarget = a.id === this.runtime.targetId;
+      if (lethal(hit.actor.zone) || !isTarget) {
+        a.kill(hit.actor, impulse);
+        d.audio.play('body-fall', { position: a.position.clone(), delay: 0.5 + record.range / 340, volume: 0.6 });
+      }
+      d.ui.hitMarker(a.spec.role);
+      if (isTarget && lethal(hit.actor.zone)) {
+        const others = this.actors.all().filter((o) => o.alive);
+        others.forEach((o) => o.alarm(hit.actor.point));
+        this.end(true, 'Target down.', this.killCam ? 3.4 : 3.2);
+      } else if (isTarget) {
+        this.say('Overwatch', 'Hit, but not down. Send another.', 0.3);
+        this.raiseAlarm(origin);
+      } else {
+        this.killCam = null;
+        this.end(false, a.spec.role === 'civilian' ? 'You shot a bystander.' : 'Wrong person. That was a guard.', 1.8);
+      }
+    } else {
+      this.killCam = null;
+      if (hit.kind === 'world') {
+        d.effects.impact(hit.world.point, hit.world.normal, hit.world.surface, 1);
+        d.effects.decal(hit.world.point, hit.world.normal, hit.world.surface, d.scene);
+        d.audio.play('impact', { position: hit.world.point, surface: hit.world.surface, delay: record.range / 340 });
+        this.runtime.onImpact?.(hit.world.point, hit.world.surface);
+        const close = this.actors.all().some((a) => a.alive && a.visible && a.position.distanceTo(hit.world.point) < 9);
+        if (close && !this.pendingAlarm) this.pendingAlarm = { at: this.time + 0.35, source: origin };
+      }
+      d.ui.hitMarker('miss');
+      this.callMiss(hit);
+    }
+    this.shots.push(record);
+    if (!this.ending && this.rifle.state.rounds === 0 && this.rifle.state.reserve === 0) this.end(false, 'Out of ammunition.', 2.5);
+  }
+
+  /** Spotter correction after a miss, in mils from the target's chest */
+  private callMiss(hit: ShotHit): void {
+    const target = this.actors.get(this.runtime.targetId);
+    if (!target || hit.kind !== 'world' || this.d.settings.difficulty === 'ghost') {
+      this.say('Overwatch', 'Miss.', 0.4);
+      return;
+    }
+    const chest = target.zonePosition('chest', new THREE.Vector3());
+    const eye = this.player.state.eye;
+    const range = chest.distanceTo(eye);
+    const dir = chest.clone().sub(eye).normalize();
+    const right = new THREE.Vector3(-dir.z, 0, dir.x).normalize();
+    const v = hit.world.point.clone().sub(eye).normalize();
+    const x = v.dot(right) * 1000;
+    const y = (Math.asin(clamp(v.y, -1, 1)) - Math.asin(clamp(dir.y, -1, 1))) * 1000;
+    if (Math.abs(x) > 25 || Math.abs(y) > 25) {
+      this.say('Overwatch', 'Miss. No splash near the target.', 0.4);
+      return;
+    }
+    const part = (value: number, plus: string, minus: string) => (Math.abs(value) < 0.15 ? '' : `${Math.abs(value).toFixed(1)} mil ${value > 0 ? plus : minus}`);
+    const parts = [part(y, 'high', 'low'), part(x, 'right', 'left')].filter(Boolean);
+    this.say('Overwatch', parts.length ? `Miss, ${parts.join(', ')}. ${range > 0 ? 'Correct and send it.' : ''}` : 'Miss, right on his shoulder. Again.', 0.4);
+  }
+
+  end(success: boolean, reason: string, delay: number): void {
+    if (this.ending || this.ended) return;
+    this.ending = { success, reason, in: delay };
+  }
+
+  private finish(): void {
+    const e = this.ending!;
+    this.ended = true;
+    this.d.audio.play(e.success ? 'success' : 'fail', { volume: 0.7 });
+    this.d.onEnd(score({
+      missionId: this.mission.id, success: e.success, reason: e.reason, time: this.time, shots: this.shots, detected: this.detected,
+      difficulty: this.d.settings.difficulty, extra: this.runtime.debrief?.() ?? [],
+    }));
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Rangefinder                                                       */
+  /* ---------------------------------------------------------------- */
+  measure(): void {
+    if (this.rangeCooldown > 0) return;
+    this.rangeCooldown = 0.45;
+    const eye = this.player.state.eye;
+    const dir = this.aimDirection(new THREE.Vector3());
+    const hit = this.cast(eye, dir, 3000);
+    this.d.audio.play('range-beep', { volume: 0.4 });
+    if (!hit) {
+      this.d.ui.toast('No return');
+      return;
+    }
+    const incline = Math.asin(clamp(dir.y, -1, 1));
+    this.range = { distance: hit.distance, inclineDeg: incline / DEG, bearingDeg: vectorToBearing(dir), at: this.time, label: hit.actor ? 'Person' : undefined };
+    this.solve(incline, dir);
+  }
+
+  private solve(incline: number, dir: THREE.Vector3): void {
+    if (!this.range || this.d.settings.difficulty === 'ghost') {
+      this.solution = null;
+      return;
+    }
+    const right = new THREE.Vector3(-dir.z, 0, dir.x).normalize();
+    const w = this.windAt(this.player.state.eye, this.time, this.tmp).dot(right);
+    const s = this.ballistics.solve(Math.max(20, this.range.distance), incline, w, this.rifle.state.zeroRange);
+    this.solution = { elevationMil: s.elevationMil, windageMil: s.windageMil };
+  }
+
+  private cast(from: THREE.Vector3, dir: THREE.Vector3, max: number): { distance: number; actor: boolean } | null {
+    const to = from.clone().addScaledVector(dir, max);
+    const w = this.collision.raycast(from, to);
+    const a = this.actors.raycast(from, w ? w.point : to);
+    if (a) return { distance: a.point.distanceTo(from), actor: true };
+    return w ? { distance: w.distance, actor: false } : null;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Frame                                                             */
+  /* ---------------------------------------------------------------- */
+  update(realDt: number, controllable: boolean): void {
+    if (this.ended) return;
+    const { d, player, rifle } = this;
+    const input = d.input;
+    this.timeScale = this.killCam ? this.killCam.timeScale() : 1;
+    const dt = realDt * this.timeScale;
+    this.time += dt;
+    const inControl = controllable && !this.killCam && !(this.ending && !this.ending.success);
+
+    if (inControl) {
+      if (input.hit('ArrowUp')) rifle.dial(0.1, 0);
+      if (input.hit('ArrowDown')) rifle.dial(-0.1, 0);
+      if (input.hit('ArrowRight')) rifle.dial(0, 0.1);
+      if (input.hit('ArrowLeft')) rifle.dial(0, -0.1);
+      if (input.hit('Backspace')) rifle.dial(-rifle.state.elevationMil, -rifle.state.windageMil);
+      if (input.hit('KeyG') && this.solution) rifle.dial(this.solution.elevationMil - rifle.state.elevationMil, this.solution.windageMil - rifle.state.windageMil);
+      if (input.hit('KeyR')) rifle.reload();
+      if (input.hit('KeyF')) this.measure();
+      if (input.hit('Mouse0')) {
+        if (player.state.usingSpotter) this.measure();
+        else this.fire();
+      }
+    }
+    player.baseFov = d.settings.fov;
+    player.update(dt, d.settings, this, inControl, rifle.allowsAim);
+    rifle.update(dt);
+    this.rangeCooldown = Math.max(0, this.rangeCooldown - dt);
+
+    if (this.live) {
+      const { shot } = this.live;
+      if (shot.update(dt)) {
+        const glass = shot.glassBroken;
+        glass.forEach((g) => this.breakGlass(g.object, g.point, g.normal));
+        glass.length = 0;
+        this.resolve(shot.hit!);
+      } else if (shot.glassBroken.length) {
+        shot.glassBroken.forEach((g) => this.breakGlass(g.object, g.point, g.normal));
+        shot.glassBroken.length = 0;
+      }
+    }
+    if (this.pendingAlarm && this.time >= this.pendingAlarm.at) {
+      const { source } = this.pendingAlarm;
+      this.pendingAlarm = null;
+      this.raiseAlarm(source);
+    }
+
+    this.actors.update(dt, d.camera);
+    this.runtime.update(dt, this.time);
+    this.updateRadio();
+    this.windAt(player.state.eye, this.time, this.windVector);
+    this.noise = this.runtime.noiseMask?.(this.time) ?? 0;
+    d.effects.update(dt, this.windVector);
+
+    if (!this.ending) {
+      if (this.mission.timeLimit && this.time > this.mission.timeLimit) this.end(false, 'The window closed.', 0.8);
+      const target = this.actors.get(this.runtime.targetId);
+      if (this.alarm === 'alarmed' && this.mission.escapeSeconds && target?.alive && this.time - this.alarmAt > this.mission.escapeSeconds) {
+        this.end(false, `${this.mission.brief.target.name} got away.`, 0.6);
+      }
+    }
+    this.updateCamera(realDt);
+    if (this.ending && !this.live) {
+      if (this.killCam) {
+        if (this.killCam.finished) this.finish();
+      } else if ((this.ending.in -= realDt) <= 0) this.finish();
+    }
+  }
+
+  private breakGlass(object: THREE.Object3D, point: THREE.Vector3, normal: THREE.Vector3): void {
+    this.d.effects.impact(point, normal, 'glass', 1);
+    this.d.audio.play('glass-break', { position: point.clone(), delay: point.distanceTo(this.player.state.eye) / 340 });
+    (object.userData.onBreak as ((p: THREE.Vector3) => void) | undefined)?.(point);
+  }
+
+  private updateCamera(realDt: number): void {
+    const { camera, environment, effects } = this.d;
+    const p = this.player.state;
+    if (this.killCam) {
+      const { shot } = this.live ?? {};
+      this.killCam.update(realDt, camera);
+      if (!this.killCam.firstPerson) {
+        if (shot) effects.showBullet(shot.renderPosition(this.tmp), shot.bullet.velocity, this.time);
+        else effects.hideBullet();
+        environment.focus(this.killCam.progress > 0.78 || !shot ? this.focusPoint.copy(camera.position) : this.tmp, 14);
+        return;
+      }
+    }
+    camera.position.copy(p.eye);
+    camera.up.set(0, 1, 0);
+    this.euler.set(this.player.aimPitch, this.player.aimYaw, -p.lean * 0.1 * (1 - p.aimBlend * 0.7));
+    camera.quaternion.setFromEuler(this.euler);
+    const base = this.d.settings.fov;
+    if (p.usingSpotter) {
+      camera.fov = p.aimBlend > 0.85 ? 2 * Math.atan(Math.tan((base * DEG) / 2) / 7) / DEG : base * (1 - p.aimBlend * 0.2);
+    } else camera.fov = this.scoped ? p.scopedFov / DEG : base * (1 - p.aimBlend * 0.24);
+    camera.near = this.optical ? 0.6 : 0.07;
+    camera.far = 9000;
+    camera.updateProjectionMatrix();
+
+    // Shadow focus follows what the player looks at.
+    this.lookTimer -= realDt;
+    if (this.optical) {
+      if (this.lookTimer <= 0) {
+        this.lookTimer = 0.1;
+        const dir = this.aimDirection(this.tmp);
+        const hit = this.cast(p.eye, dir, 3000);
+        this.lookRange += ((hit?.distance ?? this.lookRange) - this.lookRange) * 0.6;
+      }
+      const half = this.lookRange * Math.tan((camera.fov * DEG) / 2) * camera.aspect;
+      this.focusPoint.copy(p.eye).addScaledVector(this.aimDirection(this.tmp), this.lookRange);
+      environment.focus(this.focusPoint, clamp(half * 1.35 + 5, 8, 160));
+    } else {
+      this.focusPoint.copy(p.eye).addScaledVector(this.aimDirection(this.tmp), 14);
+      environment.focus(this.focusPoint, 26);
+    }
+  }
+
+  get scoped(): boolean {
+    return this.player.state.aimBlend > 0.85 && !this.player.state.usingSpotter && !this.inKillCam;
+  }
+
+  get optical(): boolean {
+    return this.player.state.aimBlend > 0.85 && !this.inKillCam;
+  }
+
+  get inKillCam(): boolean {
+    return this.killCam !== null && !this.killCam.firstPerson;
+  }
+
+  killCamInfo(): { range: number; speed: number; elapsed: number; zone?: BodyZone } {
+    const last = this.shots[this.shots.length - 1];
+    if (!this.live) return { range: last?.range ?? 0, speed: last?.impactVelocity ?? 0, elapsed: last?.flightTime ?? 0, zone: last?.zone };
+    const b = this.live.shot.bullet;
+    return { range: b.position.distanceTo(this.live.origin), speed: b.velocity.length(), elapsed: b.time };
+  }
+
+  get wind(): THREE.Vector3 {
+    return this.windVector;
+  }
+
+  hud(fps: number): HudState {
+    const p = this.player.state;
+    const relative = vectorToBearing(this.windVector) - ((-p.yaw / DEG) % 360);
+    const prompts: HudState['prompts'] = [];
+    return {
+      time: this.time, mission: this.mission, player: p, rifle: this.rifle.state,
+      wind: { speed: Math.hypot(this.windVector.x, this.windVector.z), relativeDeg: ((relative % 360) + 360) % 360 },
+      range: this.range, objective: this.objective, timeLeft: this.mission.timeLimit ? Math.max(0, this.mission.timeLimit - this.time) : null,
+      alarm: this.alarm,
+      escapeLeft: this.alarm === 'alarmed' && this.mission.escapeSeconds ? Math.max(0, this.mission.escapeSeconds - (this.time - this.alarmAt)) : null,
+      solution: this.solution, prompts, fps, noiseMask: this.noise,
+    };
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Automation (tests and screenshots)                                */
+  /* ---------------------------------------------------------------- */
+  lookAt(point: THREE.Vector3): void {
+    const v = point.clone().sub(this.player.state.eye).normalize();
+    this.player.state.yaw = Math.atan2(-v.x, -v.z);
+    this.player.state.pitch = Math.asin(clamp(v.y, -1, 1));
+  }
+
+  lookBearing(bearing: number, pitch = 0): void {
+    this.player.state.yaw = bearingToYaw(bearing);
+    this.player.state.pitch = pitch * DEG;
+  }
+
+  /** Dial and aim a shot that will hit `zone` given the target's present motion. Returns the predicted outcome. */
+  perfectAim(actor: Actor, zone: 'head' | 'chest' = 'chest'): { range: number; elevationMil: number; windageMil: number; time: number } {
+    const eye = this.player.state.eye;
+    const point = actor.zonePosition(zone, new THREE.Vector3());
+    let solution = { elevationMil: 0, windageMil: 0, time: 0, speed: 0 };
+    let range = point.distanceTo(eye);
+    const aim = point.clone();
+    for (let i = 0; i < 4; i++) {
+      aim.copy(point).addScaledVector(actor.velocity, solution.time);
+      const dir = aim.clone().sub(eye).normalize();
+      range = aim.distanceTo(eye);
+      const right = new THREE.Vector3(-dir.z, 0, dir.x).normalize();
+      const w = this.windAt(eye, this.time, new THREE.Vector3()).dot(right);
+      solution = this.ballistics.solve(range, Math.asin(dir.y), w, this.rifle.state.zeroRange);
+    }
+    this.rifle.state.elevationMil = solution.elevationMil;
+    this.rifle.state.windageMil = solution.windageMil;
+    this.player.state.sway.x = this.player.state.sway.y = 0;
+    this.lookAt(aim);
+    return { range, ...solution };
+  }
+
+  dispose(): void {
+    this.runtime?.dispose?.();
+    this.actors.dispose();
+    this.collision.clear();
+    this.d.effects.clear();
+    this.d.scene.remove(this.actors.root, this.d.effects.root);
+  }
+}

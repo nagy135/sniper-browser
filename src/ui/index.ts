@@ -1,0 +1,359 @@
+/** DOM interface: menus, briefing, HUD and debrief. See the contract in src/core/types.ts. */
+import './ui.css';
+import type { MissionDef, MissionResult, Progress, Screen, Settings, Ui, UiActions } from '../core/types';
+import { missionPicture } from './art';
+import { Hud, KillCam } from './hud';
+import * as S from './screens';
+import { assetUrl, el, pick, reducedMotion } from './util';
+
+const MENUS: ReadonlySet<Screen> = new Set(['title', 'missions', 'briefing', 'pause', 'debrief', 'settings', 'controls']);
+type ShowData = { mission?: MissionDef; result?: MissionResult; hasNext?: boolean };
+
+function webgl2(): boolean {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    return gl !== null;
+  } catch { return false; }
+}
+const touchOnly = (): boolean => navigator.maxTouchPoints > 0 && !matchMedia('(any-pointer: fine)').matches;
+
+class GameUi implements Ui {
+  private root!: HTMLElement;
+  private actions!: UiActions;
+  private list: MissionDef[] = [];
+  private settings!: Settings;
+  private progress: Progress = { completed: {}, unlocked: [] };
+
+  private readonly hudView = new Hud();
+  private readonly cam = new KillCam();
+  private readonly menu = el('<main class="screen"></main>');
+  private readonly intel = el('<div class="intel-layer" inert></div>');
+  private readonly subs = el('<div class="subtitles" aria-live="polite"></div>');
+  private readonly toasts = el('<div class="toasts" role="status"></div>');
+  private readonly black = el('<div class="fade" aria-hidden="true"></div>');
+
+  private current: Screen = 'none';
+  private back: Screen = 'title';
+  private mission: MissionDef | undefined;
+  private selected = '';
+  private shownAt = 0;
+  private lastTip = -1;
+  private blocked = false;
+  private intelOpen = false;
+  private subTimer = 0;
+  private fadeTimer = 0;
+  private fadeDone: (() => void) | null = null;
+  private loadBar: HTMLElement | null = null;
+  private loadLabel: HTMLElement | null = null;
+
+  mount(root: HTMLElement, actions: UiActions, missions: MissionDef[], settings: Settings, progress: Progress): void {
+    this.root = root; this.actions = actions; this.list = missions;
+    this.settings = { ...settings }; this.progress = progress;
+    root.classList.add('cb');
+    root.replaceChildren(this.hudView.root, this.cam.root, this.intel, this.menu, this.subs, this.toasts, this.black);
+    this.hudView.showFps = settings.showFps;
+    this.menu.addEventListener('click', (e) => this.onClick(e));
+    this.menu.addEventListener('input', (e) => this.onInput(e));
+    this.menu.addEventListener('submit', (e) => e.preventDefault());
+    this.intel.addEventListener('click', (e) => { if ((e.target as Element).closest('[data-act="close-intel"]')) this.toggleIntel(false); });
+    // Capture phase, so a key the menu uses never reaches the game.
+    window.addEventListener('keydown', (e) => this.onKey(e), { capture: true });
+    if (!webgl2()) this.block('webgl');
+    else if (touchOnly()) this.block('touch');
+  }
+
+  private block(kind: 'webgl' | 'touch'): void {
+    this.blocked = true;
+    this.menu.className = 'screen on screen-unsupported';
+    this.menu.innerHTML = S.unsupported(kind);
+  }
+
+  screen(): Screen { return this.current; }
+
+  show(screen: Screen, data: ShowData = {}): void {
+    if (this.blocked) { this.current = screen; return; }
+    const from = this.current;
+    if (data.mission) this.mission = data.mission;
+    if (data.result) this.mission = this.list.find((m) => m.id === data.result?.missionId) ?? this.mission;
+    if ((screen === 'settings' || screen === 'controls') && from !== 'settings' && from !== 'controls') this.back = from === 'pause' ? 'pause' : 'title';
+    this.current = screen;
+    this.shownAt = performance.now();
+    this.root.dataset.screen = screen;
+    this.toggleIntel(false);
+    this.loadBar = this.loadLabel = null;
+    if (screen === 'hud' && from !== 'pause') this.hudView.reset();
+    if (screen !== 'hud') this.cam.set(null);
+    if (screen !== 'hud' && screen !== 'pause') this.clearSubtitle();
+
+    const m = this.mission;
+    let html = '';
+    switch (screen) {
+      case 'title': html = S.title(this.nextUp(), Object.keys(this.progress.completed).length > 0); break;
+      case 'missions': html = S.missions(this.list, this.progress); break;
+      case 'briefing': if (m) html = S.briefing(m); break;
+      case 'loading': html = S.loading(m); break;
+      case 'pause': html = S.pause(m); break;
+      case 'settings': html = S.settings(); break;
+      case 'controls': html = S.controls(); break;
+      case 'debrief': if (data.result) html = S.debrief(data.result, m, data.hasNext ?? false); break;
+      case 'hud': case 'none': break;
+    }
+    this.menu.className = html ? `screen on screen-${screen}` : 'screen';
+    this.menu.innerHTML = html;
+    this.menu.scrollTop = 0;
+    if (!html) { (document.activeElement as HTMLElement | null)?.blur?.(); return; }
+
+    if (screen === 'missions') this.setupMissions();
+    if ((screen === 'briefing' || screen === 'loading') && m) this.menu.prepend(this.picture(m, 1600, 900));
+    if (screen === 'settings') this.fillSettings();
+    if (screen === 'loading') this.setupLoading();
+    if (screen === 'pause') this.menu.classList.toggle('lost-focus', !document.hasFocus());
+    if (screen === 'debrief') this.countScore();
+    const focus = this.menu.querySelector<HTMLElement>(this.menu.classList.contains('lost-focus') ? '.refocus' : '[data-autofocus]');
+    focus?.focus({ preventScroll: true });
+  }
+
+  /* ---- navigation ---- */
+  private nextUp(): MissionDef | undefined {
+    const open = this.list.filter((m) => this.progress.unlocked.includes(m.id));
+    return open.find((m) => !this.progress.completed[m.id]) ?? open.at(-1) ?? this.list[0];
+  }
+
+  private onClick(e: MouseEvent): void {
+    const target = e.target as Element;
+    const act = target.closest<HTMLElement>('[data-act]')?.dataset.act;
+    if (act) { this.act(act); return; }
+    const panel = target.closest<HTMLElement>('.panel');
+    if (panel?.dataset.id) {
+      if (panel.dataset.id === this.selected) this.openBriefing(this.selected);
+      else this.select(panel.dataset.id);
+    }
+  }
+
+  private act(name: string): void {
+    const m = this.mission;
+    switch (name) {
+      case 'play': { const n = this.nextUp(); if (n) this.show('briefing', { mission: n }); break; }
+      case 'missions': this.selected = ''; this.show('missions'); break;
+      case 'settings': case 'controls': this.show(name); break;
+      case 'brief': this.openBriefing(this.selected); break;
+      case 'deploy': if (m) this.actions.startMission(m.id); break;
+      case 'resume': this.actions.resume(); break;
+      case 'retry': this.actions.retry(); break;
+      case 'next': this.actions.nextMission(); break;
+      case 'quit': this.actions.quitToMenu(); break;
+      case 'to-missions': this.actions.quitToMenu(); this.selected = m?.id ?? ''; this.show('missions'); break;
+      case 'intel': this.toggleIntel(true); break;
+      case 'back': this.goBack(); break;
+    }
+  }
+
+  private goBack(): void {
+    if (this.current === 'settings' || this.current === 'controls') this.show(this.back);
+    else if (this.current === 'briefing') { this.selected = this.mission?.id ?? ''; this.show('missions'); }
+    else if (this.current === 'missions') this.show('title');
+  }
+
+  private openBriefing(id: string): void {
+    const m = this.list.find((x) => x.id === id);
+    if (m && this.progress.unlocked.includes(id)) this.show('briefing', { mission: m });
+  }
+
+  private onKey(e: KeyboardEvent): void {
+    if (this.blocked || e.ctrlKey || e.metaKey || e.altKey) return;
+    const take = (): void => { e.preventDefault(); e.stopImmediatePropagation(); };
+    if (this.current === 'hud') {
+      if (e.code === 'Tab') { e.preventDefault(); if (!e.repeat) this.toggleIntel(); }
+      return;
+    }
+    if (!MENUS.has(this.current)) return;
+    if (this.intelOpen && (e.code === 'Escape' || e.code === 'Tab')) { take(); this.toggleIntel(false); return; }
+    if (e.code === 'Escape') {
+      // The key press that opened the pause menu must not close it again.
+      if (e.repeat || performance.now() - this.shownAt < 250) return;
+      if (this.current === 'pause') { take(); this.actions.resume(); }
+      else if (this.current !== 'title' && this.current !== 'debrief') { take(); this.goBack(); }
+      return;
+    }
+    const focused = document.activeElement;
+    if (this.current === 'missions') {
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.code];
+      const i = this.list.findIndex((m) => m.id === this.selected);
+      if (step) { take(); this.select(this.list[Math.min(this.list.length - 1, Math.max(0, i + step))].id, true); }
+      if (e.code === 'Home' || e.code === 'End') { take(); this.select((e.code === 'Home' ? this.list[0] : this.list[this.list.length - 1]).id, true); }
+      return;
+    }
+    if (e.code === 'ArrowDown' || e.code === 'ArrowUp') {
+      if (focused instanceof HTMLInputElement && focused.type === 'radio') { /* arrows change a radio group only sideways here */ }
+      else if (focused?.closest('.sheet')) return;
+      const items = [...this.menu.querySelectorAll<HTMLElement>('button, input')].filter((n) =>
+        n.offsetParent !== null && !(n instanceof HTMLInputElement && n.type === 'radio' && !n.checked));
+      const at = items.indexOf(focused as HTMLElement);
+      take();
+      items[at < 0 ? 0 : (at + (e.code === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
+    }
+  }
+
+  /* ---- missions ---- */
+  private picture(m: MissionDef, w?: number, h?: number): HTMLElement {
+    return missionPicture(m, assetUrl(m.thumbnail ?? `assets/ui/${m.id}.webp`), w, h);
+  }
+
+  private setupMissions(): void {
+    for (const m of this.list) {
+      const panel = pick(this.menu, `.panel[data-id="${m.id}"]`);
+      panel.prepend(this.picture(m, 900, 640));
+      pick(panel, '.panel-hit').addEventListener('focus', () => { if (this.keyboardFocus()) this.select(m.id); });
+    }
+    this.select(this.selected || this.nextUp()?.id || this.list[0]?.id || '', true);
+  }
+
+  private keyboardFocus(): boolean { return document.activeElement?.matches(':focus-visible') ?? false; }
+
+  private select(id: string, focus = false): void {
+    this.selected = id;
+    for (const p of this.menu.querySelectorAll<HTMLElement>('.panel')) {
+      const on = p.dataset.id === id;
+      p.classList.toggle('on', on);
+      const hit = pick(p, '.panel-hit');
+      hit.setAttribute('aria-expanded', String(on));
+      p.querySelector('.primary')?.setAttribute('tabindex', on ? '0' : '-1');
+      pick(p, '.panel-info').toggleAttribute('inert', !on);
+      if (on && focus) hit.focus({ preventScroll: true });
+      if (on) p.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }
+
+  /* ---- settings ---- */
+  private fillSettings(): void {
+    for (const n of this.menu.querySelectorAll<HTMLInputElement>('input')) {
+      const v = this.settings[n.name as keyof Settings];
+      if (n.type === 'radio') n.checked = n.value === v;
+      else if (n.type === 'checkbox') n.checked = v === true;
+      else { n.value = String(v); this.paintSlider(n); }
+    }
+  }
+
+  private paintSlider(n: HTMLInputElement): void {
+    const text = S.settingText(n.dataset.unit ?? '', Number(n.value));
+    n.style.setProperty('--p', String((Number(n.value) - Number(n.min)) / (Number(n.max) - Number(n.min))));
+    n.setAttribute('aria-valuetext', text);
+    if (n.nextElementSibling) n.nextElementSibling.textContent = text;
+  }
+
+  private onInput(e: Event): void {
+    const n = e.target;
+    if (!(n instanceof HTMLInputElement) || !(n.name in this.settings)) return;
+    const value = n.type === 'checkbox' ? n.checked : n.type === 'range' ? Number(n.value) : n.value;
+    if (n.type === 'range') this.paintSlider(n);
+    const patch = { [n.name]: value } as Partial<Settings>;
+    Object.assign(this.settings, patch);
+    this.hudView.showFps = this.settings.showFps;
+    this.actions.changeSettings(patch);
+  }
+
+  setSettings(settings: Settings): void {
+    this.settings = { ...settings };
+    this.hudView.showFps = settings.showFps;
+    if (this.current === 'settings') this.fillSettings();
+  }
+
+  setProgress(progress: Progress): void {
+    this.progress = progress;
+    if (!this.blocked && (this.current === 'title' || this.current === 'missions')) this.show(this.current);
+  }
+
+  /* ---- loading ---- */
+  private setupLoading(): void {
+    let i = Math.floor(Math.random() * S.TIPS.length);
+    if (i === this.lastTip) i = (i + 1) % S.TIPS.length;
+    this.lastTip = i;
+    pick(this.menu, '.tip').textContent = S.TIPS[i];
+    this.loadBar = pick(this.menu, '.load-bar');
+    this.loadLabel = pick(this.menu, '.load-label');
+    this.loading(0, 'Loading');
+  }
+
+  loading(fraction: number, label: string): void {
+    if (!this.loadBar || !this.loadLabel) return;
+    const f = Math.min(1, Math.max(0, fraction));
+    this.loadBar.setAttribute('aria-valuenow', String(Math.round(f * 100)));
+    (this.loadBar.firstElementChild as HTMLElement).style.transform = `scaleX(${f})`;
+    if (this.loadLabel.textContent !== label) this.loadLabel.textContent = label;
+  }
+
+  /* ---- in mission ---- */
+  hud(state: Parameters<Ui['hud']>[0]): void {
+    if (this.mission !== state.mission) this.mission = state.mission;
+    this.hudView.update(state);
+  }
+
+  toggleIntel(open = !this.intelOpen): void {
+    if (open === this.intelOpen || (open && !this.mission)) return;
+    this.intelOpen = open;
+    if (open && this.mission) {
+      this.intel.innerHTML = `<button class="intel-close" data-act="close-intel" aria-label="Close briefing"><kbd>Tab</kbd>Close</button>${S.dossier(this.mission)}`;
+      this.hudView.recallObjective();
+    }
+    this.intel.inert = !open;
+    this.root.classList.toggle('intel-open', open);
+  }
+
+  subtitle(speaker: string, text: string, seconds: number): void {
+    if (!this.settings.subtitles) return;
+    clearTimeout(this.subTimer);
+    const p = document.createElement('p');
+    if (speaker) { const b = document.createElement('b'); b.textContent = speaker; p.append(b, ' '); }
+    p.append(text);
+    this.subs.replaceChildren(p);
+    this.subTimer = window.setTimeout(() => this.clearSubtitle(), Math.max(0.5, seconds) * 1000);
+  }
+  private clearSubtitle(): void { clearTimeout(this.subTimer); this.subs.replaceChildren(); }
+
+  toast(text: string, tone: 'neutral' | 'good' | 'bad' = 'neutral'): void {
+    const t = document.createElement('p');
+    t.className = tone; t.textContent = text;
+    this.toasts.append(t);
+    while (this.toasts.children.length > 3) this.toasts.firstElementChild?.remove();
+    window.setTimeout(() => t.classList.add('out'), 3000);
+    window.setTimeout(() => t.remove(), 3400);
+  }
+
+  hitMarker(kind: Parameters<Ui['hitMarker']>[0]): void { this.hudView.hit(kind); }
+
+  killCam(data: Parameters<Ui['killCam']>[0]): void {
+    this.cam.set(data);
+    this.root.classList.toggle('in-killcam', data !== null);
+  }
+
+  fade(to: number, seconds: number): Promise<void> {
+    clearTimeout(this.fadeTimer);
+    this.fadeDone?.();
+    this.black.style.transitionDuration = `${seconds}s`;
+    void this.black.offsetWidth;
+    this.black.style.opacity = String(to);
+    return new Promise((done) => {
+      const finish = (): void => { this.fadeDone = null; done(); };
+      this.fadeDone = finish;
+      this.fadeTimer = window.setTimeout(finish, seconds * 1000);
+    });
+  }
+
+  /* ---- debrief ---- */
+  private countScore(): void {
+    const n = this.menu.querySelector<HTMLElement>('[data-total]');
+    if (!n || reducedMotion()) return;
+    const total = Number(n.dataset.total);
+    const start = performance.now() + 350;
+    const tick = (now: number): void => {
+      if (!n.isConnected) return;
+      const t = Math.min(1, Math.max(0, (now - start) / 1300));
+      n.textContent = Math.round(total * (1 - (1 - t) ** 3)).toLocaleString('en-US');
+      if (t < 1) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+}
+
+export function createUi(): Ui { return new GameUi(); }

@@ -1,0 +1,32 @@
+import type { Progress, Settings } from './types';
+
+export const DEFAULT_SETTINGS: Settings = {
+  quality: 'high', difficulty: 'marksman', sensitivity: 1, scopedSensitivity: 1, invertY: false, fov: 60, masterVolume: 0.8, effectsVolume: 1,
+  ambienceVolume: 0.8, radioVolume: 0.9, holdToAim: true, toggleCrouch: true, subtitles: true, motionBlur: true, filmGrain: true, killCam: true, showFps: false,
+};
+
+const SETTINGS_KEY = 'cold-bore.settings';
+const PROGRESS_KEY = 'cold-bore.progress';
+
+function read<T extends object>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) return { ...structuredClone(fallback), ...(JSON.parse(raw) as Partial<T>) };
+  } catch {
+    /* private mode or corrupt data */
+  }
+  return structuredClone(fallback);
+}
+
+function write(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* storage unavailable: progress lasts for the session */
+  }
+}
+
+export const loadSettings = (): Settings => read(SETTINGS_KEY, DEFAULT_SETTINGS);
+export const saveSettings = (s: Settings): void => write(SETTINGS_KEY, s);
+export const loadProgress = (): Progress => read<Progress>(PROGRESS_KEY, { completed: {}, unlocked: ['m01'] });
+export const saveProgress = (p: Progress): void => write(PROGRESS_KEY, p);

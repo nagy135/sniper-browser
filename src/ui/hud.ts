@@ -1,0 +1,265 @@
+/** In-mission read-outs. update() runs every frame: it compares quantised numbers and touches the DOM only on change. */
+import type { BodyZone, HudState, Stance } from '../core/types';
+import { CARTRIDGE, HEART, WIND_ARROW, stanceIcon } from './art';
+import { Cell, Flag, clock, compass, el, pick } from './util';
+
+const ZONES: Record<BodyZone, string> = {
+  head: 'Head', neck: 'Neck', chest: 'Chest', abdomen: 'Abdomen', pelvis: 'Pelvis', arm: 'Arm', leg: 'Leg',
+};
+const STANCES: Record<Stance, string> = { stand: 'Standing', crouch: 'Crouched', prone: 'Prone' };
+const OBJECTIVE_MS = 7000;
+
+const signedMil = (plus: string, minus: string) => (k: number): string =>
+  k === 0 ? '0.0' : `${k > 0 ? plus : minus} ${(Math.abs(k) / 10).toFixed(1)}`;
+const elevation = signedMil('Up', 'Down');
+const windage = signedMil('Right', 'Left');
+
+export class Hud {
+  readonly root: HTMLElement;
+  private readonly stance: HTMLElement;
+  private readonly roundsBox: HTMLElement;
+  private readonly arrow: HTMLElement;
+  private readonly heart: HTMLElement;
+  private readonly breathBar: HTMLElement;
+  private readonly breathArc: SVGElement;
+  private readonly prompts: HTMLElement;
+  private readonly objective: HTMLElement;
+  private readonly objectiveText: HTMLElement;
+  private readonly marker: HTMLElement;
+  private readonly rangeLabel: HTMLElement;
+  private readonly c: Record<'reserve' | 'wind' | 'heart' | 'range' | 'incline' | 'elev' | 'wdg' | 'solElev' | 'solWdg' | 'zoom' | 'time' | 'escape' | 'fps' | 'spotRange' | 'spotIncline' | 'spotBearing', Cell>;
+  private readonly f: Record<'breath' | 'breathLow' | 'range' | 'dial' | 'solution' | 'solOk' | 'time' | 'timeLow' | 'suspicious' | 'alarmed' | 'escape' | 'masked' | 'fps' | 'spotEmpty' | 'reserve' | 'objective' | 'rested', Flag>;
+
+  private mode = '';
+  private lastStance = '';
+  private lastRounds = -1;
+  private lastMagazine = -1;
+  private lastPhase = '';
+  private windKey = NaN;
+  private beatKey = NaN;
+  private breathKey = NaN;
+  private lastObjective = '';
+  private objectiveUntil = 0;
+  private lastLabel: string | undefined = '';
+  private promptKeys: string[] = [];
+  private promptTexts: string[] = [];
+  private markerTimer = 0;
+  showFps = false;
+
+  constructor() {
+    this.root = el(`<div class="hud" data-mode="hip" aria-hidden="true">
+      <div class="binoc-mask"></div>
+      <div class="dot"></div>
+      <svg class="breath-arc" viewBox="0 0 200 200" fill="none"><path class="track" d="M34.900 165.100A92 92 0 0 1 8 100" pathLength="100"/><path class="fill" d="M34.900 165.100A92 92 0 0 1 8 100" pathLength="100"/></svg>
+      <div class="objective"><p></p></div>
+      <div class="status">
+        <div class="time"></div>
+        <div class="alarm"><span class="alarm-text suspicious-text">They heard something</span><span class="alarm-text alarmed-text">Target alarmed</span><span class="escape"></span></div>
+        <div class="masked">Noise covers your shot</div>
+      </div>
+      <div class="self">
+        <div class="stance"></div>
+        <div class="ammo"><div class="rounds"></div><span class="reserve"></span><span class="phase"></span></div>
+        <div class="wind"><div class="arrow">${WIND_ARROW}</div><div><b></b><small>Wind</small></div></div>
+        <div class="pulse"><div class="heart">${HEART}</div><b></b></div>
+        <div class="breath"><small>Breath</small><div class="bar"><i></i></div></div>
+      </div>
+      <div class="ballistics">
+        <div class="range"><b></b><small><span class="incline"></span><span class="range-label"></span></small></div>
+        <div class="dial">
+          <div class="dial-row"><small>Elevation</small><b class="elev"></b><span class="set sol-elev"></span></div>
+          <div class="dial-row"><small>Windage</small><b class="wdg"></b><span class="set sol-wdg"></span></div>
+        </div>
+        <div class="zoom"><b></b></div>
+      </div>
+      <div class="spot">
+        <div class="bracket"></div>
+        <div class="spot-read"><b class="spot-range"></b><span class="spot-incline"></span><span class="spot-bearing"></span></div>
+        <p class="spot-empty">Press F to range</p>
+      </div>
+      <div class="prompts"></div>
+      <div class="marker"><svg viewBox="0 0 64 64"><path d="M14 14l9 9M50 14l-9 9M14 50l9-9M50 50l-9-9"/></svg><p></p></div>
+      <div class="fps"></div>
+    </div>`);
+    const q = (s: string): HTMLElement => pick(this.root, s);
+    this.stance = q('.stance'); this.roundsBox = q('.rounds'); this.arrow = q('.arrow'); this.heart = q('.heart');
+    this.breathBar = q('.bar i'); this.breathArc = pick<SVGElement>(this.root, '.breath-arc .fill');
+    this.prompts = q('.prompts'); this.objective = q('.objective'); this.objectiveText = q('.objective p');
+    this.marker = q('.marker'); this.rangeLabel = q('.range-label');
+    const incline = (k: number): string => (k === 0 ? 'Level' : `${Math.abs(k)}° ${k > 0 ? 'up' : 'down'}`);
+    const dist = (k: number): string => `${k.toLocaleString('en-US')} m`;
+    this.c = {
+      reserve: new Cell(q('.reserve'), (k) => `${k} spare`),
+      wind: new Cell(q('.wind b'), (k) => `${(k / 10).toFixed(1)} m/s`),
+      heart: new Cell(q('.pulse b'), (k) => `${k} bpm`),
+      range: new Cell(q('.range b'), dist),
+      incline: new Cell(q('.incline'), incline),
+      elev: new Cell(q('.elev'), elevation),
+      wdg: new Cell(q('.wdg'), windage),
+      solElev: new Cell(q('.sol-elev'), (k) => `Dial ${elevation(k).toLowerCase()}`),
+      solWdg: new Cell(q('.sol-wdg'), (k) => `Dial ${windage(k).toLowerCase()}`),
+      zoom: new Cell(q('.zoom b'), (k) => `${k % 10 === 0 ? k / 10 : (k / 10).toFixed(1)}×`),
+      time: new Cell(q('.time'), (k) => clock(k)),
+      escape: new Cell(q('.escape'), (k) => `Escapes in ${(k / 10).toFixed(1)} s`),
+      fps: new Cell(q('.fps'), (k) => `${k} fps`),
+      spotRange: new Cell(q('.spot-range'), dist),
+      spotIncline: new Cell(q('.spot-incline'), incline),
+      spotBearing: new Cell(q('.spot-bearing'), (k) => `${String(k).padStart(3, '0')}° ${compass(k)}`),
+    };
+    const r = this.root;
+    this.f = {
+      breath: new Flag(r, 'has-breath'), breathLow: new Flag(r, 'low-breath'), range: new Flag(r, 'has-range'),
+      dial: new Flag(r, 'has-dial'), solution: new Flag(r, 'has-solution'), solOk: new Flag(r, 'is-dialled'),
+      time: new Flag(r, 'has-time'), timeLow: new Flag(r, 'low-time'), suspicious: new Flag(r, 'is-suspicious'),
+      alarmed: new Flag(r, 'is-alarmed'), escape: new Flag(r, 'has-escape'), masked: new Flag(r, 'is-masked'),
+      fps: new Flag(r, 'has-fps'), spotEmpty: new Flag(r, 'no-reading'), reserve: new Flag(r, 'has-reserve'),
+      objective: new Flag(this.objective, 'on'), rested: new Flag(r, 'is-rested'),
+    };
+  }
+
+  /** Forget one-off state so a new attempt shows its objective again. */
+  reset(): void {
+    this.lastObjective = '';
+    this.objectiveUntil = 0;
+    this.marker.className = 'marker';
+  }
+
+  recallObjective(): void { this.objectiveUntil = performance.now() + OBJECTIVE_MS; }
+
+  update(s: HudState): void {
+    const { player: p, rifle: r, range } = s;
+    const { c, f } = this;
+
+    const mode = p.usingSpotter ? 'spotter' : p.aimBlend > 0.6 ? 'scope' : 'hip';
+    if (mode !== this.mode) { this.mode = mode; this.root.dataset.mode = mode; }
+
+    if (p.stance !== this.lastStance) {
+      this.lastStance = p.stance;
+      this.stance.innerHTML = `${stanceIcon(p.stance)}<small>${STANCES[p.stance]}</small>`;
+    }
+    f.rested.set(p.rested);
+
+    if (r.magazineSize !== this.lastMagazine) {
+      this.lastMagazine = r.magazineSize;
+      this.lastRounds = -1;
+      this.roundsBox.innerHTML = `<i>${CARTRIDGE}</i>`.repeat(Math.max(1, r.magazineSize));
+    }
+    if (r.rounds !== this.lastRounds) {
+      this.lastRounds = r.rounds;
+      for (let i = 0; i < this.roundsBox.children.length; i++) this.roundsBox.children[i].classList.toggle('spent', i >= r.rounds);
+    }
+    if (r.phase !== this.lastPhase) {
+      this.lastPhase = r.phase;
+      this.root.dataset.phase = r.phase;
+      pick(this.root, '.phase').textContent = r.phase === 'reload' ? 'Reloading' : r.phase === 'empty' ? 'Empty' : '';
+    }
+    f.reserve.set(r.reserve > 0);
+    c.reserve.set(r.reserve);
+
+    c.wind.set(Math.round(s.wind.speed * 10));
+    const wk = s.wind.speed < 0.15 ? -1000 : Math.round(s.wind.relativeDeg / 3) * 3;
+    if (wk !== this.windKey) {
+      this.windKey = wk;
+      this.arrow.style.opacity = wk === -1000 ? '0.25' : '1';
+      if (wk !== -1000) this.arrow.style.transform = `rotate(${wk}deg)`;
+    }
+
+    f.breath.set(p.holdingBreath || p.winded || p.breath < 0.97);
+    f.breathLow.set(p.winded || p.breath < 0.3);
+    const bk = Math.round(p.breath * 100);
+    if (bk !== this.breathKey) {
+      this.breathKey = bk;
+      this.breathBar.style.transform = `scaleX(${bk / 100})`;
+      this.breathArc.style.strokeDashoffset = String(100 - bk);
+    }
+    c.heart.set(Math.round(p.heartRate));
+    const beat = Math.round(Math.max(0, 1 - p.heartPhase * 3.2) * 6);
+    if (beat !== this.beatKey) { this.beatKey = beat; this.heart.style.transform = `scale(${1 + beat * 0.035})`; }
+
+    f.range.set(range !== null);
+    f.spotEmpty.set(range === null);
+    if (range) {
+      c.range.set(Math.round(range.distance)); c.spotRange.set(Math.round(range.distance));
+      c.incline.set(Math.round(range.inclineDeg)); c.spotIncline.set(Math.round(range.inclineDeg));
+      c.spotBearing.set(((Math.round(range.bearingDeg) % 360) + 360) % 360);
+      if (range.label !== this.lastLabel) { this.lastLabel = range.label; this.rangeLabel.textContent = range.label ?? ''; }
+    }
+
+    const e = Math.round(r.elevationMil * 10); const w = Math.round(r.windageMil * 10);
+    c.elev.set(e); c.wdg.set(w);
+    f.dial.set(e !== 0 || w !== 0 || s.solution !== null);
+    f.solution.set(s.solution !== null);
+    if (s.solution) {
+      const se = Math.round(s.solution.elevationMil * 10); const sw = Math.round(s.solution.windageMil * 10);
+      c.solElev.set(se); c.solWdg.set(sw);
+      f.solOk.set(Math.abs(se - e) <= 1 && Math.abs(sw - w) <= 1);
+    }
+    c.zoom.set(Math.round(p.magnification * 10));
+
+    f.time.set(s.timeLeft !== null);
+    if (s.timeLeft !== null) { c.time.set(Math.ceil(s.timeLeft)); f.timeLow.set(s.timeLeft < 30); }
+    f.suspicious.set(s.alarm === 'suspicious');
+    f.alarmed.set(s.alarm === 'alarmed');
+    f.escape.set(s.alarm === 'alarmed' && s.escapeLeft !== null);
+    if (s.escapeLeft !== null) c.escape.set(Math.max(0, Math.round(s.escapeLeft * 10)));
+    f.masked.set(s.noiseMask > 0.5);
+
+    const now = performance.now();
+    if (s.objective !== this.lastObjective) {
+      this.lastObjective = s.objective;
+      this.objectiveText.textContent = s.objective;
+      this.objectiveUntil = s.objective ? now + OBJECTIVE_MS : 0;
+    }
+    f.objective.set(now < this.objectiveUntil);
+
+    this.syncPrompts(s.prompts);
+    f.fps.set(this.showFps);
+    if (this.showFps) c.fps.set(Math.round(s.fps));
+  }
+
+  private syncPrompts(list: HudState['prompts']): void {
+    let same = list.length === this.promptKeys.length;
+    for (let i = 0; same && i < list.length; i++) same = list[i].key === this.promptKeys[i] && list[i].text === this.promptTexts[i];
+    if (same) return;
+    this.promptKeys = list.map((x) => x.key);
+    this.promptTexts = list.map((x) => x.text);
+    this.prompts.replaceChildren(...list.map((x) => {
+      const n = el('<p><kbd></kbd><span></span></p>');
+      pick(n, 'kbd').textContent = x.key;
+      pick(n, 'span').textContent = x.text;
+      return n;
+    }));
+  }
+
+  hit(kind: 'target' | 'civilian' | 'guard' | 'miss'): void {
+    const text = { target: '', civilian: 'You hit a civilian', guard: 'You hit a guard', miss: 'Miss' }[kind];
+    pick(this.marker, 'p').textContent = text;
+    this.marker.className = 'marker';
+    void this.marker.offsetWidth; // restart the animation; happens once per shot
+    this.marker.className = `marker on ${kind}`;
+    clearTimeout(this.markerTimer);
+    this.markerTimer = window.setTimeout(() => { this.marker.className = 'marker'; }, kind === 'target' ? 700 : 1700);
+  }
+}
+
+export class KillCam {
+  readonly root = el(`<div class="killcam" aria-hidden="true"><div class="bar top"></div><div class="bar bottom"><dl>
+    <div><dt>Range</dt><dd class="kc-range"></dd></div><div><dt>Speed</dt><dd class="kc-speed"></dd></div><div><dt>Time of flight</dt><dd class="kc-time"></dd></div></dl><p class="kc-zone"></p></div></div>`);
+  private readonly range = new Cell(pick(this.root, '.kc-range'), (k) => `${k.toLocaleString('en-US')} m`);
+  private readonly speed = new Cell(pick(this.root, '.kc-speed'), (k) => `${k} m/s`);
+  private readonly time = new Cell(pick(this.root, '.kc-time'), (k) => `${(k / 100).toFixed(2)} s`);
+  private readonly on = new Flag(this.root, 'on');
+  private readonly zoneOn = new Flag(this.root, 'has-zone');
+  private zone: BodyZone | undefined;
+
+  set(d: { range: number; speed: number; elapsed: number; zone?: BodyZone } | null): void {
+    this.on.set(d !== null);
+    if (!d) return;
+    this.range.set(Math.round(d.range));
+    this.speed.set(Math.round(d.speed));
+    this.time.set(Math.round(d.elapsed * 100));
+    this.zoneOn.set(d.zone !== undefined);
+    if (d.zone && d.zone !== this.zone) pick(this.root, '.kc-zone').textContent = `${ZONES[d.zone]} shot`;
+    this.zone = d.zone;
+  }
+}

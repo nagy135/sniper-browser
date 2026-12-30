@@ -1,0 +1,300 @@
+import * as THREE from 'three';
+import type { SurfaceKind } from './types';
+
+const MAX = 512;
+
+interface Particle {
+  life: number;
+  age: number;
+  position: THREE.Vector3;
+  velocity: THREE.Vector3;
+  size: number;
+  growth: number;
+  drag: number;
+  gravity: number;
+  spin: number;
+  rotation: number;
+  color: THREE.Color;
+  alpha: number;
+  streak: number;
+}
+
+interface PuffStyle {
+  colors: string[];
+  smoke: number;
+  chips: number;
+  sparks: number;
+  scale: number;
+}
+
+const STYLE: Record<SurfaceKind, PuffStyle> = {
+  dirt: { colors: ['#6b5843', '#4e4032'], smoke: 16, chips: 14, sparks: 0, scale: 1 },
+  grass: { colors: ['#6a5c40', '#4b4a2c'], smoke: 12, chips: 14, sparks: 0, scale: 0.8 },
+  sand: { colors: ['#c2a57a', '#a98c63'], smoke: 22, chips: 8, sparks: 0, scale: 1.3 },
+  snow: { colors: ['#eef2f6', '#dfe6ee'], smoke: 22, chips: 10, sparks: 0, scale: 1.15 },
+  rock: { colors: ['#8a857d', '#6d6862'], smoke: 14, chips: 12, sparks: 3, scale: 0.9 },
+  concrete: { colors: ['#a7a199', '#8b867f'], smoke: 15, chips: 12, sparks: 2, scale: 0.9 },
+  brick: { colors: ['#9b6a53', '#7c5442'], smoke: 14, chips: 12, sparks: 0, scale: 0.9 },
+  plaster: { colors: ['#d5cfc3', '#bdb6a8'], smoke: 16, chips: 10, sparks: 0, scale: 0.95 },
+  metal: { colors: ['#6f7175', '#55575a'], smoke: 5, chips: 0, sparks: 22, scale: 0.5 },
+  wood: { colors: ['#8d6f4b', '#6b5236'], smoke: 8, chips: 16, sparks: 0, scale: 0.7 },
+  glass: { colors: ['#dfe9ec', '#b9c8cd'], smoke: 5, chips: 34, sparks: 0, scale: 0.8 },
+  water: { colors: ['#d7e2e8', '#b8c8d0'], smoke: 18, chips: 20, sparks: 0, scale: 1.3 },
+  foliage: { colors: ['#56653a', '#3e4b2a'], smoke: 4, chips: 12, sparks: 0, scale: 0.6 },
+  fabric: { colors: ['#6e6862', '#57504b'], smoke: 7, chips: 0, sparks: 0, scale: 0.42 },
+};
+
+/** Soft billboards for impacts, muzzle blast and dust, in one instanced draw call. */
+export class Effects {
+  readonly root = new THREE.Group();
+  private readonly particles: Particle[] = [];
+  private readonly mesh: THREE.InstancedMesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
+  private readonly aPosition = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 4), 4);
+  private readonly aColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 4), 4);
+  private readonly aStretch = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 4), 4);
+  private readonly decals: THREE.Mesh[] = [];
+  private readonly decalMaterial: THREE.MeshStandardMaterial;
+  readonly bullet: THREE.Group;
+  private readonly trail: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  light = new THREE.Color(1, 1, 1);
+
+  constructor() {
+    const quad = new THREE.PlaneGeometry(1, 1);
+    const g = new THREE.InstancedBufferGeometry();
+    g.index = quad.index;
+    g.attributes.position = quad.attributes.position;
+    g.attributes.uv = quad.attributes.uv;
+    g.setAttribute('aPosition', this.aPosition);
+    g.setAttribute('aColor', this.aColor);
+    g.setAttribute('aStretch', this.aStretch);
+    const material = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, fog: true,
+      uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), light: { value: this.light } },
+      vertexShader: /* glsl */ `
+        attribute vec4 aPosition; attribute vec4 aColor; attribute vec4 aStretch;
+        varying vec4 vColor; varying vec2 vUv; varying float vStreak;
+        #include <fog_pars_vertex>
+        void main() {
+          vUv = uv - 0.5; vColor = aColor; vStreak = step( 0.001, length( aStretch.xyz ) );
+          vec4 mvPosition = viewMatrix * vec4( aPosition.xyz, 1.0 );
+          float c = cos( aStretch.w ), s = sin( aStretch.w );
+          vec2 p = position.xy;
+          if ( vStreak > 0.5 ) {
+            vec3 v = ( viewMatrix * vec4( aStretch.xyz, 0.0 ) ).xyz;
+            vec2 dir = normalize( v.xy + vec2( 1e-5, 0.0 ) );
+            float len = max( length( v.xy ), aPosition.w );
+            mvPosition.xy += dir * p.y * len + vec2( - dir.y, dir.x ) * p.x * aPosition.w;
+          } else mvPosition.xy += mat2( c, s, - s, c ) * p * aPosition.w;
+          gl_Position = projectionMatrix * mvPosition;
+          #include <fog_vertex>
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform vec3 light; varying vec4 vColor; varying vec2 vUv; varying float vStreak;
+        #include <common>
+        #include <fog_pars_fragment>
+        float n( vec2 p ) { return fract( sin( dot( p, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 ); }
+        float vn( vec2 p ) { vec2 i = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2.0 * f ); return mix( mix( n( i ), n( i + vec2( 1, 0 ) ), f.x ), mix( n( i + vec2( 0, 1 ) ), n( i + vec2( 1, 1 ) ), f.x ), f.y ); }
+        void main() {
+          float r = length( vUv ) * 2.0;
+          float a;
+          if ( vStreak > 0.5 ) a = smoothstep( 1.0, 0.0, abs( vUv.x ) * 2.0 ) * smoothstep( 1.0, 0.3, abs( vUv.y ) * 2.0 );
+          else { float w = vn( vUv * 5.0 + vColor.rg * 31.0 ) * 0.6 + vn( vUv * 11.0 + vColor.gb * 17.0 ) * 0.4; a = smoothstep( 1.0, 0.1, r + ( w - 0.5 ) * 0.9 ); }
+          a *= vColor.a;
+          if ( a < 0.004 ) discard;
+          vec3 c = vColor.rgb * ( vStreak > 0.5 && vColor.r > 1.0 ? vec3( 1.0 ) : light );
+          gl_FragColor = vec4( c, a );
+          #include <fog_fragment>
+        }`,
+    });
+    this.mesh = new THREE.InstancedMesh(g, material, 0);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 1100;
+    this.mesh.userData.noCollide = true;
+    g.instanceCount = 0;
+    this.root.add(this.mesh);
+
+    this.decalMaterial = new THREE.MeshStandardMaterial({ map: holeTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, roughness: 0.95 });
+
+    this.bullet = createBullet();
+    this.bullet.visible = false;
+    this.root.add(this.bullet);
+    this.trail = createTrail();
+    this.bullet.add(this.trail);
+  }
+
+  private emit(p: Partial<Particle> & { position: THREE.Vector3; velocity: THREE.Vector3; color: THREE.Color }): void {
+    if (this.particles.length >= MAX) this.particles.shift();
+    this.particles.push({ life: 1, age: 0, size: 0.1, growth: 0.5, drag: 2, gravity: 0, spin: (Math.random() - 0.5) * 2, rotation: Math.random() * 6.28, alpha: 0.6, streak: 0, ...p });
+  }
+
+  impact(point: THREE.Vector3, normal: THREE.Vector3, surface: SurfaceKind, scale = 1): void {
+    const s = STYLE[surface];
+    const k = s.scale * scale;
+    const r = () => Math.random() - 0.5;
+    const spread = (amount: number, speed: number) => new THREE.Vector3(r(), r(), r()).multiplyScalar(amount).add(normal).normalize().multiplyScalar(speed);
+    const up = surface === 'water' ? 2.4 : 1;
+    for (let i = 0; i < s.smoke; i++) {
+      const v = spread(1.5, (0.5 + Math.random() * 3.4) * k);
+      v.y += Math.random() * 0.9 * k * up;
+      this.emit({ position: point.clone().addScaledVector(normal, 0.03), velocity: v, color: new THREE.Color(s.colors[i % 2]), size: (0.08 + Math.random() * 0.14) * k, growth: (0.6 + Math.random() * 1.1) * k, life: 0.6 + Math.random() * 1.9, drag: 3.2, alpha: 0.42 });
+    }
+    for (let i = 0; i < s.chips; i++) {
+      const v = spread(1.4, (2 + Math.random() * 6) * Math.sqrt(k));
+      v.y += Math.random() * 2 * up;
+      this.emit({ position: point.clone(), velocity: v, color: new THREE.Color(s.colors[1]).multiplyScalar(surface === 'glass' || surface === 'water' ? 1.2 : 0.75), size: (0.012 + Math.random() * 0.03) * k, growth: 0, life: 0.5 + Math.random() * 0.8, drag: 0.6, gravity: 9.8, alpha: 0.95 });
+    }
+    for (let i = 0; i < s.sparks; i++) {
+      this.emit({ position: point.clone(), velocity: spread(1.3, 4 + Math.random() * 14), color: new THREE.Color(9, 5.2, 1.9), size: 0.008, growth: 0, life: 0.12 + Math.random() * 0.35, drag: 1.2, gravity: 9.8, alpha: 1, streak: 0.028 });
+    }
+  }
+
+  puff(point: THREE.Vector3, velocity: THREE.Vector3, color: string, size: number, life: number, alpha: number): void {
+    this.emit({ position: point.clone(), velocity: velocity.clone(), color: new THREE.Color(color), size, growth: size * 2.2, life, alpha, drag: 2.4 });
+  }
+
+  decal(point: THREE.Vector3, normal: THREE.Vector3, surface: SurfaceKind, parent: THREE.Object3D): void {
+    if (surface === 'water' || surface === 'foliage' || surface === 'glass' || surface === 'grass' || surface === 'snow') return;
+    const size = surface === 'metal' ? 0.07 : 0.14;
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), this.decalMaterial);
+    m.position.copy(point).addScaledVector(normal, 0.004);
+    m.lookAt(point.clone().add(normal));
+    m.rotateZ(Math.random() * 6.28);
+    m.userData.noCollide = true;
+    parent.add(m);
+    this.decals.push(m);
+    if (this.decals.length > 24) {
+      const old = this.decals.shift()!;
+      old.removeFromParent();
+      old.geometry.dispose();
+    }
+  }
+
+  showBullet(position: THREE.Vector3, velocity: THREE.Vector3, time: number): void {
+    this.bullet.visible = true;
+    this.bullet.position.copy(position);
+    this.bullet.lookAt(position.clone().add(velocity));
+    this.bullet.children[0].rotation.z = time * 420;
+    this.trail.material.uniforms.time.value = time;
+  }
+
+  hideBullet(): void {
+    this.bullet.visible = false;
+  }
+
+  update(dt: number, wind: THREE.Vector3): void {
+    let n = 0;
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.age += dt;
+      if (p.age >= p.life) {
+        this.particles.splice(i, 1);
+        continue;
+      }
+      const d = Math.exp(-p.drag * dt);
+      const airborne = p.gravity === 0 ? 0.35 : 0;
+      p.velocity.multiplyScalar(d).addScaledVector(wind, (1 - d) * airborne);
+      p.velocity.y -= p.gravity * dt;
+      p.position.addScaledVector(p.velocity, dt);
+      p.size += p.growth * dt * Math.exp(-p.age * 1.4);
+      p.rotation += p.spin * dt;
+    }
+    for (const p of this.particles) {
+      const t = p.age / p.life;
+      const fade = p.gravity > 0 ? 1 - Math.max(0, (t - 0.7) / 0.3) : Math.min(1, t * 14) * Math.pow(1 - t, 1.6);
+      this.aPosition.setXYZW(n, p.position.x, p.position.y, p.position.z, p.size);
+      this.aColor.setXYZW(n, p.color.r, p.color.g, p.color.b, p.alpha * fade);
+      const k = p.streak;
+      this.aStretch.setXYZW(n, p.velocity.x * k, p.velocity.y * k, p.velocity.z * k, p.rotation);
+      n++;
+    }
+    this.mesh.geometry.instanceCount = n;
+    this.mesh.count = n;
+    this.mesh.visible = n > 0;
+    this.aPosition.needsUpdate = this.aColor.needsUpdate = this.aStretch.needsUpdate = true;
+  }
+
+  clear(): void {
+    this.particles.length = 0;
+    for (const d of this.decals) {
+      d.removeFromParent();
+      d.geometry.dispose();
+    }
+    this.decals.length = 0;
+    this.hideBullet();
+  }
+}
+
+function holeTexture(): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d')!;
+  const soot = g.createRadialGradient(64, 64, 4, 64, 64, 62);
+  soot.addColorStop(0, 'rgba(12,10,9,1)');
+  soot.addColorStop(0.16, 'rgba(18,16,14,0.98)');
+  soot.addColorStop(0.24, 'rgba(120,112,102,0.75)');
+  soot.addColorStop(0.5, 'rgba(90,84,76,0.35)');
+  soot.addColorStop(1, 'rgba(70,66,60,0)');
+  g.fillStyle = soot;
+  g.fillRect(0, 0, 128, 128);
+  g.strokeStyle = 'rgba(25,22,20,0.7)';
+  for (let i = 0; i < 9; i++) {
+    const a = Math.random() * 6.28;
+    g.lineWidth = 0.6 + Math.random();
+    g.beginPath();
+    g.moveTo(64 + Math.cos(a) * 12, 64 + Math.sin(a) * 12);
+    g.lineTo(64 + Math.cos(a + 0.2) * (24 + Math.random() * 26), 64 + Math.sin(a + 0.2) * (24 + Math.random() * 26));
+    g.stroke();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+function createBullet(): THREE.Group {
+  const profile: [number, number][] = [[0, 0.043], [0.0006, 0.0425], [0.0014, 0.037], [0.0025, 0.029], [0.0034, 0.021], [0.004, 0.0135], [0.0043, 0.006], [0.0043, -0.004], [0.0036, -0.0105], [0, -0.0105]];
+  const points: THREE.Vector2[] = profile.map(([r, y]) => new THREE.Vector2(r, y));
+  const geometry = new THREE.LatheGeometry(points, 40);
+  geometry.rotateX(Math.PI / 2);
+  const copper = new THREE.MeshPhysicalMaterial({ color: '#b8703f', metalness: 1, roughness: 0.27, clearcoat: 0.25, envMapIntensity: 1.8 });
+  const group = new THREE.Group();
+  const body = new THREE.Group();
+  body.add(new THREE.Mesh(geometry, copper));
+  // Rifling engraving on the bearing surface
+  const groove = new THREE.MeshStandardMaterial({ color: '#5e3a22', metalness: 0.9, roughness: 0.5 });
+  for (let i = 0; i < 6; i++) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.0007, 0.0002, 0.0095), groove);
+    const a = (i / 6) * Math.PI * 2;
+    m.position.set(Math.cos(a) * 0.00432, Math.sin(a) * 0.00432, 0.001);
+    m.rotation.set(0, 0.12, a + Math.PI / 2, 'ZYX');
+    body.add(m);
+  }
+  group.add(body);
+  return group;
+}
+
+/** Vapour trail and shock cone: subtle refraction-like streaks behind the bullet. */
+function createTrail(): THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> {
+  const g = new THREE.CylinderGeometry(0.004, 0.05, 1.7, 28, 24, true);
+  g.rotateX(Math.PI / 2);
+  g.translate(0, 0, -0.86);
+  const m = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.NormalBlending,
+    uniforms: { time: { value: 0 } },
+    vertexShader: 'varying vec3 vP; varying vec3 vN; varying vec3 vV; void main() { vP = position; vN = normalMatrix * normal; vec4 mv = modelViewMatrix * vec4( position, 1.0 ); vV = - mv.xyz; gl_Position = projectionMatrix * mv; }',
+    fragmentShader: /* glsl */ `
+      uniform float time; varying vec3 vP; varying vec3 vN; varying vec3 vV;
+      float h( vec2 p ) { return fract( sin( dot( p, vec2( 12.98, 78.23 ) ) ) * 43758.5 ); }
+      float vn( vec2 p ) { vec2 i = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2.0 * f ); return mix( mix( h( i ), h( i + vec2( 1, 0 ) ), f.x ), mix( h( i + vec2( 0, 1 ) ), h( i + vec2( 1, 1 ) ), f.x ), f.y ); }
+      void main() {
+        float back = clamp( - vP.z / 1.7, 0.0, 1.0 );
+        float ang = atan( vP.y, vP.x );
+        float swirl = vn( vec2( ang * 2.0 + back * 26.0, back * 9.0 - time * 60.0 ) );
+        float rim = pow( 1.0 - abs( dot( normalize( vN ), normalize( vV ) ) ), 1.6 );
+        float a = rim * swirl * ( 1.0 - back ) * smoothstep( 0.0, 0.05, back ) * 0.34;
+        gl_FragColor = vec4( vec3( 0.92, 0.95, 1.0 ), a );
+      }`,
+  });
+  const mesh = new THREE.Mesh(g, m);
+  mesh.frustumCulled = false;
+  return mesh;
+}

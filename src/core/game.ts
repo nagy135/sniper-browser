@@ -1,0 +1,391 @@
+import * as THREE from 'three';
+import './patchShaders';
+import { Effects } from './effects';
+import { Environment } from './environment';
+import { Input } from './input';
+import { Pipeline } from './pipeline';
+import { Session } from './session';
+import { loadProgress, loadSettings, saveProgress, saveSettings } from './store';
+import type { ActorSystem, AudioSystem, MissionDef, MissionResult, Progress, Quality, ScopeOverlay, Settings, Ui, UiActions, WeaponView } from './types';
+import * as World from '../world';
+
+export interface GameModules {
+  ui: Ui;
+  audio: AudioSystem;
+  weapon: WeaponView | null;
+  scope: ScopeOverlay | null;
+  spotter: ScopeOverlay | null;
+  createActors(renderer: THREE.WebGLRenderer, quality: Quality): ActorSystem;
+  missions: MissionDef[];
+}
+
+type Mode = 'menu' | 'loading' | 'play' | 'paused' | 'debrief';
+
+export class Game implements UiActions {
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(60, 1, 0.07, 9000);
+  readonly pipeline: Pipeline;
+  readonly environment: Environment;
+  readonly effects = new Effects();
+  readonly input: Input;
+  readonly settings: Settings = loadSettings();
+  readonly progress: Progress = loadProgress();
+  session: Session | null = null;
+  mode: Mode = 'menu';
+  fps = 60;
+  /** Automation: overrides the camera after the session has updated it */
+  freeCamera: { position: THREE.Vector3; target: THREE.Vector3; fov: number } | null = null;
+  automated = false;
+  private last = performance.now();
+  private current: MissionDef | null = null;
+  private loadToken = 0;
+  private lightLevel = 1;
+  private readonly clockSpeed = { value: 1 };
+
+  constructor(canvas: HTMLCanvasElement, uiRoot: HTMLElement, readonly m: GameModules) {
+    this.pipeline = new Pipeline(canvas, this.scene, this.camera);
+    this.environment = new Environment(this.pipeline.renderer, this.scene);
+    this.input = new Input(canvas);
+    this.pipeline.weapon = m.weapon;
+    World.configureWorld({ renderer: this.pipeline.renderer, quality: this.settings.quality });
+    this.applySettings();
+    this.input.onLockLost = () => {
+      if (this.mode === 'play' && !this.automated) this.pause();
+    };
+    canvas.addEventListener('click', () => {
+      if (this.mode === 'play' && !this.input.locked) void this.input.lock();
+    });
+    addEventListener('pointerdown', () => void m.audio.resume());
+    addEventListener('keydown', (e) => {
+      void m.audio.resume();
+      if (e.code === 'Escape' && this.mode === 'play' && !this.input.locked) this.pause();
+      if (e.code === 'KeyP' && this.mode === 'play') this.pause();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && this.mode === 'play' && !this.automated) this.pause();
+    });
+    m.ui.mount(uiRoot, this, m.missions.filter((x) => x.index > 0), this.settings, this.progress);
+    m.ui.show('title');
+    void m.weapon?.load();
+    requestAnimationFrame(this.frame);
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* UI actions                                                        */
+  /* ---------------------------------------------------------------- */
+  startMission(id: string): void {
+    const mission = this.m.missions.find((x) => x.id === id);
+    if (mission) {
+      void this.input.lock();
+      void this.load(mission);
+    }
+  }
+
+  retry(): void {
+    if (this.current) this.startMission(this.current.id);
+  }
+
+  nextMission(): void {
+    const next = this.next();
+    if (!next) {
+      this.quitToMenu();
+      return;
+    }
+    this.teardown();
+    this.mode = 'menu';
+    this.m.ui.show('briefing', { mission: next });
+  }
+
+  private next(): MissionDef | undefined {
+    return this.current ? this.m.missions.find((x) => x.index === this.current!.index + 1) : undefined;
+  }
+
+  pause(): void {
+    if (this.mode !== 'play') return;
+    this.mode = 'paused';
+    this.input.enabled = false;
+    this.input.reset();
+    this.input.unlock();
+    this.m.audio.focus(0.8);
+    this.m.ui.show('pause', { mission: this.current ?? undefined });
+  }
+
+  resume(): void {
+    if (this.mode !== 'paused') return;
+    this.mode = 'play';
+    this.input.enabled = true;
+    this.m.audio.focus(0);
+    this.m.ui.show('hud', { mission: this.current ?? undefined });
+    void this.input.lock();
+  }
+
+  quitToMenu(): void {
+    this.loadToken++;
+    this.teardown();
+    this.mode = 'menu';
+    this.input.enabled = false;
+    this.input.unlock();
+    this.m.audio.ambience({}, 1);
+    this.m.ui.show('missions');
+  }
+
+  changeSettings(patch: Partial<Settings>): void {
+    const quality = this.settings.quality;
+    Object.assign(this.settings, patch);
+    saveSettings(this.settings);
+    this.applySettings(quality !== this.settings.quality);
+  }
+
+  private applySettings(qualityChanged = true): void {
+    const s = this.settings;
+    if (qualityChanged) {
+      this.pipeline.setQuality(s.quality);
+      this.m.weapon?.setQuality(s.quality);
+      World.configureWorld({ renderer: this.pipeline.renderer, quality: s.quality });
+      if (this.session) this.environment.setQuality(s.quality);
+    }
+    this.pipeline.motionBlur = s.motionBlur;
+    this.pipeline.filmGrain = s.filmGrain;
+    this.m.audio.setVolumes({ master: s.masterVolume, effects: s.effectsVolume, ambience: s.ambienceVolume, radio: s.radioVolume });
+    if (this.session) this.session.player.difficulty = s.difficulty;
+    this.m.ui.setSettings(s);
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Mission lifecycle                                                 */
+  /* ---------------------------------------------------------------- */
+  async load(mission: MissionDef): Promise<void> {
+    const token = ++this.loadToken;
+    const { ui, audio, weapon } = this.m;
+    this.teardown();
+    this.mode = 'loading';
+    this.current = mission;
+    ui.show('loading', { mission });
+    ui.loading(0.02, 'Preparing');
+    const session = new Session(mission, {
+      scene: this.scene, camera: this.camera, renderer: this.pipeline.renderer, environment: this.environment, effects: this.effects, audio, ui, weapon,
+      input: this.input, settings: this.settings, createActors: () => this.m.createActors(this.pipeline.renderer, this.settings.quality), onEnd: (r) => this.finish(r),
+    });
+    try {
+      const [sky] = await Promise.all([World.loadSky(mission.env.hdri as World.SkyKey), weapon?.load()]);
+      if (token !== this.loadToken) return session.dispose();
+      this.environment.apply(mission.env, sky, this.settings.quality);
+      this.pipeline.applyEnv(mission.env);
+      const e = mission.env;
+      this.lightLevel = Math.min(1, (e.sun.intensity * Math.max(0.1, Math.sin((e.sun.elevationDeg * Math.PI) / 180)) + e.environmentIntensity) * e.exposure * 0.4);
+      weapon?.setEnvironment(this.environment.environmentMap, e.environmentIntensity, this.environment.sunDirection, this.environment.sunColor, e.sun.intensity);
+      weapon?.scene.environmentRotation.copy(this.scene.environmentRotation);
+      this.effects.light.copy(this.environment.sunColor).multiplyScalar(e.sun.intensity * 0.22).addScalar(e.environmentIntensity * 0.35);
+      ui.loading(0.12, 'Building the area');
+      await session.build((f, label) => token === this.loadToken && ui.loading(0.12 + f * 0.82, label));
+      if (token !== this.loadToken) return session.dispose();
+      this.session = session;
+      this.pipeline.resize();
+      // A few hidden frames settle shaders, LODs and shadows before the first visible one.
+      ui.loading(0.97, 'Settling in');
+      for (let i = 0; i < 3; i++) {
+        this.step(1 / 60, false);
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      ui.loading(1, 'Ready');
+    } catch (error) {
+      console.error(error);
+      session.dispose();
+      if (token === this.loadToken) {
+        ui.toast('The mission could not be loaded. Check your connection and try again.', 'bad');
+        this.quitToMenu();
+      }
+      return;
+    }
+    this.mode = 'play';
+    this.input.reset();
+    this.input.enabled = true;
+    audio.setListener(this.camera);
+    ui.show('hud', { mission });
+    if (!this.automated && !this.input.locked) {
+      await this.input.lock();
+      if (!this.input.locked) this.pause();
+    }
+  }
+
+  private teardown(): void {
+    if (!this.session) return;
+    this.session.dispose();
+    this.session = null;
+    this.environment.dispose();
+    World.disposeWorld();
+    const keep = new Set<THREE.Object3D>([this.effects.root]);
+    for (const child of [...this.scene.children]) {
+      if (keep.has(child)) continue;
+      child.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (mesh.isMesh) mesh.geometry.dispose(); // re-uploaded on demand if a cache still holds it
+        if ((mesh as unknown as THREE.InstancedMesh).isInstancedMesh) (mesh as unknown as THREE.InstancedMesh).dispose();
+      });
+      this.scene.remove(child);
+    }
+    this.scene.fog = null;
+    this.m.audio.timeScale(1);
+    this.m.audio.focus(0);
+    this.pipeline.desaturate = 0;
+  }
+
+  private finish(result: MissionResult): void {
+    this.mode = 'debrief';
+    this.input.enabled = false;
+    this.input.unlock();
+    if (result.success) {
+      const best = this.progress.completed[result.missionId];
+      const longest = Math.max(...result.shots.filter((s) => s.outcome === 'target').map((s) => s.range), 0);
+      this.progress.completed[result.missionId] = {
+        rating: Math.max(best?.rating ?? 0, result.rating), bestScore: Math.max(best?.bestScore ?? 0, result.score),
+        bestTime: Math.min(best?.bestTime ?? Infinity, result.time), longestShot: Math.max(best?.longestShot ?? 0, longest),
+      };
+      const next = this.next();
+      if (next && !this.progress.unlocked.includes(next.id)) this.progress.unlocked.push(next.id);
+      saveProgress(this.progress);
+      this.m.ui.setProgress(this.progress);
+    }
+    this.m.ui.killCam(null);
+    this.m.ui.show('debrief', { mission: this.current ?? undefined, result, hasNext: result.success && this.next() !== undefined });
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Loop                                                              */
+  /* ---------------------------------------------------------------- */
+  private readonly frame = (now: number): void => {
+    requestAnimationFrame(this.frame);
+    const dt = Math.min(0.1, Math.max(0.0001, (now - this.last) / 1000));
+    this.last = now;
+    this.fps += (1 / dt - this.fps) * 0.06;
+    if (!this.session || this.mode === 'loading') return;
+    if (this.mode === 'play' || this.mode === 'debrief') {
+      this.step(Math.min(dt, 0.05) * this.clockSpeed.value, true);
+      if (!this.automated) this.pipeline.adapt(dt);
+    }
+    this.input.endFrame();
+  };
+
+  step(dt: number, draw: boolean): void {
+    const s = this.session!;
+    const { audio, ui, weapon } = this.m;
+    s.update(dt, this.mode === 'play');
+    const p = s.player.state;
+    const kill = s.inKillCam;
+    const scaled = dt * s.timeScale;
+    if (this.freeCamera) {
+      const f = this.freeCamera;
+      this.camera.position.copy(f.position);
+      this.camera.lookAt(f.target);
+      this.camera.fov = f.fov;
+      this.camera.near = 0.1;
+      this.camera.updateProjectionMatrix();
+      this.environment.focus(f.target, Math.max(10, f.position.distanceTo(f.target) * Math.tan((f.fov * Math.PI) / 360) * 1.6));
+    }
+    this.camera.updateMatrixWorld();
+    World.updateWorld(scaled, s.time, this.camera, s.wind);
+    this.environment.update(dt);
+    audio.timeScale(s.killCam ? Math.max(0.12, s.timeScale) : 1);
+    audio.focus(p.holdingBreath && !s.killCam ? 0.75 : 0);
+    audio.setListener(this.camera);
+    audio.update(dt);
+    weapon?.update(dt, p, s.rifle.state);
+    this.pipeline.desaturate = kill ? 0.18 : 0;
+    if (kill && s.killCam) {
+      const shots = s.killCamInfo();
+      ui.killCam(shots);
+    } else if (this.mode === 'play') ui.hud(s.hud(this.fps));
+    if (!draw) return;
+    this.pipeline.optics.capture = p.aimBlend < 0.35 && !kill && !this.freeCamera;
+    const overlay = kill || this.freeCamera ? null : s.optical ? (p.usingSpotter ? this.m.spotter : this.m.scope) : null;
+    this.pipeline.render(dt, {
+      showWeapon: !kill && !this.freeCamera && !s.optical && !p.usingSpotter && this.mode !== 'debrief',
+      overlay, time: s.time, player: p, rifle: s.rifle.state, mirage: s.mission.env.mirage, wind: s.wind, light: this.lightLevel,
+      blur: kill ? 0.7 : s.optical ? 0 : 0.45, blurClear: kill ? 1.2 : 0,
+    });
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Automation, used by tools/ and by level design screenshots        */
+  /* ---------------------------------------------------------------- */
+  readonly debug = {
+    start: async (id: string): Promise<string> => {
+      this.automated = true;
+      this.input.virtual = true;
+      const mission = this.m.missions.find((x) => x.id === id);
+      if (!mission) return `unknown mission ${id}`;
+      await this.load(mission);
+      return this.mode;
+    },
+    look: (bearing: number, pitch = 0): void => this.session?.lookBearing(bearing, pitch),
+    aimAt: (id?: string, zone: 'head' | 'chest' = 'chest'): void => {
+      const a = this.session?.actors.get(id ?? this.session.runtime.targetId);
+      if (a) this.session!.lookAt(a.zonePosition(zone, new THREE.Vector3()));
+    },
+    scope: (magnification?: number): void => {
+      const s = this.session!;
+      s.player.state.usingSpotter = false;
+      if (magnification === undefined) this.input.set('Mouse2', false);
+      else {
+        this.input.set('Mouse2', true);
+        s.player.forceZoom(magnification);
+      }
+    },
+    spotter: (): void => void this.input.set('KeyB', true),
+    key: (code: string, down = true): void => this.input.set(code, down),
+    stance: (s: 'stand' | 'crouch' | 'prone'): void => this.session?.player.setStance(s),
+    /** Fast-forward the simulation without drawing */
+    skip: (seconds: number): void => {
+      for (let t = 0; t < seconds && this.session && this.mode === 'play'; t += 1 / 30) this.step(1 / 30, false);
+    },
+    speed: (v: number): void => void (this.clockSpeed.value = v),
+    /** Perfect shot on the target (or another actor), returns the solution */
+    autoShot: (zone: 'head' | 'chest' = 'chest', id?: string): unknown => {
+      const s = this.session!;
+      const a = s.actors.get(id ?? s.runtime.targetId);
+      if (!a) return 'no actor';
+      s.player.state.aimBlend = 1;
+      const solution = s.perfectAim(a, zone);
+      s.fire();
+      return solution;
+    },
+    free: (position: [number, number, number] | null, target: [number, number, number] = [0, 0, 0], fov = 50): void => {
+      this.freeCamera = position ? { position: new THREE.Vector3(...position), target: new THREE.Vector3(...target), fov } : null;
+    },
+    /** Free camera looking at an actor from `distance` metres at a compass bearing */
+    portrait: (id?: string, distance = 3, bearing = 180, height = 1.4): void => {
+      const a = this.session!.actors.get(id ?? this.session!.runtime.targetId)!;
+      const b = (bearing * Math.PI) / 180;
+      const p = a.position;
+      this.freeCamera = { position: new THREE.Vector3(p.x + Math.sin(b) * distance, p.y + height, p.z - Math.cos(b) * distance), target: new THREE.Vector3(p.x, p.y + 1.05, p.z), fov: 40 };
+    },
+    info: (): unknown => {
+      const s = this.session;
+      const i = this.pipeline.renderer.info;
+      return {
+        mode: this.mode, fps: Math.round(this.fps), calls: i.render.calls, triangles: i.render.triangles, textures: i.memory.textures, geometries: i.memory.geometries, time: s?.time,
+        actors: s?.actors.all().map((a) => ({ id: a.id, role: a.spec.role, alive: a.alive, at: a.position.toArray().map((v) => +v.toFixed(1)), range: Math.round(a.position.distanceTo(s.player.state.eye)) })),
+      };
+    },
+    /** Is there a clear line from the shooter's eye to this actor? */
+    clear: (id?: string): unknown => {
+      const s = this.session!;
+      const a = s.actors.get(id ?? s.runtime.targetId)!;
+      return (['head', 'chest'] as const).map((z) => {
+        const hit = s.collision.raycast(s.player.state.eye, a.zonePosition(z, new THREE.Vector3()));
+        return { zone: z, blockedBy: hit ? `${hit.object.name || hit.object.type} (${hit.surface}) at ${hit.distance.toFixed(1)} m${hit.breakable ? ', breakable' : ''}` : null };
+      });
+    },
+    /** GPU-synchronised frame time in ms */
+    bench: (frames = 40): number => {
+      const gl = this.pipeline.renderer.getContext();
+      const px = new Uint8Array(4);
+      const sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      sync();
+      const t = performance.now();
+      for (let i = 0; i < frames; i++) this.step(1 / 60, true);
+      sync();
+      return +((performance.now() - t) / frames).toFixed(2);
+    },
+  };
+}
