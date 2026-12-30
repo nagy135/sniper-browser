@@ -62,6 +62,7 @@ export class Input {
         /* the pause overlay asks for another click */
       }
     }
+    this.locked = document.pointerLockElement === this.element;
   }
 
   unlock(): void {

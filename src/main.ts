@@ -2,13 +2,14 @@ import './core/patchShaders';
 import { createActorSystem } from './actors';
 import { createAudioSystem } from './audio';
 import { Game } from './core/game';
-import { missions } from './missions';
+import { loadMissions } from './missions';
 import { createUi } from './ui';
 import { createScopeOverlay, createSpotterOverlay, createWeaponView } from './weapon';
 
 async function boot(): Promise<void> {
   const params = new URLSearchParams(location.search);
   const automation = import.meta.env.DEV || params.has('debug');
+  const missions = await loadMissions(params.get('mission'));
   const game = new Game(document.querySelector<HTMLCanvasElement>('#view')!, document.querySelector<HTMLElement>('#ui')!, {
     ui: createUi(), audio: createAudioSystem(), weapon: createWeaponView(), scope: createScopeOverlay(), spotter: createSpotterOverlay(),
     createActors: (hasFlag, anisotropy) => createActorSystem({ hasFlag, anisotropy }), missions,

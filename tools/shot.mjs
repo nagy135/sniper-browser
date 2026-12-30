@@ -18,10 +18,12 @@ const browser = await chromium.launch({
 });
 const page = await browser.newPage({ viewport: { width: +one('w', 1600), height: +one('h', 900) }, deviceScaleFactor: +one('dpr', 1) });
 let errors = 0;
-page.on('console', (m) => { const t = m.type(); if (t === 'error' || t === 'warning' || a.includes('--log')) { if (t === 'error') errors++; console.log(`[${t}]`, m.text().slice(0, 1500)); } });
+const seen = new Map(); // identical messages are printed once
+const say = (t) => { const k = t.slice(0, 160); const n = (seen.get(k) ?? 0) + 1; seen.set(k, n); if (n === 1) console.log(t); };
+page.on('console', (m) => { const t = m.type(); if (t === 'error' || t === 'warning' || a.includes('--log')) { if (t === 'error') errors++; say(`[${t}] ${m.text().slice(0, 1200)}`); } });
 page.on('pageerror', (e) => { errors++; console.log('[pageerror]', String(e.stack ?? e).slice(0, 1500)); });
-page.on('requestfailed', (r) => console.log('[requestfailed]', r.url()));
-page.on('response', (r) => { if (r.status() >= 400) console.log('[http]', r.status(), r.url()); });
+page.on('requestfailed', (r) => say(`[requestfailed] ${r.url()}`));
+page.on('response', (r) => { if (r.status() >= 400) say(`[http] ${r.status()} ${r.url()}`); });
 await page.goto(base + one('url', '/'), { waitUntil: 'load' });
 const ready = one('ready');
 if (ready) await page.waitForFunction(ready, null, { timeout: +one('timeout', 90000), polling: 200 }).catch((e) => { errors++; console.log('[ready-timeout]', String(e).slice(0, 200)); });

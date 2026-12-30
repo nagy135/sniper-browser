@@ -7,7 +7,7 @@ async function crop(name, blend) {
   const buf = await src.removeAlpha().toBuffer();
   const l = await sharp(buf).extract({ left: 0, top, width: half, height: h }).toBuffer(), r = await sharp(buf).extract({ left: s - half, top, width: half, height: h }).toBuffer();
   return sharp({ create: { width: half * 2, height: h, channels: 3, background: '#000' } }).composite([{ input: l, left: 0, top: 0 }, { input: r, left: half, top: 0 }]).png().toBuffer()
-    .then((b) => sharp(b).resize(W, H, { kernel: blend ?? 'lanczos3', fit: 'fill' }).raw().toBuffer());
+    .then((b) => sharp(b).resize(W, H, { kernel: blend ?? 'lanczos3', fit: 'fill' }).removeAlpha().raw().toBuffer());
 }
 const [col, nor, spec] = await Promise.all([crop('color'), crop('normal'), crop('spec')]);
 const color = Buffer.alloc(W * H * 3), orm = Buffer.alloc(W * H * 3), normal = Buffer.from(nor);
@@ -20,7 +20,7 @@ const split = ((1034 / 1200) - 0.44) / 0.56;
 for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
   const i = (y * W + x) * 3, v = y / H, r = col[i], g = col[i + 1], b = col[i + 2];
   const L = (0.3 * r + 0.59 * g + 0.11 * b) / 255, glove = v > split;
-  const c = ramp(glove ? GLOVE : CAMO, glove ? L * 1.05 : (L - 0.42) * 1.35 + 0.42);
+  const c = ramp(glove ? GLOVE : CAMO, glove ? L * 1.05 : L * 1.02);
   color[i] = c[0]; color[i + 1] = c[1]; color[i + 2] = c[2];
   const s = spec[i] / 255; orm[i] = 255 * Math.min(1, 0.45 + L * 1.6); orm[i + 1] = 255 * (glove ? lerp(0.82, 0.55, s * 1.6) : lerp(0.96, 0.84, s)); orm[i + 2] = glove ? 255 : 0; // blue = glove mask, not metalness
 }
