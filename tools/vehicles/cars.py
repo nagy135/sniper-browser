@@ -108,7 +108,7 @@ def _build_car(S):
         r = ribbon(axis, pts, w, a, b, closed); cut(r, dup(gapfloor)); cut(shell, r)
     stamp('shell')
     # ---- side glass outline from the roof profile
-    def top(z, m): e = Rf(z + wsc * .45 * np.tanh((z - zc) / .4)); return float(e - m * math.sqrt(1 + float(slope(Rf, z)) ** 2))
+    def top(z, m): e = Rf(z + wsc * .45 * np.tanh((z - zc) / .4)); return min(float(e - m * math.sqrt(1 + float(slope(Rf, z)) ** 2)), S.get('dlotop', 99) + .083 - m)
     def dlo(z0, z1, m=.075, low=None, n=26):
         zs = np.linspace(z0, z1, n); low = low or (lambda z: ybelt + S.get('beltslope', 0) * z + .018); up = [(z, top(z, m)) for z in zs if top(z, m) > low(z) + .02]; return [(up[0][0], low(up[0][0]))] + up + [(up[-1][0], low(up[-1][0]))]
     glass = []; outline = grow(rnd(dlo(*S['dlo']), .03), .012); trim = inter(dup(shell), prism('x', outline, -2, 2, 'black'), False); remat(trim, lambda m, p, n: 'gloss' if m == 'paint' else None); cut(shell, prism('x', outline, -2, 2, 'black'))

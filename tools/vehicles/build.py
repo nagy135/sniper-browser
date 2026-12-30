@@ -8,6 +8,8 @@ SIDES = ((1, 'L'), (-1, 'R'))
 
 def roofline(S):
     Rf = curve(S['roof'], S.get('roofblur', .07)); zc = S['zc']; w = S.get('wscurve', .13) * .45
+    cap = S.get('dlotop')
+    if cap: return lambda z, m: min(cap + .083 - m, float(Rf(z + w * np.tanh((z - zc) / .4))) - m * math.sqrt(1 + float(slope(Rf, z)) ** 2))
     return lambda z, m: float(Rf(z + w * np.tanh((z - zc) / .4))) - m * math.sqrt(1 + float(slope(Rf, z)) ** 2)
 def doorpoly(S, z0, z1, ylow, m=.043, rear=None, front=None):
     """Clockwise side outline: up the rear edge, along the roof to the front, down the front edge."""
@@ -23,8 +25,8 @@ def on(c, side, pts, off):
     """Project 2D points onto the body: 'f' front, 'r' rear (x, y); 'L' / 'R' sides (z, y)."""
     r = c['ray']; out = []
     for u, v in pts:
-        if side == 'f': out.append(r(2, (u, v, 0), 3.6, 0, off))
-        elif side == 'r': out.append(r(2, (u, v, 0), -3.6, 0, off))
+        if side == 'f': out.append(r(2, (u, v, 0), 4.6, 0, off))
+        elif side == 'r': out.append(r(2, (u, v, 0), -4.6, 0, off))
         else: s = 1 if side == 'L' else -1; out.append(r(0, (0, v, u), s * 1.4, 0, off))
     return out
 def dense(pts, n=8):
@@ -44,20 +46,22 @@ def wipers(c, y0, y1, xs=((.62, .02), (-.05, -.62)), off=-.004):
     for a, b in xs:
         P = on(c, 'f', [(a + (b - a) * i / 8, y0 + (y1 - y0) * (i / 8) ** 1.3) for i in range(9)], off + .018); c['det'].append(tube(P, .006, 'black', 6, .009)); Q = on(c, 'f', [(a - .03 + (b - a) * .55 * i / 5, y0 - .03 + (y1 - y0) * .6 * (i / 5) + .0) for i in range(6)], off + .032); c['det'].append(tube(Q, .007, 'black', 6))
 def headlamp(c, p, proj, drl, depth=.10, r=.036, turn=None):
+    z0 = c['S']['zf'] - c['S'].get('lampwrap', .52)
     for s, k in SIDES:
-        q = p if s > 0 else mirror(p); c['recess']('z', rnd(q, .02), .9, 3.6, depth); c['det'].append(c['sheet'](prism('z', grow(rnd(q, .02), -.002), .9, 3.6), -.003, 'lens', 'lens'))
+        q = p if s > 0 else mirror(p); c['recess']('z', rnd(q, .02), z0, 4.6, depth); c['det'].append(c['sheet'](prism('z', grow(rnd(q, .02), -.002), z0, 4.6), -.003, 'lens', 'lens'))
         for x, y in proj:
             a = on(c, 'f', [(s * x, y)], -.055)[0]; c['det'] += [ellipsoid(a, (r, r, r * .55), 'lampHead', 2, 24, 12), lathe([(-.03, r * 1.02), (.012, r * 1.08), (.016, r * 1.2), (.006, r * 1.32), (-.05, r * 1.32)], 'chrome', 32)]; c['det'][-1].data.transform(Matrix.Translation(a) @ Euler((0, -math.pi / 2, 0)).to_matrix().to_4x4())
         for d in drl: c['det'].append(tube(on(c, 'f', [(s * x, y) for x, y in dense(d)], -.022), .007, 'lampDrl', 8, up=(0, 0, 1)))
         for d in turn or []: c['det'].append(tube(on(c, 'f', [(s * x, y) for x, y in dense(d)], -.03), .006, 'lampTurn' + k, 6, up=(0, 0, 1)))
         c['det'].append(tube(on(c, 'f', [(s * x, y) for x, y in dense([(p[0][0] + .02, min(v for _, v in p) + .018), (p[1][0] - .04, p[1][1] + .02)])], -.075), .02, 'gloss', 6, up=(0, 0, 1)))
-def taillamp(c, p, tail, brake, turn, rev, depth=.05, zmax=-.9):
+def taillamp(c, p, tail, brake, turn, rev, depth=.05, zmax=None):
+    zmax = c['S']['zr'] + .34 if zmax is None else zmax
     for s, k in SIDES:
         q = p if s > 0 else mirror(p); c['recess']('z', rnd(q, .02), -3.6, zmax, depth, 'gloss'); c['det'].append(c['sheet'](prism('z', grow(rnd(q, .02), -.002), -3.6, zmax), -.003, 'lensRed', 'lens'))
         for lst, m, r in ((tail, 'lampTail', .007), (brake, 'lampBrake', .010), (turn, 'lampTurn' + k, .008), (rev, 'lampReverse', .009)):
             for d in lst: c['det'].append(tube(on(c, 'r', [(s * x, y) for x, y in dense(d)], -.022), r, m, 8, up=(0, 0, 1)))
 def grille(c, p, slats, depth=.055, m='gloss', r=.006, verts=0, frame='chrome', rr=.03, side='f'):
-    q = rnd(p + mirror(p), rr) if p[0][0] > 0 and min(u for u, _ in p) >= 0 else rnd(p, rr); a, b = (.9, 3.6) if side == 'f' else (-3.6, -.9); c['recess']('z', q, a, b, depth); ys = [v for _, v in q]; lo, hi = min(ys), max(ys)
+    q = rnd(p + mirror(p), rr) if p[0][0] > 0 and min(u for u, _ in p) >= 0 else rnd(p, rr); a, b = (c['S']['zf'] - .8, 4.6) if side == 'f' else (-4.6, -.9); c['recess']('z', q, a, b, depth); ys = [v for _, v in q]; lo, hi = min(ys), max(ys)
     def span(y):
         xs = [u0 + (u1 - u0) * (y - v0) / (v1 - v0) for (u0, v0), (u1, v1) in zip(q, q[1:] + q[:1]) if (v0 - y) * (v1 - y) < 0]; return (min(xs), max(xs)) if xs else None
     for i in range(slats):
@@ -104,7 +108,7 @@ def sedan():
     def details(c):
         headlamp(c, [(.475, .655), (.90, .705), (.92, .795), (.66, .765), (.475, .715)], [(.60, .708), (.71, .722)], [[(.50, .705), (.66, .752), (.86, .772)]], turn=[[(.80, .725), (.87, .735)]])
         grille(c, [(.0, .52), (.36, .52), (.43, .60), (.41, .705), (.0, .705)][1:4], 7); grille(c, [(.42, .245), (.52, .275), (.46, .385), (.40, .40)][:3], 3, frame=None)
-        for s in (1, -1): c['recess']('z', rnd([(s * .60, .29), (s * .80, .32), (s * .80, .43), (s * .66, .40)], .02), .9, 3.6, .04); c['det'].append(tube(on(c, 'f', [(s * (.64 + .02 * i), .355 + .003 * i) for i in range(7)], -.02), .009, 'lampDrl', 8))
+        for s in (1, -1): c['recess']('z', rnd([(s * .60, .29), (s * .80, .32), (s * .80, .43), (s * .66, .40)], .02), 1.5, 4.6, .04); c['det'].append(tube(on(c, 'f', [(s * (.64 + .02 * i), .355 + .003 * i) for i in range(7)], -.02), .009, 'lampDrl', 8))
         taillamp(c, [(.44, .845), (.93, .835), (.93, .955), (.44, .925)], [[(.46, .865), (.86, .858), (.87, .935), (.46, .905)]], [[(.50, .886), (.68, .894)]], [[(.72, .893), (.84, .897)]], [[(.46, .885), (.48, .885)]]); c['det'].append(tube(on(c, 'r', [(x, .905) for x in np.linspace(-.43, .43, 24)], .002), .006, 'gloss', 6, .012))
         c['recess']('z', rnd([(-.30, .505), (.30, .505), (.27, .665), (-.27, .665)], .03), -3.6, -.9, .035, 'paint'); q = on(c, 'r', [(0, .585)], -.022)[0]; c['det'] += plate(q, -1, .05); q = on(c, 'f', [(0, .455)], .014)[0]; c['det'] += plate(q, 1, -.02)
         c['recess']('z', rnd([(-.62, .20), (.62, .20), (.56, .325), (-.56, .325)], .03), -3.6, -1.2, .03); [c['det'].append(tube([(s * .52, .275, -2.1), (s * .52, .275, on(c, 'r', [(s * .52, .275)], .004)[0][2])], .04, 'chrome', 20, .028)) for s in (1, -1)]
@@ -129,7 +133,7 @@ def suv():
     def details(c):
         headlamp(c, [(.50, .80), (.94, .845), (.95, .945), (.70, .925), (.50, .90)], [(.62, .862), (.74, .878)], [[(.53, .888), (.70, .912), (.90, .925)], [(.53, .822), (.60, .826)]], turn=[[(.82, .872), (.90, .88)]], r=.034)
         grille(c, [(.36, .56), (.46, .66), (.45, .89), (.30, .90)][:4], 6, m='gloss', r=.012, frame='chrome'); grille(c, [(.50, .33), (.58, .36), (.52, .48)], 2, frame=None, verts=9)
-        for s in (1, -1): c['recess']('z', rnd([(s * .62, .47), (s * .86, .50), (s * .86, .64), (s * .68, .62)], .02), .9, 3.6, .04); q = on(c, 'f', [(s * .74, .555)], -.018)[0]; c['det'].append(cyl(q, .036, .02, 'z', 'lampDrl', 24))
+        for s in (1, -1): c['recess']('z', rnd([(s * .62, .47), (s * .86, .50), (s * .86, .64), (s * .68, .62)], .02), 1.5, 4.6, .04); q = on(c, 'f', [(s * .74, .555)], -.018)[0]; c['det'].append(cyl(q, .036, .02, 'z', 'lampDrl', 24))
         taillamp(c, [(.60, .985), (.96, .965), (.96, 1.10), (.60, 1.08)], [[(.63, 1.004), (.90, .99), (.90, 1.078), (.63, 1.062)]], [[(.66, 1.034), (.76, 1.034)]], [[(.79, 1.034), (.87, 1.034)]], [[(.63, 1.034), (.645, 1.034)]]); c['det'].append(tube(on(c, 'r', [(x, 1.03) for x in np.linspace(-.58, .58, 24)], .002), .006, 'gloss', 6, .014))
         c['recess']('z', rnd([(-.32, .78), (.32, .78), (.30, .93), (-.30, .93)], .03), -3.6, -.9, .03, 'paint'); c['det'] += plate(on(c, 'r', [(0, .852)], -.018)[0], -1, .06) + plate(on(c, 'f', [(0, .50)], .014)[0], 1, -.02)
         for s in (1, -1): c['det'].append(tube(on(c, 'r', [(s * (.58 + .025 * i), .56) for i in range(9)], .001), .004, 'lensRed', 6, .016)); ypath(c, [(s * .60, z) for z in np.linspace(.18, -1.85, 24)], [0] and .035, .011, 'alloy', .014); [ypath(c, [(s * .60, z), (s * .60, z - .10)], .012, .014, 'black', .03) for z in (.16, -.85, -1.75)]
@@ -155,7 +159,7 @@ def pickup():
     def details(c):
         headlamp(c, [(.53, .865), (.95, .885), (.95, 1.04), (.72, 1.035), (.53, 1.02)], [(.63, .95), (.75, .955)], [[(.55, .885), (.55, 1.0), (.90, 1.02)]], turn=[[(.85, .92), (.90, .925), (.90, .98)]], r=.042)
         grille(c, [(.38, .66), (.49, .74), (.49, 1.01), (.36, 1.035)], 4, m='black', r=.022, frame='black'); grille(c, [(.44, .42), (.50, .44), (.47, .57)], 3, frame=None)
-        for s in (1, -1): c['recess']('z', rnd([(s * .64, .53), (s * .86, .55), (s * .86, .69), (s * .67, .68)], .02), .9, 3.6, .04); c['det'].append(cyl(on(c, 'f', [(s * .755, .612)], -.018)[0], .042, .02, 'z', 'lampDrl', 24))
+        for s in (1, -1): c['recess']('z', rnd([(s * .64, .53), (s * .86, .55), (s * .86, .69), (s * .67, .68)], .02), 1.5, 4.6, .04); c['det'].append(cyl(on(c, 'f', [(s * .755, .612)], -.018)[0], .042, .02, 'z', 'lampDrl', 24))
         taillamp(c, [(.80, .80), (.98, .80), (.98, 1.12), (.80, 1.12)], [[(.825, .99), (.90, .99), (.90, 1.095), (.825, 1.095), (.825, .99)]], [[(.85, 1.02), (.88, 1.02), (.88, 1.07)]], [[(.83, .945), (.90, .945)]], [[(.83, .87), (.90, .87)]], zmax=-2.3)
         c['recess']('z', rnd([(-.17, .98), (.17, .98), (.17, 1.07), (-.17, 1.07)], .02), -3.6, -2.4, .03, 'black'); c['det'].append(rbox((0, 1.035, -2.665), (.26, .03, .03), .008, 'black'))
         c['det'] += [rbox((0, .52, -2.74), (1.72, .16, .17), .03, 'steelrim'), rbox((0, .604, -2.74), (1.30, .008, .13), .002, 'black')] + plate((0, .515, -2.832), -1) + plate(on(c, 'f', [(0, .60)], .016)[0], 1, -.02)
@@ -173,7 +177,7 @@ def pickup():
 
 # ================================================================= van
 def van():
-    S = suv(); S.update(name='van', height=2.5, zf=2.96, zr=-2.94, belt=1.26, beltslope=0, zc=1.55, axles=(1.95, -1.70), arch=.395, wheel=(.350, .235, .215), rimkind='steel', track=.86, tumble=.095, voxel=.028, privacy=False, gcurve=.04, kroof=.16, wscurve=.16,
+    S = suv(); S.update(name='van', dlotop=2.06, height=2.5, zf=2.96, zr=-2.94, belt=1.26, beltslope=0, zc=1.55, axles=(1.95, -1.70), arch=.395, wheel=(.350, .235, .215), rimkind='steel', track=.86, tumble=.095, voxel=.028, privacy=False, gcurve=.04, kroof=.16, wscurve=.16,
         top=[(3.0, .90), (2.9, 1.00), (2.7, 1.10), (2.4, 1.20), (2.1, 1.26), (1.5, 1.27), (-3.0, 1.27)], roof=[(2.75, .98), (2.38, 1.30), (1.75, 2.10), (1.45, 2.36), (.9, 2.46), (0, 2.49), (-2.5, 2.48), (-3.1, 2.45)], roofblur=.09, cabrear=(-2.90, .035),
         bottom=[(3.0, .36), (2.7, .25), (2.4, .23), (-2.4, .28), (-3.0, .36)], plan=[(3.0, .92), (2.5, .985), (2.0, 1.005), (1.0, 1.01), (-1.7, 1.01), (-3.0, .995)], gplan=[(2.3, .90), (1.6, .955), (1.0, .975), (-1.7, .98), (-3.0, .965)],
         section=[(.2, .07), (.34, .030), (.55, .012), (.80, .0), (1.05, .004), (1.2, .02), (1.35, .045)], nose=[(.25, .08), (.40, .0), (.62, .0), (.80, .045), (1.0, .14)], tail=[(.25, .05), (.45, .0), (1.4, .0)], nosecurve=(.36, 2.6), tailcurve=(.07, 4.0), kcorner=.09,

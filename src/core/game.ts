@@ -236,20 +236,22 @@ export class Game implements UiActions {
   private teardown(): void {
     const session = this.session ?? this.building;
     if (!session) return;
+    // Collect first: modules detach their own objects when they are disposed.
+    const roots = this.scene.children.filter((o) => o !== this.effects.root);
+    const meshes: THREE.Mesh[] = [];
+    for (const root of roots) root.traverse((o) => void ((o as THREE.Mesh).isMesh && meshes.push(o as THREE.Mesh)));
     session.dispose();
     this.session = this.building = null;
     this.environment.dispose();
     World.disposeWorld();
-    const keep = new Set<THREE.Object3D>([this.effects.root]);
-    for (const child of [...this.scene.children]) {
-      if (keep.has(child)) continue;
-      child.traverse((o) => {
-        const mesh = o as THREE.Mesh;
-        if (mesh.isMesh) mesh.geometry.dispose(); // re-uploaded on demand if a cache still holds it
-        if ((mesh as unknown as THREE.InstancedMesh).isInstancedMesh) (mesh as unknown as THREE.InstancedMesh).dispose();
-      });
-      this.scene.remove(child);
+    for (const mesh of meshes) {
+      mesh.geometry.dispose(); // re-uploaded on demand if a cache still holds it
+      if ((mesh as THREE.InstancedMesh).isInstancedMesh) (mesh as THREE.InstancedMesh).dispose();
+      for (const material of [mesh.material].flat()) {
+        for (const value of Object.values(material)) if ((value as THREE.CanvasTexture | null)?.isCanvasTexture) (value as THREE.CanvasTexture).dispose();
+      }
     }
+    for (const root of roots) this.scene.remove(root);
     this.scene.fog = null;
     this.m.audio.timeScale(1);
     this.m.audio.focus(0);

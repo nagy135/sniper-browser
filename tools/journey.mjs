@@ -1,0 +1,46 @@
+// Plays the first mission through the real interface with mouse and keyboard, no debug hooks.
+//   node tools/journey.mjs [base url]      Screenshots land in shots/j-*.png
+import { chromium } from 'playwright-core';
+import { takeSlot } from './slot.mjs';
+
+const base = process.argv[2] ?? 'http://localhost:5199';
+await takeSlot();
+const browser = await chromium.launch({ channel: 'chrome', args: ['--use-angle=metal', '--enable-gpu', '--mute-audio'] });
+const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+const problems = new Set();
+page.on('pageerror', (e) => problems.add(`error: ${e.message}`));
+page.on('console', (m) => { if (m.type() === 'error') problems.add(`console: ${m.text().slice(0, 200)}`); });
+page.on('requestfailed', (r) => problems.add(`request failed: ${r.url()}`));
+const screen = () => page.evaluate(() => document.querySelector('.cb')?.dataset.screen);
+const until = (name, ms = 45000) => page.waitForFunction((n) => document.querySelector('.cb')?.dataset.screen === n, name, { timeout: ms });
+const snap = (n) => page.screenshot({ path: `shots/j-${n}.png` });
+const step = (text) => console.log(`${(performance.now() / 1000).toFixed(1)}s ${text}`);
+try {
+  await page.goto(base);
+  await until('title'); step('title');
+  await page.keyboard.press('Enter');
+  await until('briefing'); await page.waitForTimeout(500); await snap('briefing'); step('briefing');
+  await page.keyboard.press('Enter');
+  await until('hud'); step('mission running');
+  await page.waitForTimeout(800); await snap('hip');
+  await page.keyboard.press('KeyC');
+  await page.mouse.move(800, 450);
+  await page.mouse.down({ button: 'right' });
+  await page.waitForTimeout(900);
+  await page.mouse.wheel(0, -400);
+  await page.keyboard.down('Shift');
+  await page.waitForTimeout(700); await snap('scope'); step(`scope, screen ${await screen()}`);
+  await page.mouse.down(); await page.waitForTimeout(60); await page.mouse.up();
+  await page.waitForTimeout(150); await snap('fired');
+  await page.keyboard.up('Shift'); await page.mouse.up({ button: 'right' });
+  step('fired');
+  await page.waitForTimeout(1500);
+  await page.keyboard.press('Tab'); await page.waitForTimeout(500); await snap('intel'); await page.keyboard.press('Tab');
+  await until('debrief', 45000); await page.waitForTimeout(1500); await snap('debrief'); step('debrief');
+  await page.keyboard.press('Enter');
+  await until('hud'); step('retry runs');
+} catch (e) {
+  step(`stopped on screen "${await screen()}": ${e.message.split('\n')[0]}`); await snap('stopped'); process.exitCode = 1;
+}
+console.log(problems.size ? [...problems].join('\n') : 'no errors');
+await browser.close();

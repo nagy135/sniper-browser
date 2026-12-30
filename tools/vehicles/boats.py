@@ -16,7 +16,6 @@ def hull(L, B, sheer, keel, stem=.9, flare=.35, transom=.86, t=.05, deckdrop=Non
             if inner: V = [(x, y + t * .6, z) for x, y, z in V]
             F = [(i * (nv + 1) + j, i * (nv + 1) + j + 1, (i + 1) * (nv + 1) + j + 1, (i + 1) * (nv + 1) + j) for i in range(nu) for j in range(nv)]
             if (s > 0) == inner: F = [f[::-1] for f in F]
-            F = [f[::-1] for f in F]
             q = raw(V, F, mats[0]); remat(q, lambda m, p, nn: None if inner else (mats[2] if p.y < stripe[0] else mats[1] if p.y < stripe[1] else None)); o.append(q)
         rail = [pt(i / nu, 1, s, t / 2) for i in range(nu + 1)]; o.append(tube([(x, y + .012, z) for x, y, z in rail], t * .62, 'teak' if mats[0] != 'wood' else 'wood', 8, t * .42)); o.append(tube([(x + s * (t * .55), y - .07, z) for x, y, z in rail], .022, 'rubber', 8))
     T = [pt(0, j / nv, 1) for j in range(nv + 1)]; T2 = [pt(0, j / nv, -1) for j in range(nv, -1, -1)]; poly = T + T2[:-1]; m = len(poly); V = [(x, y, z - .0) for x, y, z in poly] + [(x * .97, y, z + t) for x, y, z in poly]; o.append(raw(V, [tuple(range(m)), tuple(range(2 * m - 1, m - 1, -1))], mats[0]))
