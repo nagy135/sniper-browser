@@ -19,13 +19,25 @@ async function patched(img, list, w, h) {
   }
   return sharp(await sharp(base).composite(over).png().toBuffer());
 }
+/** Spread hair colour into the transparent area, otherwise mip maps give dark fringes. */
+function bleed(d, w, h) {
+  let lv = [{ w, h, c: Float32Array.from({ length: w * h * 4 }, (_, i) => { const a = d[(i & ~3) + 3] / 255; return (i & 3) === 3 ? a : d[i] * a; }) }];
+  while (lv.at(-1).w > 1 && lv.at(-1).h > 1) { const p = lv.at(-1), W = p.w >> 1, H = p.h >> 1, c = new Float32Array(W * H * 4); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) for (let k = 0; k < 4; k++) c[(y * W + x) * 4 + k] = p.c[(y * 2 * p.w + x * 2) * 4 + k] + p.c[(y * 2 * p.w + x * 2 + 1) * 4 + k] + p.c[((y * 2 + 1) * p.w + x * 2) * 4 + k] + p.c[((y * 2 + 1) * p.w + x * 2 + 1) * 4 + k]; lv.push({ w: W, h: H, c }); }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 4; if (d[i + 3] > 200) continue; for (let l = 0; l < lv.length; l++) { const L = lv[l], j = (Math.min(L.h - 1, y >> l) * L.w + Math.min(L.w - 1, x >> l)) * 4; if (L.c[j + 3] > 0.7) { for (let k = 0; k < 3; k++) d[i + k] = L.c[j + k] / L.c[j + 3]; break; } } }
+  return d;
+}
 async function texture(file, { size, alpha, quality, patches }) {
   const b = fs.readFileSync(file); const t = new TGALoader().parse(b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
+  if (alpha) bleed(t.data, t.width, t.height);
   let s = sharp(Buffer.from(t.data.buffer, t.data.byteOffset, t.data.byteLength), { raw: { width: t.width, height: t.height, channels: 4 } });
   if (!alpha) s = s.removeAlpha();
   if (patches) s = await patched(s, patches, t.width, t.height);
-  if (t.width > size) s = s.resize(size, Math.round(size * t.height / t.width), { kernel: 'lanczos3' });
-  return s.webp({ quality, alphaQuality: 90, effort: 5, smartSubsample: true }).toBuffer();
+  if (alpha && t.width > size) { // resize colour and alpha separately so transparent pixels do not darken the edges
+    const H = Math.round(size * t.height / t.width), raw = { width: t.width, height: t.height, channels: 4 }, buf = Buffer.from(t.data.buffer, t.data.byteOffset, t.data.byteLength);
+    const rgb = await sharp(buf, { raw }).removeAlpha().resize(size, H).raw().toBuffer(), a = await sharp(buf, { raw }).extractChannel(3).resize(size, H).raw().toBuffer();
+    s = sharp(rgb, { raw: { width: size, height: H, channels: 3 } }).joinChannel(a, { raw: { width: size, height: H, channels: 1 } });
+  } else if (t.width > size) s = s.resize(size, Math.round(size * t.height / t.width), { kernel: 'lanczos3' });
+  return s.webp({ quality, alphaQuality: 90, effort: 5, smartSubsample: true, exact: alpha }).toBuffer();
 }
 const roughness = (m) => /head/.test(m) ? 0.55 : /helmet/.test(m) ? 0.45 : /pistol/.test(m) ? 0.4 : /glasses/.test(m) ? 0.2 : /opacity/.test(m) ? 0.6 : 0.85;
 
@@ -80,7 +92,7 @@ async function build(key, rel) {
   for (const [mat, G] of groups) {
     const acc = (type, arr) => doc.createAccessor().setType(type).setArray(arr);
     const material = doc.createMaterial(mat).setRoughnessFactor(roughness(mat)).setMetallicFactor(0);
-    const alpha = /opacity|glasses/.test(mat); const size = Math.min(SIZE, /opacity|helmet|equip|pistol|tools|glasses/.test(mat) ? 512 : SIZE);
+    const alpha = /opacity|glasses/.test(mat); const size = Math.min(SIZE, /helmet|equip|pistol|tools|glasses/.test(mat) ? 512 : SIZE);
     const col = files.find((f) => f.startsWith(`${mat}_color`)) ?? files.find((f) => f.startsWith(`${mat}_opacity_color`)) ?? files.find((f) => f.startsWith(mat.replace(/_opacity$/, '')) && /color/.test(f));
     const nor = files.find((f) => f === `${mat}_normal.tga`);
     if (col) material.setBaseColorTexture(doc.createTexture(`${mat}_color`).setMimeType('image/webp').setImage(await texture(path.join(texDir, col), { size, alpha, quality: 84, patches: selection.patches[mat] }))); else missing.push(`${mat} colour`);

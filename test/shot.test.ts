@@ -1,0 +1,69 @@
+import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
+import { Ballistics, LOAD } from '../src/core/ballistics';
+import { CollisionWorld } from '../src/core/collision';
+import { Shot } from '../src/core/shot';
+import type { ActorHit, ActorSystem } from '../src/core/types';
+
+const ballistics = new Ballistics(LOAD, { temperatureC: 15, pressureHpa: 1013, humidity: 0.4 });
+const still = (_p: THREE.Vector3, _t: number, out: THREE.Vector3) => out.set(0, 0, 0);
+
+const slab = (z: number, breakable: boolean, y = 0): THREE.Mesh => {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(6, 6, 0.02), new THREE.MeshBasicMaterial());
+  m.position.set(0, y, z);
+  m.userData = { breakable, surface: breakable ? 'glass' : 'concrete' };
+  m.updateMatrixWorld(true);
+  return m;
+};
+/** A sphere-shaped person of 0.3 m radius */
+const person = (position: THREE.Vector3): ActorSystem => ({
+  raycast(from: THREE.Vector3, to: THREE.Vector3): ActorHit | null {
+    const p = new THREE.Line3(from, to).closestPointToPoint(position, true, new THREE.Vector3());
+    return p.distanceTo(position) < 0.3 ? { actorId: 't', role: 'target', zone: 'chest', point: p, normal: new THREE.Vector3(0, 0, 1), distance: p.distanceTo(from) } : null;
+  },
+}) as unknown as ActorSystem;
+const nobody = { raycast: () => null } as unknown as ActorSystem;
+const forward = new THREE.Vector3(0, 0, -1);
+const make = (world: CollisionWorld, actors: ActorSystem, direction = forward) => new Shot(new THREE.Vector3(), direction, direction, ballistics, world, actors, still, 0, 1);
+const fly = (s: Shot, dt: number, each?: (time: number) => void) => {
+  for (let t = 0; t < 5 && !s.update(dt); t += dt) each?.(t + dt);
+  return s.hit!;
+};
+const world = (...m: THREE.Mesh[]) => {
+  const w = new CollisionWorld();
+  m.forEach((x) => w.addStatic(x));
+  return w;
+};
+
+describe('shot', () => {
+  it('passes glass but not the wall right behind it', () => {
+    const s = make(world(slab(-20.5, true), slab(-21, false)), nobody);
+    expect(fly(s, 1 / 60)).toMatchObject({ kind: 'world' });
+    expect(s.glassBroken).toHaveLength(1);
+  });
+  it('breaks the pane in front of a person', () => {
+    const s = make(world(slab(-50, true)), person(new THREE.Vector3(0, 0, -50.6)));
+    expect(fly(s, 1 / 60)).toMatchObject({ kind: 'actor' });
+    expect(s.glassBroken).toHaveLength(1);
+  });
+  it('flies exactly as predicted through two panes even when the caller drains the pane list', () => {
+    const w = world(slab(-60, true), slab(-90, true), slab(-300, false));
+    const predicted = make(w, nobody).predict({ id: 'none', velocity: new THREE.Vector3() });
+    const live = make(w, nobody);
+    const hit = fly(live, 1 / 60, () => (live.glassBroken.length = 0));
+    if (predicted.kind !== 'world' || hit.kind !== 'world') throw new Error('expected wall hits');
+    expect(hit.world.point.distanceTo(predicted.world.point)).toBeLessThan(1e-6);
+  });
+  it('hits a running target that it was predicted to hit, at any frame rate', () => {
+    const velocity = new THREE.Vector3(4.6, 0, 0);
+    const start = new THREE.Vector3(-1.95, -0.7, -300);
+    const time = ballistics.solve(300, 0, 0, 100).time;
+    const aim = start.clone().addScaledVector(velocity, time).add(new THREE.Vector3(0, 0.7, 0)).normalize();
+    expect(make(world(), person(start), aim).predict({ id: 't', velocity }).kind).toBe('actor');
+    for (const dt of [1 / 120, 1 / 60]) {
+      const at = start.clone();
+      const s = make(world(), person(at), aim);
+      expect(fly(s, dt, () => at.addScaledVector(velocity, dt)).kind).toBe('actor');
+    }
+  });
+});

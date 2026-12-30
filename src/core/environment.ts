@@ -11,6 +11,7 @@ export interface SkySource {
   setRotation(deg: number): void;
   setHorizon(color: THREE.Color, amount: number): void;
   setIntensity(v: number): void;
+  dispose(): void;
 }
 
 const SHADOW: Record<Quality, { focus: number; scene: number }> = {
@@ -150,7 +151,7 @@ export class Environment {
   }
 
   dispose(): void {
-    if (this.sky) this.scene.remove(this.sky.dome);
+    this.sky?.dispose();
     this.sky = null;
     this.scene.remove(this.focusLight, this.focusLight.target, this.sceneLight, this.sceneLight.target);
     this.environmentTarget?.dispose();

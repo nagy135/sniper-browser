@@ -4,7 +4,7 @@ import type { CollisionWorld } from './collision';
 import type { ActorHit, ActorSystem, WorldHit } from './types';
 
 export const STEP = 1 / 480;
-const MAX_FLIGHT = 6;
+const MAX_FLIGHT = 4;
 
 export type ShotHit = { kind: 'actor'; actor: ActorHit; time: number; speed: number } | { kind: 'world'; world: WorldHit; time: number; speed: number } | { kind: 'lost'; time: number; speed: number };
 
@@ -20,6 +20,7 @@ export class Shot {
   private readonly shiftedA = new THREE.Vector3();
   private readonly shiftedB = new THREE.Vector3();
   private readonly passed = new Set<THREE.Object3D>();
+  private panes = 0;
 
   constructor(
     origin: THREE.Vector3, direction: THREE.Vector3, sightLine: THREE.Vector3, private readonly ballistics: Ballistics,
@@ -35,42 +36,46 @@ export class Shot {
     const b = this.bullet;
     this.previous.copy(b.position);
     this.ballistics.step(b, STEP, this.wind, this.clock + b.time);
-    const world = this.solid(this.previous, b.position);
-    const end = world && !world.breakable ? world.point : b.position;
-    let actor: ActorHit | null = null;
-    if (lead) {
-      // Prediction: move the segment into the target's frame, everyone else is tested where they stand.
-      this.shiftedA.copy(this.previous).addScaledVector(lead.velocity, -b.time);
-      this.shiftedB.copy(end).addScaledVector(lead.velocity, -b.time);
-      const t = this.actors.raycast(this.shiftedA, this.shiftedB);
-      actor = t && t.actorId === lead.id ? t : null;
-      if (!actor) {
-        const o = this.actors.raycast(this.previous, end);
-        if (o && o.actorId !== lead.id) actor = o;
+    const from = this.previous.clone();
+    const end = b.position.clone();
+    // Walk everything on this short segment in the order the bullet meets it.
+    for (let guard = 0; guard < 8; guard++) {
+      const world = this.solid(from, end);
+      const actor = this.person(from, world ? world.point : end, lead);
+      const speed = b.velocity.length();
+      if (actor) {
+        this.hit = { kind: 'actor', actor, time: b.time, speed };
+        if (!lead) b.position.copy(actor.point);
+        return true;
       }
-    } else actor = this.actors.raycast(this.previous, end);
-    const speed = b.velocity.length();
-    if (actor) {
-      this.hit = { kind: 'actor', actor, time: b.time, speed };
-      if (!lead) b.position.copy(actor.point);
-      return true;
-    }
-    if (world) {
-      if (world.breakable) {
-        this.passed.add(world.object);
-        this.glassBroken.push(world);
-        this.deflect();
-        return false;
+      if (!world) break;
+      if (!world.breakable) {
+        this.hit = { kind: 'world', world, time: b.time, speed };
+        b.position.copy(world.point);
+        return true;
       }
-      this.hit = { kind: 'world', world, time: b.time, speed };
-      b.position.copy(world.point);
-      return true;
+      this.passed.add(world.object);
+      this.panes++;
+      this.glassBroken.push(world);
+      this.deflect();
+      from.copy(world.point);
     }
     if (b.time > MAX_FLIGHT || b.position.y < -400) {
-      this.hit = { kind: 'lost', time: b.time, speed };
+      this.hit = { kind: 'lost', time: b.time, speed: b.velocity.length() };
       return true;
     }
     return false;
+  }
+
+  private person(from: THREE.Vector3, to: THREE.Vector3, lead: { id: string; velocity: THREE.Vector3 } | null): ActorHit | null {
+    if (!lead) return this.actors.raycast(from, to);
+    // Prediction: move the segment into the target's frame, everyone else is tested where they stand.
+    this.shiftedA.copy(from).addScaledVector(lead.velocity, -this.bullet.time);
+    this.shiftedB.copy(to).addScaledVector(lead.velocity, -this.bullet.time);
+    const t = this.actors.raycast(this.shiftedA, this.shiftedB);
+    if (t?.actorId === lead.id) return t;
+    const other = this.actors.raycast(from, to);
+    return other && other.actorId !== lead.id ? other : null;
   }
 
   private solid(a: THREE.Vector3, b: THREE.Vector3): WorldHit | null {
@@ -85,7 +90,7 @@ export class Shot {
   private deflect(): void {
     const v = this.bullet.velocity;
     const speed = v.length();
-    const n = this.glassBroken.length;
+    const n = this.panes;
     const r = (k: number) => {
       const s = Math.sin((this.seed + 1) * 91.7 + n * 13.1 + k * 7.7) * 43758.5453;
       return (s - Math.floor(s)) * 2 - 1;

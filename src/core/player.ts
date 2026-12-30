@@ -10,6 +10,7 @@ const SPEED: Record<Stance, number> = { stand: 1.9, crouch: 1.15, prone: 0.5 };
 const SWAY: Record<Stance, number> = { stand: 2.3, crouch: 1.05, prone: 0.42 };
 const DIFFICULTY_SWAY: Record<Difficulty, number> = { recruit: 0.6, marksman: 1, ghost: 1.35 };
 const HOLD_SECONDS = 7.5;
+const SPOTTER_MAGNIFICATION = 7;
 
 export interface PlayerWorld {
   ground(x: number, z: number, y: number): number;
@@ -34,7 +35,8 @@ export class Player {
   private clock = 0;
   private zoomGoal = 6;
   private breathWasIn = false;
-  private crouchHeld = false;
+  /** Stance to return to when hold-to-crouch is released */
+  private beforeCrouch: Stance | null = null;
   /** Fraction of screen height the eyepiece image keeps when changing between hip FOV and scope */
   baseFov = 60;
   difficulty: Difficulty = 'marksman';
@@ -97,6 +99,10 @@ export class Player {
     this.state.heartRate = Math.min(155, this.state.heartRate + amount);
   }
 
+  get spotterFov(): number {
+    return 2 * Math.atan(Math.tan((this.baseFov * DEG) / 2) / SPOTTER_MAGNIFICATION);
+  }
+
   get aimYaw(): number {
     return this.state.yaw + this.state.sway.x + this.recoil.yaw;
   }
@@ -114,13 +120,14 @@ export class Player {
     if (controllable) {
       if (settings.toggleCrouch) {
         if (i.hit('KeyC')) this.setStance(s.stance === 'crouch' ? 'stand' : 'crouch');
-      } else if (i.held('KeyC')) {
-        this.crouchHeld = true;
+      } else if (i.hit('KeyC') && s.stance !== 'crouch') {
+        this.beforeCrouch = s.stance;
         this.setStance('crouch');
-      } else if (this.crouchHeld) {
-        this.crouchHeld = false;
-        this.setStance('stand');
+      } else if (this.beforeCrouch && !i.held('KeyC')) {
+        this.setStance(this.beforeCrouch);
+        this.beforeCrouch = null;
       }
+      if (i.hit('KeyZ', 'KeyX', 'Space')) this.beforeCrouch = null;
       if (i.hit('KeyZ', 'KeyX')) this.setStance(s.stance === 'prone' ? 'crouch' : 'prone');
       if (i.hit('Space')) this.setStance(s.stance === 'prone' ? 'crouch' : 'stand');
       if (i.hit('KeyB')) {
@@ -142,7 +149,7 @@ export class Player {
     s.aimBlend = clamp(s.aimBlend + (wantAim ? dt : -dt) * aimSpeed, 0, 1);
 
     /* zoom */
-    if (controllable && s.aimBlend > 0.4) {
+    if (controllable && s.aimBlend > 0.4 && !s.usingSpotter) {
       const steps = -i.wheel + (i.hit('Equal', 'NumpadAdd') ? 1 : 0) - (i.hit('Minus', 'NumpadSubtract') ? 1 : 0);
       if (steps) {
         this.zoomGoal = clamp(this.zoomGoal * Math.pow(1.13, clamp(steps, -3, 3)), this.config.minMagnification, this.config.maxMagnification);
@@ -155,7 +162,7 @@ export class Player {
     /* look */
     if (controllable) {
       const scoped = s.aimBlend > 0.5;
-      const scale = scoped ? (s.scopedFov / (this.baseFov * DEG)) * settings.scopedSensitivity * 1.25 : 1;
+      const scale = scoped ? ((s.usingSpotter ? this.spotterFov : s.scopedFov) / (this.baseFov * DEG)) * settings.scopedSensitivity * 1.25 : 1;
       const k = 0.0021 * settings.sensitivity * scale;
       s.yaw -= i.dx * k;
       s.pitch = clamp(s.pitch - i.dy * k * (settings.invertY ? -1 : 1), -1.35, 1.35);

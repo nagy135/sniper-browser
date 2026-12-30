@@ -31,6 +31,9 @@ export class Game implements UiActions {
   readonly settings: Settings = loadSettings();
   readonly progress: Progress = loadProgress();
   session: Session | null = null;
+  private building: Session | null = null;
+  private killCamShown = false;
+  private intel: Element | null = null;
   mode: Mode = 'menu';
   fps = 60;
   /** Automation: overrides the camera after the session has updated it */
@@ -153,7 +156,6 @@ export class Game implements UiActions {
     this.pipeline.motionBlur = s.motionBlur;
     this.pipeline.filmGrain = s.filmGrain;
     this.m.audio.setVolumes({ master: s.masterVolume, effects: s.effectsVolume, ambience: s.ambienceVolume, radio: s.radioVolume });
-    if (this.session) this.session.player.difficulty = s.difficulty;
     this.m.ui.setSettings(s);
   }
 
@@ -172,6 +174,7 @@ export class Game implements UiActions {
       scene: this.scene, camera: this.camera, renderer: this.pipeline.renderer, environment: this.environment, effects: this.effects, audio, ui, weapon,
       input: this.input, settings: this.settings, createActors: (hasFlag) => this.m.createActors(hasFlag, Math.min(8, this.pipeline.renderer.capabilities.getMaxAnisotropy())), onEnd: (r) => this.finish(r),
     });
+    this.building = session;
     try {
       const [sky] = await Promise.all([World.loadSky(mission.env.hdri as World.SkyKey), weapon?.load()]);
       if (token !== this.loadToken) return session.dispose();
@@ -186,14 +189,15 @@ export class Game implements UiActions {
       await session.build((f, label) => token === this.loadToken && ui.loading(0.12 + f * 0.82, label));
       if (token !== this.loadToken) return session.dispose();
       this.session = session;
+      this.building = null;
       this.pipeline.resize();
       // A few hidden frames settle shaders, LODs and shadows before the first visible one.
       ui.loading(0.97, 'Settling in');
       await this.warmUp(session);
+      if (token !== this.loadToken) return;
       ui.loading(1, 'Ready');
     } catch (error) {
       console.error(error);
-      session.dispose();
       if (token === this.loadToken) {
         ui.toast('The mission could not be loaded. Check your connection and try again.', 'bad');
         this.quitToMenu();
@@ -231,9 +235,10 @@ export class Game implements UiActions {
   private warmLens: { distance: number; range: number; bokeh: number } | null = null;
 
   private teardown(): void {
-    if (!this.session) return;
-    this.session.dispose();
-    this.session = null;
+    const session = this.session ?? this.building;
+    if (!session) return;
+    session.dispose();
+    this.session = this.building = null;
     this.environment.dispose();
     World.disposeWorld();
     const keep = new Set<THREE.Object3D>([this.effects.root]);
@@ -292,7 +297,9 @@ export class Game implements UiActions {
   step(dt: number, draw: boolean): void {
     const s = this.session!;
     const { audio, ui, weapon } = this.m;
-    s.update(dt, this.mode === 'play');
+    // The briefing overlay (Tab) takes the hands off the rifle.
+    this.intel ??= document.querySelector('.cb');
+    s.update(dt, this.mode === 'play' && !this.intel?.classList.contains('intel-open'));
     const p = s.player.state;
     const kill = s.inKillCam;
     const scaled = dt * s.timeScale;
@@ -317,7 +324,12 @@ export class Game implements UiActions {
     if (kill && s.killCam) {
       const shots = s.killCamInfo();
       ui.killCam(shots);
+      this.killCamShown = true;
     } else if (this.mode === 'play') ui.hud(s.hud(this.fps));
+    if (!kill && this.killCamShown) {
+      ui.killCam(null);
+      this.killCamShown = false;
+    }
     if (!draw) return;
     this.pipeline.optics.capture = p.aimBlend < 0.35 && !kill && !this.freeCamera;
     const overlay = kill || this.freeCamera ? null : s.optical ? (p.usingSpotter ? this.m.spotter : this.m.scope) : null;

@@ -6,7 +6,7 @@
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { add, buf, convolve, decay, fade, filt, impulse, loopify, mul, normalize, peakOf, resample, saturate, SR, sweep } from '../../src/audio/dsp.ts';
+import { add, buf, convolve, cyc, fade, filt, impulse, loopify, mul, normalize, peakOf, resample, saturate, SR, sweep } from '../../src/audio/dsp.ts';
 import { chest, SYNTH, synth } from '../../src/audio/synth.ts';
 
 const root = new URL('../../', import.meta.url).pathname, SRC = `${root}.cache/audio/src/`, WAV = `${root}.cache/audio/wav/`, OUT = `${root}public/assets/audio/`;
@@ -38,7 +38,12 @@ const syn = (id, v = 0) => synth(id, v).channels;
 const layer = (seconds, ...ls) => { const ch = Math.max(...ls.map(([c]) => c.length)); return Array.from({ length: ch }, (_, k) => { const y = buf(seconds); for (const [c, at = 0, g = 1] of ls) add(y, c[k] ?? c[0], at, g); return fade(y, 0, Math.min(0.1, seconds * 0.2)); }); };
 const map = (c, f) => c.map((x, i) => f(x, i));
 const loop = (c, x) => map(c, (y) => loopify(y, x));
-const wrapMix = (a, b, g) => map(a, (x, i) => { const y = x.slice(), s = b[i] ?? b[0]; for (let k = 0; k < y.length; k++) y[k] += s[k % s.length] * g; return y; });
+/** Mix periodic `b` under periodic `a`; if the lengths differ, `b` gets its own crossfade so the result stays periodic */
+const wrapMix = (a, b, g) => map(a, (x, i) => {
+  let s = b[i] ?? b[0];
+  if (s.length !== x.length) { const f = SR, long = new Float32Array(x.length + f); for (let k = 0; k < long.length; k++) long[k] = s[k % s.length]; s = loopify(long, 1); }
+  const y = x.slice(); for (let k = 0; k < y.length; k++) y[k] += s[k] * g; return y;
+});
 const level = (c, rmsDb) => { let e = 0; for (const x of c) for (const s of x) e += s * s; const r = Math.sqrt(e / c.length / c[0].length); return map(c, (x) => mul(x, 10 ** (rmsDb / 20) / r)); };
 /** Even out slow level changes of a field recording before looping */
 const steady = (c, tau = 1.2, amount = 0.6) => { const m = mono(c), n = Math.round(0.05 * SR), env = []; for (let i = 0; i < m.length; i += n) { let e = 0; for (let j = i; j < Math.min(m.length, i + n); j++) e += m[j] ** 2; env.push(Math.sqrt(e / n) + 1e-6); } const w = Math.round(tau / 0.05), sm = env.map((_, i) => { const s = env.slice(Math.max(0, i - w), i + w + 1); return s.reduce((a, b) => a + b) / s.length; }), avg = sm.reduce((a, b) => a + b) / sm.length; return map(c, (x) => { const y = x.slice(); for (let i = 0; i < y.length; i++) { const p = i / n, j = Math.min(sm.length - 1, Math.floor(p)), k = Math.min(sm.length - 1, j + 1), s = sm[j] + (sm[k] - sm[j]) * (p - j); y[i] *= (avg / s) ** amount; } return y; }); };
@@ -52,16 +57,16 @@ function rifle(v) {
   return normalize(map([0, 1], (_, c) => {
     const y = buf(1.05);
     add(y, n[0][c], 0, 1); add(y, n[1][c], 0, 0.55); add(y, mul(n[2][c].slice(0, 0.5 * SR), (t) => Math.exp(-t / 0.1)), 0.0003, 0.6);
-    add(y, chest(v), 0.0014, 0.62);
-    add(y, syn('shot-body', v)[c], 0, 0.22);
+    add(y, mul(chest(v), (t) => Math.exp(-t / 0.11)), 0.0014, 0.44);
+    add(y, filt(syn('shot-body', v)[c], 'hp', 160), 0, 0.3);
     // the range's own reflections fade out, the mission's environment tail takes over
-    mul(y, (t) => (t < 0.09 ? 1 : 0.32 + 0.68 * Math.exp(-(t - 0.09) / 0.05)) * Math.exp(-t / 0.42));
-    return fade(filt(saturate(y, 1.9), 'hp', 26), 0, 0.35);
+    mul(y, (t) => (t < 0.05 ? 1 : 0.3 + 0.7 * Math.exp(-(t - 0.05) / 0.03)) * Math.exp(-t / 0.36));
+    return fade(filt(filt(filt(saturate(y, 1.7), 'highshelf', 2600, 0.7, 4.5), 'peak', 900, 0.7, 2), 'hp', 34, 0.8), 0, 0.35);
   }), 0.92);
 }
 function tail(space) {
-  const src = map(rifle(0), (x) => fade(x.slice(0, 0.2 * SR), 0, 0.12)), ir = impulse(space, true), field = onset(rec(`${T}W_24P.wav`, { at: 0.7, len: 4, hp: 45 }), 0.001, 0.1);
-  const wet = normalize(map(src, (x, c) => filt(convolve(x, ir[c]).slice(0, ir[c].length), 'hp', 34)), 1);
+  const src = map(rifle(0), (x) => fade(filt(x, 'hp', 60).slice(0, 0.07 * SR), 0, 0.045)), ir = impulse(space, true), field = onset(rec(`${T}W_24P.wav`, { at: 0.7, len: 4, hp: 45 }), 0.001, 0.1);
+  const wet = normalize(map(src, (x, c) => filt(filt(convolve(x, ir[c]).slice(0, ir[c].length), 'lowshelf', 180, 0.7, -5), 'hp', 45)), 1);
   if (space !== 'indoor') { // recorded woodland decay behind the synthetic echoes
     const amount = { open: 1.3, valley: 0.9, urban: 0.55 }[space];
     map(normalize(field, 1), (x, c) => { mul(x, (t) => (t < 0.05 ? 0 : Math.min(1, (t - 0.05) / 0.05)) * Math.exp(-t / 1.6)); add(wet[c], fade(sweep(x, 'lp', (t) => 900 + 9000 * Math.exp(-t / 0.35)), 0, 1), 0, amount); });
@@ -72,8 +77,8 @@ const TIK = { hp: 90 };
 const R = {
   'shot-body': [() => rifle(0), () => rifle(1)],
   'tail-open': [() => tail('open')], 'tail-urban': [() => tail('urban')], 'tail-valley': [() => tail('valley')], 'tail-indoor': [() => tail('indoor')],
-  'bolt-open': [2.09, 0.36].map((at, v) => () => layer(0.62, [hit(`${T}W_6.wav`, { len: 1, at: 0.2, ...TIK, cut: 0.16 }), 0, 0.42], [hit(`${T}W_9.wav`, { at: at - 0.05, len: 0.5, ...TIK, cut: 0.42 }), 0.13, 1], [syn('bolt-open', v), 0.02, 0.1])),
-  'bolt-close': [0.53, 2.46].map((at, v) => () => layer(0.55, [hit(`${T}W_12.wav`, { at: at - 0.05, len: 0.6, ...TIK, cut: 0.52 }), 0, 1], [syn('bolt-close', v), 0, 0.1])),
+  'bolt-open': [2.09, 0.36].map((at, v) => () => layer(0.62, [hit(`${T}W_6.wav`, { len: 1, at: 0.2, ...TIK, cut: 0.16 }), 0, 0.42], [hit(`${T}W_9.wav`, { at: at - 0.05, len: 0.5, ...TIK, cut: 0.42 }), 0.13, 1], [syn('bolt-open', v), 0.02, 0.03])),
+  'bolt-close': [0.53, 2.46].map((at, v) => () => layer(0.55, [hit(`${T}W_12.wav`, { at: at - 0.05, len: 0.6, ...TIK, cut: 0.52 }), 0, 1], [syn('bolt-close', v), 0, 0.03])),
   'bolt-cycle': [['W_16', 0.3], ['W_15', 0.36]].map(([f, at]) => () => layer(1.25, [hit(`${T}${f}.wav`, { at, len: 1.3, ...TIK, cut: 1.22 }), 0, 1])),
   'mag-in': [() => layer(0.7, [hit(`${T}W_4.wav`, { at: 0.9, len: 0.8, ...TIK, cut: 0.65 }), 0, 1])],
   'mag-out': [() => layer(0.7, [hit(`${T}W_5.wav`, { at: 1, len: 0.8, ...TIK, cut: 0.6 }), 0, 1], [hit(`${T}W_3.wav`, { at: 0.85, len: 0.8, ...TIK, cut: 0.6 }), 0.09, 0.6])],
@@ -81,11 +86,11 @@ const R = {
   'turret-click': [1.55, 1.7, 1.62].map((rate, v) => () => layer(0.09, [hit(`${T}W_18.wav`, { at: 0.38, len: 0.12, rate, hp: 500, cut: 0.08 }), 0, 0.8], [syn('turret-click', v), 0.001, 0.45])),
   'shot-suppressed': [0, 1].map((v) => () => { const r = hit(`${T}T_15.wav`, { at: 0, len: 2.5, hp: 45, mono: false, th: 0.3 }); return layer(0.75, [map(normalize(r, 1), (x) => mul(x.slice(0, 0.7 * SR), (t) => Math.exp(-t / (0.14 + v * 0.02)))), 0, 0.8], [syn('shot-suppressed', v), 0, 0.75]); }),
   heartbeat: [() => layer(0.62, [map(hit('heart/heartbeat_slow_0.wav', { len: 0.62, lp: 420 }), (x) => normalize([x], 1)[0]), 0, 0.7], [syn('heartbeat'), 0, 0.5])],
-  'breath-gasp': [() => { const b = normalize(rec('tired/breathing_tired.wav', { hp: 260, lp: 9000, af: 'afftdn=nr=18:nf=-38' }), 1); return layer(2.9, [[fade(mono(b).slice(0.08 * SR), 0.03, 0.5)], 0, 1], [syn('breath-gasp'), 0.1, 0.2]); }],
+  'breath-gasp': [() => { const b = normalize(rec('tired/breathing_tired.wav', { hp: 380, lp: 9000, af: 'highpass=f=320,highpass=f=320,afftdn=nr=20:nf=-36' }), 1); return layer(2.9, [[fade(mono(b).slice(0.08 * SR), 0.03, 0.5)], 0, 1], [syn('breath-gasp'), 0.05, 0.4]); }],
   'glass-break': [1, 3, 4].map((n, v) => () => layer(1.5, [hit(`breakfall/x/bfh1_glass_breaking_0${n}.ogg`, { mono: false }), 0, 0.9], [syn('glass-break', v % 2), 0.01, 0.3], [hit(`breakfall/x/bfh1_glass_falling_0${(v % 4) + 1}.ogg`, { mono: false }), 0.32, 0.35])),
   'body-fall': [6, 1].map((n, v) => () => layer(1.15, [syn('body-fall', v), 0, 0.8], [hit(`breakfall/x/bfh1_hit_0${n}.ogg`, { lp: 1100 }), 0.4, 0.45])),
   thunder: [
-    () => layer(10, [map(rec('rainthunder/r.ogg', { at: 36.7, len: 7.7, hp: 28, lp: 6000 }), (x) => fade(normalize([x], 1)[0], 0.01, 3.5)), 0, 0.9], [syn('thunder', 1), 0.1, 0.45]),
+    () => layer(10, [map(rec('rainthunder/r.ogg', { at: 36.7, len: 7.7, hp: 28, lp: 6000 }), (x) => fade(mul(normalize([x], 1)[0], (t) => 0.25 + 0.75 * Math.exp(-t / 2.2)), 0.01, 3.5)), 0, 0.9], [syn('thunder', 1), 0.1, 0.45]),
     () => layer(9.5, [map(rec('rainthunder/r.ogg', { at: 37.5, len: 8, rate: 0.82, hp: 26, lp: 700 }), (x) => fade(normalize([x], 1)[0], 0.25, 3.5)), 0.2, 0.7], [syn('thunder', 2), 0, 0.7]),
     () => layer(9, [map(rec('sfx100v2/x/sfx100v2_thunder_01.ogg', { at: 0.6, hp: 28 }), (x) => fade(normalize([x], 1)[0], 0.01, 1.5)), 0, 0.7], [syn('thunder', 0), 0, 0.6]),
   ],
@@ -109,7 +114,7 @@ const R = {
   'accent-splash': [1, 2].map((n) => () => hit(`sfx100/x/splash_0${n}.ogg`, { lp: 3500 })),
   /* beds */
   'bed-wind': [() => { const a = level(steady(rec('arwen/a.flac', { at: 4, len: 24, hp: 70 }), 2, 0.4), -20), b = level(rec('parkwind/w.wav', { at: 2, len: 24, hp: 60 }), -26); return wrapMix(loop(map(a, (x, i) => add(x, b[i])), 3), syn('bed-wind'), 0.35); }],
-  'bed-rain': [() => wrapMix(loop(level(steady(rec('rainthunder/r.ogg', { at: 1, len: 19, hp: 160 })), -20), 2.5), level(syn('bed-rain'), -20), 0.6)],
+  'bed-rain': [() => wrapMix(loop(level(steady(rec('rainthunder/r.ogg', { at: 1, len: 19, hp: 160 })), -20), 2.5), level(map(syn('bed-rain'), (x) => filt(x, 'highshelf', 4500, 0.7, -5)), -20), 0.6)],
   'bed-birds': [() => loop(level(rec('parkbirds/b.wav', { at: 8, len: 28, hp: 420 }), -22), 3)],
   'bed-crickets': [() => wrapMix(loop(level(rec('crickets/crickets_1.mp3', { at: 0.1, len: 11.2, hp: 1500 }), -22), 0.6), level(syn('bed-crickets'), -28), 1)],
   'bed-city': [() => wrapMix(loop(level(steady(rec('road/gatve_Varniu_2.ogg', { at: 35, len: 22, hp: 45, lp: 2200 }), 1.5, 0.8), -20), 3), level(syn('bed-city'), -26), 1)],
@@ -117,7 +122,7 @@ const R = {
   'bed-water': [() => loop(level(steady(rec('vistula/VistulaShort_0.mp3', { at: 0.5, len: 18, hp: 90 }), 1.5, 0.5), -20), 3)],
   'bed-industrial': [() => wrapMix(loop(level(rec('sfx100v2/x/sfx100v2_loop_machine_02.ogg', { len: 10.6 }), -23), 1.2), level(syn('bed-industrial'), -21), 1)],
   /* machines */
-  'loop-generator': [() => wrapMix(loop(level(rec('generator/loop_generator_1.mp3', { at: 0.1, len: 5.2, hp: 35 }), -16), 0.4), level(syn('loop-generator'), -20), 1).slice(0, 1)],
+  'loop-generator': [() => wrapMix(loop(level(rec('generator/loop_generator_1.mp3', { at: 0.1, len: 5.2, hp: 35 }), -16), 0.4), level(map(syn('loop-generator'), (x) => filt(x, 'highshelf', 350, 0.7, 7)), -16), 1).slice(0, 1)],
   'loop-helicopter': [() => wrapMix(loop([mono(level(steady(rec('heliwux/heli_0.ogg', { at: 14.2, len: 7.4, hp: 32 }), 0.8, 0.9), -17))], 1), level(syn('loop-helicopter'), -26), 1)],
   'loop-machinery': [() => wrapMix(loop([mono(level(rec('steamboat/steamboat_engine.wav', { at: 0.1, len: 6.9, hp: 40, lp: 6000 }), -20))], 0.8), level(syn('loop-machinery'), -21), 1)],
   'loop-boat': [() => wrapMix(syn('loop-boat'), loop(level(rec('vistula/VistulaShort_0.mp3', { at: 1, len: 7, hp: 200 }), -26), 1).map((x) => x.slice(0, 6 * SR)), 0)],
@@ -142,12 +147,13 @@ for (const id of ids) {
   makers.forEach((make, v) => {
     let c;
     try { c = make(); } catch (e) { notes.push(`${id}/${v}: ${e.message}`); if (!SYNTH[id]) return; c = syn(id, v); }
-    c = map(c, (x) => filt(x, 'hp', 22)); // no DC
+    c = map(c, (x) => (isLoop ? cyc(x, (y) => filt(y, 'hp', 22)) : filt(x, 'hp', 22))); // no DC, and loops stay periodic
     if (!isLoop) c = map(c, (x) => fade(x, 0, 0.015));
     normalize(c, isLoop ? 0.8 : id === 'shot-body' ? 0.95 : 0.89);
     const secs = c[0].length / SR, wav = id === 'shot-body' || (secs < 0.8 && !isLoop), name = `${id}${makers.length > 1 ? `-${v + 1}` : ''}`;
     if (isLoop) { // wrap-around padding hides codec delay and the loop seam
-      if (R[id]) c = level(c, -20).map((x) => x); const p = peakOf(...c); if (p > 0.9) c.forEach((x) => mul(x, 0.9 / p));
+      if (R[id]) c = level(c, -20);
+      const p = peakOf(...c); if (p > 0.9) c.forEach((x) => mul(x, 0.9 / p));
       loopLen = secs; const pad = Math.round(LOOP_PAD * SR);
       c = map(c, (x) => { const y = new Float32Array(x.length + pad * 2); for (let i = 0; i < y.length; i++) y[i] = x[(((i - pad) % x.length) + x.length) % x.length]; return y; });
     }

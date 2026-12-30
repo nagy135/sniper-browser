@@ -4,7 +4,7 @@
  * Solid meshes: meshoptimizer edge collapse. Leaves: whole leaf cards are dropped at random and the rest is enlarged, which keeps the silhouette and density.
  * node tools/world/models.mjs [id ...] [--force]
  */
-import { Document, NodeIO } from '@gltf-transform/core';
+import { Document, NodeIO, Logger } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, EXTTextureWebP } from '@gltf-transform/extensions';
 import { meshopt, prune, dedup } from '@gltf-transform/functions';
 import { MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
@@ -58,7 +58,7 @@ function thin(g, order, tris, maxScale = 2.6) {
   return o;
 }
 async function convert(m) {
-  seed = 1234; const dir = `${SRC}/${m.id}`, src = await io.read(`${dir}/${m.id}.gltf`), doc = new Document(); doc.createExtension(EXTTextureWebP).setRequired(true); const buffer = doc.createBuffer(), scene = doc.createScene();
+  seed = 1234; const dir = `${SRC}/${m.id}`, src = await io.read(`${dir}/${m.id}.gltf`), doc = new Document(); doc.setLogger(new Logger(Logger.Verbosity.ERROR)); doc.createExtension(EXTTextureWebP).setRequired(true); const buffer = doc.createBuffer(), scene = doc.createScene();
   const alphas = existsSync(`${dir}/alpha`) ? readdirSync(`${dir}/alpha`).filter((f) => !f.endsWith('.part')) : [];
   const mats = new Map();
   for (const mat of src.getRoot().listMaterials()) {
@@ -96,7 +96,8 @@ async function convert(m) {
     });
   }
   await doc.transform(dedup(), prune({ keepLeaves: true }), meshopt({ encoder: MeshoptEncoder, level: 'medium', quantizePosition: 14, quantizeTexcoord: 14, quantizeNormal: 10 }));
-  await io.write(`${OUT}/${m.id}.glb`, doc);
+  try { await io.write(`${OUT}/${m.id}.glb`, doc); } catch (e) { // some UV layouts break the meshopt encoder: ship quantised only
+    for (const x of doc.getRoot().listExtensionsUsed()) if (/meshopt/i.test(x.extensionName)) x.dispose(); const [b0, ...rest] = doc.getRoot().listBuffers(); for (const a of doc.getRoot().listAccessors()) a.setBuffer(b0); for (const b of rest) b.dispose(); await io.write(`${OUT}/${m.id}.glb`, doc); }
   const meta = { size: max.map((x, i) => +(x - min[i]).toFixed(3)), tris: Math.round(lodTris[0]), lodTris: lodTris.map(Math.round), surface: m.surface, parts, bytes: statSync(`${OUT}/${m.id}.glb`).size };
   writeFileSync(`${META}/${m.id}.json`, JSON.stringify(meta)); console.log(m.id, Math.round(total), '→', meta.lodTris.join('/'), (meta.bytes / 1e6).toFixed(2) + 'MB', meta.size.join('×'));
 }

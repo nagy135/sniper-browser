@@ -11,7 +11,7 @@ import { Rifle } from './rifle';
 import { lethal, score } from './score';
 import { Shot, type ShotHit } from './shot';
 import type {
-  Actor, ActorSystem, AudioSystem, BodyZone, HudState, MissionContext, MissionDef, MissionResult, MissionRuntime, RangeReading, Settings, ShotRecord, Ui, WeaponView,
+  Actor, ActorSystem, AudioSystem, BodyZone, Difficulty, HudState, MissionContext, MissionDef, MissionResult, MissionRuntime, RangeReading, Settings, ShotRecord, Ui, WeaponView,
 } from './types';
 
 export interface SessionDeps {
@@ -36,6 +36,12 @@ interface RadioLine {
   seconds: number;
 }
 
+interface Flight {
+  shot: Shot;
+  record: ShotRecord;
+  origin: THREE.Vector3;
+}
+
 const FORWARD = new THREE.Vector3(0, 0, -1);
 const HEARING_MASK = 0.5;
 
@@ -51,11 +57,15 @@ export class Session implements PlayerWorld {
   timeScale = 1;
   killCam: KillCam | null = null;
   ended = false;
+  /** Fixed for the whole attempt, whatever the settings screen says later */
+  readonly difficulty: Difficulty;
+  private disposed = false;
+  private deferred: { reason: string; delay: number } | null = null;
   private groundFn: (x: number, z: number, y?: number) => number = () => 0;
   private readonly flags = new Set<string>();
   private readonly flagListeners = new Map<string, (() => void)[]>();
   private readonly shots: ShotRecord[] = [];
-  private live: { shot: Shot; record: ShotRecord; origin: THREE.Vector3; heard: boolean } | null = null;
+  private readonly flights: Flight[] = [];
   private readonly radio: RadioLine[] = [];
   private radioBusyUntil = 0;
   private objective = '';
@@ -81,7 +91,8 @@ export class Session implements PlayerWorld {
 
   constructor(readonly mission: MissionDef, private readonly d: SessionDeps) {
     this.player = new Player(d.input, d.audio);
-    this.player.difficulty = d.settings.difficulty;
+    this.difficulty = d.settings.difficulty;
+    this.player.difficulty = this.difficulty;
     this.rifle = new Rifle(d.audio);
     this.actors = d.createActors((flag) => this.flags.has(flag));
     this.ballistics = new Ballistics(LOAD, mission.env.air);
@@ -99,15 +110,17 @@ export class Session implements PlayerWorld {
       else this.setFlag(event);
     });
     const ctx: MissionContext = {
-      scene: d.scene, renderer: d.renderer, camera: d.camera, quality: d.settings.quality, difficulty: d.settings.difficulty,
+      scene: d.scene, renderer: d.renderer, camera: d.camera, quality: d.settings.quality, difficulty: this.difficulty,
       actors: this.actors, audio: d.audio,
       addStatic: (o, opt) => {
+        if (this.disposed) return;
         d.scene.add(o);
         this.staticRoots.push(o);
         if (opt?.collide !== false) this.collision.addStatic(o);
         if (opt?.shadow === false) o.traverse((m) => (m.castShadow = false));
       },
       addDynamic: (o, opt) => {
+        if (this.disposed) return;
         d.scene.add(o);
         this.shadowOnlyDynamic.push(o);
         if (opt?.collide !== false) this.collision.addDynamic(o);
@@ -221,7 +234,7 @@ export class Session implements PlayerWorld {
   /* Shooting                                                          */
   /* ---------------------------------------------------------------- */
   fire(): void {
-    if (this.live || this.ending) return;
+    if (this.ending || this.deferred) return;
     if (!this.rifle.tryFire()) return;
     const { d, player, rifle } = this;
     const p = player.state;
@@ -242,7 +255,8 @@ export class Session implements PlayerWorld {
     };
     const masked = this.runtime.noiseMask?.(this.time) ?? 0;
     const heard = masked < HEARING_MASK;
-    this.live = { shot: make(), record, origin, heard };
+    const flight: Flight = { shot: make(), record, origin };
+    this.flights.push(flight);
     if (this.runtime.noiseMask && heard) this.detected = true;
     this.runtime.onShot?.({ origin, direction, time: this.time, masked });
     this.setFlag('shot-fired');
@@ -259,23 +273,27 @@ export class Session implements PlayerWorld {
     }
 
     const target = this.actors.get(this.runtime.targetId);
-    if (target?.alive) {
-      const predicted: ShotHit = make().predict({ id: target.id, velocity: target.velocity.clone() });
-      if (d.settings.killCam && predicted.kind === 'actor' && predicted.actor.actorId === target.id && lethal(predicted.actor.zone)) {
-        this.killCam = new KillCam(this.live.shot, target, predicted.time, predicted.actor.zone, this.collision, predicted.actor.point.distanceTo(origin));
-      } else if (heard && !(predicted.kind === 'actor' && predicted.actor.actorId === target.id)) {
-        // Report reaches them after the bullet does
-        this.pendingAlarm = { at: this.time + target.position.distanceTo(origin) / this.ballistics.sound + 0.15, source: origin };
-      }
+    if (!target?.alive) return;
+    // The report reaches them after the bullet does; a confirmed hit cancels it.
+    if (heard) this.scheduleAlarm(this.time + target.position.distanceTo(origin) / this.ballistics.sound + 0.15, origin);
+    if (!d.settings.killCam) return;
+    const predicted: ShotHit = make().predict({ id: target.id, velocity: target.velocity.clone() });
+    if (predicted.kind === 'actor' && predicted.actor.actorId === target.id && lethal(predicted.actor.zone)) {
+      this.killCam = new KillCam(flight.shot, target, predicted.time, predicted.actor.zone, this.collision, predicted.actor.point.distanceTo(origin));
     }
+  }
+
+  private scheduleAlarm(at: number, source: THREE.Vector3): void {
+    if (!this.pendingAlarm || at < this.pendingAlarm.at) this.pendingAlarm = { at, source };
   }
 
   reverb: 'open' | 'urban' | 'valley' | 'indoor' = 'open';
 
-  private resolve(hit: ShotHit): void {
-    const { shot, record, origin } = this.live!;
+  private resolve(flight: Flight): void {
+    const { shot, record, origin } = flight;
     const { d } = this;
-    this.live = null;
+    const hit = shot.hit!;
+    this.flights.splice(this.flights.indexOf(flight), 1);
     d.effects.hideBullet();
     record.flightTime = hit.time;
     record.impactVelocity = hit.speed;
@@ -303,23 +321,26 @@ export class Session implements PlayerWorld {
       if (isTarget && lethal(hit.actor.zone)) {
         const others = this.actors.all().filter((o) => o.alive);
         others.forEach((o) => o.alarm(hit.actor.point));
+        this.pendingAlarm = null;
+        this.deferred = null;
         this.end(true, 'Target down.', this.killCam ? 3.4 : 3.2);
       } else if (isTarget) {
+        this.killCam = null;
         this.say('Overwatch', 'Hit, but not down. Send another.', 0.3);
         this.raiseAlarm(origin);
       } else {
         this.killCam = null;
-        this.end(false, a.spec.role === 'civilian' ? 'You shot a bystander.' : 'Wrong person. That was a guard.', 1.8);
+        this.end(false, a.spec.role === 'civilian' ? 'You shot a bystander.' : 'Wrong person. That was a guard.', 1.8, true);
       }
     } else {
-      this.killCam = null;
+      if (this.killCam?.shot === shot) this.killCam = null;
       if (hit.kind === 'world') {
         d.effects.impact(hit.world.point, hit.world.normal, hit.world.surface, 1);
         d.effects.decal(hit.world.point, hit.world.normal, hit.world.surface, d.scene);
         d.audio.play('impact', { position: hit.world.point, surface: hit.world.surface, delay: record.range / 340 });
         this.runtime.onImpact?.(hit.world.point, hit.world.surface);
         const close = this.actors.all().some((a) => a.alive && a.visible && a.position.distanceTo(hit.world.point) < 9);
-        if (close && !this.pendingAlarm) this.pendingAlarm = { at: this.time + 0.35, source: origin };
+        if (close) this.scheduleAlarm(this.time + 0.35, origin);
       }
       d.ui.hitMarker('miss');
       this.callMiss(hit);
@@ -331,7 +352,7 @@ export class Session implements PlayerWorld {
   /** Spotter correction after a miss, in mils from the target's chest */
   private callMiss(hit: ShotHit): void {
     const target = this.actors.get(this.runtime.targetId);
-    if (!target || hit.kind !== 'world' || this.d.settings.difficulty === 'ghost') {
+    if (!target || hit.kind !== 'world' || this.difficulty === 'ghost') {
       this.say('Overwatch', 'Miss.', 0.4);
       return;
     }
@@ -352,8 +373,13 @@ export class Session implements PlayerWorld {
     this.say('Overwatch', parts.length ? `Miss, ${parts.join(', ')}. ${range > 0 ? 'Correct and send it.' : ''}` : 'Miss, right on his shoulder. Again.', 0.4);
   }
 
-  end(success: boolean, reason: string, delay: number): void {
+  end(success: boolean, reason: string, delay: number, byShot = success): void {
     if (this.ending || this.ended) return;
+    // A round already in the air may still settle the contract before the failure counts.
+    if (!byShot && this.flights.length > 0) {
+      this.deferred ??= { reason, delay };
+      return;
+    }
     this.ending = { success, reason, in: delay };
   }
 
@@ -363,7 +389,7 @@ export class Session implements PlayerWorld {
     this.d.audio.play(e.success ? 'success' : 'fail', { volume: 0.7 });
     this.d.onEnd(score({
       missionId: this.mission.id, success: e.success, reason: e.reason, time: this.time, shots: this.shots, detected: this.detected,
-      difficulty: this.d.settings.difficulty, extra: this.runtime.debrief?.() ?? [],
+      difficulty: this.difficulty, extra: this.runtime.debrief?.() ?? [],
     }));
   }
 
@@ -387,7 +413,7 @@ export class Session implements PlayerWorld {
   }
 
   private solve(incline: number, dir: THREE.Vector3): void {
-    if (!this.range || this.d.settings.difficulty === 'ghost') {
+    if (!this.range || this.difficulty === 'ghost') {
       this.solution = null;
       return;
     }
@@ -436,26 +462,32 @@ export class Session implements PlayerWorld {
     rifle.update(dt);
     this.rangeCooldown = Math.max(0, this.rangeCooldown - dt);
 
-    if (this.live) {
-      const { shot } = this.live;
-      if (shot.update(dt)) {
-        const glass = shot.glassBroken;
-        glass.forEach((g) => this.breakGlass(g.object, g.point, g.normal));
-        glass.length = 0;
-        this.resolve(shot.hit!);
-      } else if (shot.glassBroken.length) {
-        shot.glassBroken.forEach((g) => this.breakGlass(g.object, g.point, g.normal));
-        shot.glassBroken.length = 0;
+    // People, script-driven movement and bullets share one timeline: short steps while a round is in the air.
+    const steps = this.flights.length > 0 ? Math.max(1, Math.ceil(dt * 120)) : 1;
+    const h = dt / steps;
+    const start = this.time - dt;
+    for (let i = 1; i <= steps; i++) {
+      this.time = start + h * i;
+      this.actors.update(h, d.camera);
+      this.runtime.update(h, this.time);
+      for (const flight of [...this.flights]) {
+        const landed = flight.shot.update(h);
+        for (const g of flight.shot.glassBroken.splice(0)) this.breakGlass(g.object, g.point, g.normal);
+        if (landed) this.resolve(flight);
+      }
+      if (this.pendingAlarm && this.time >= this.pendingAlarm.at) {
+        const { source } = this.pendingAlarm;
+        this.pendingAlarm = null;
+        this.raiseAlarm(source);
       }
     }
-    if (this.pendingAlarm && this.time >= this.pendingAlarm.at) {
-      const { source } = this.pendingAlarm;
-      this.pendingAlarm = null;
-      this.raiseAlarm(source);
+    if (this.killCam?.missed) this.killCam = null;
+    if (this.deferred && this.flights.length === 0) {
+      const { reason, delay } = this.deferred;
+      this.deferred = null;
+      this.end(false, reason, delay);
     }
 
-    this.actors.update(dt, d.camera);
-    this.runtime.update(dt, this.time);
     this.updateRadio();
     this.windAt(player.state.eye, this.time, this.windVector);
     this.noise = this.runtime.noiseMask?.(this.time) ?? 0;
@@ -469,7 +501,7 @@ export class Session implements PlayerWorld {
       }
     }
     this.updateCamera(realDt);
-    if (this.ending && !this.live) {
+    if (this.ending && (this.ending.success || this.flights.length === 0)) {
       if (this.killCam) {
         if (this.killCam.finished) this.finish();
       } else if ((this.ending.in -= realDt) <= 0) this.finish();
@@ -486,7 +518,7 @@ export class Session implements PlayerWorld {
     const { camera, environment, effects } = this.d;
     const p = this.player.state;
     if (this.killCam) {
-      const { shot } = this.live ?? {};
+      const shot = this.killCam.shot.hit ? null : this.killCam.shot;
       this.killCam.update(realDt, camera);
       if (!this.killCam.firstPerson) {
         if (shot) effects.showBullet(shot.renderPosition(this.tmp), shot.bullet.velocity, this.time);
@@ -501,7 +533,7 @@ export class Session implements PlayerWorld {
     camera.quaternion.setFromEuler(this.euler);
     const base = this.d.settings.fov;
     if (p.usingSpotter) {
-      camera.fov = p.aimBlend > 0.85 ? 2 * Math.atan(Math.tan((base * DEG) / 2) / 7) / DEG : base * (1 - p.aimBlend * 0.2);
+      camera.fov = p.aimBlend > 0.85 ? this.player.spotterFov / DEG : base * (1 - p.aimBlend * 0.2);
     } else camera.fov = this.scoped ? p.scopedFov / DEG : base * (1 - p.aimBlend * 0.24);
     camera.near = this.optical ? 0.6 : 0.07;
     camera.far = 9000;
@@ -539,9 +571,10 @@ export class Session implements PlayerWorld {
 
   killCamInfo(): { range: number; speed: number; elapsed: number; zone?: BodyZone } {
     const last = this.shots[this.shots.length - 1];
-    if (!this.live) return { range: last?.range ?? 0, speed: last?.impactVelocity ?? 0, elapsed: last?.flightTime ?? 0, zone: last?.zone };
-    const b = this.live.shot.bullet;
-    return { range: b.position.distanceTo(this.live.origin), speed: b.velocity.length(), elapsed: b.time };
+    const flight = this.flights.find((f) => f.shot === this.killCam?.shot);
+    if (!flight) return { range: last?.range ?? 0, speed: last?.impactVelocity ?? 0, elapsed: last?.flightTime ?? 0, zone: last?.zone };
+    const b = flight.shot.bullet;
+    return { range: b.position.distanceTo(flight.origin), speed: b.velocity.length(), elapsed: b.time };
   }
 
   get wind(): THREE.Vector3 {
@@ -599,6 +632,8 @@ export class Session implements PlayerWorld {
   }
 
   dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     this.runtime?.dispose?.();
     this.actors.dispose();
     this.collision.clear();

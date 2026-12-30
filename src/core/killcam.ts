@@ -23,7 +23,7 @@ export class KillCam {
   finished = false;
   readonly lens = { distance: 0.5, range: 0.6, bokeh: 3 };
 
-  constructor(private readonly shot: Shot, private readonly target: Actor, private readonly flightTime: number, private readonly zone: BodyZone, private readonly world: CollisionWorld, range: number) {
+  constructor(readonly shot: Shot, private readonly target: Actor, private readonly flightTime: number, private readonly zone: BodyZone, private readonly world: CollisionWorld, range: number) {
     this.duration = clamp(2.5 + range / 420, 2.9, 5.2);
     this.side = Math.sin(range * 12.9) > 0 ? 1 : -1;
   }
@@ -31,6 +31,11 @@ export class KillCam {
   /** True while the first-person view should still show, so that the recoil is felt before the cut. */
   get firstPerson(): boolean {
     return this.real < 0.14;
+  }
+
+  /** The bullet flew past the predicted impact: the target moved. */
+  get missed(): boolean {
+    return !this.shot.hit && this.shot.bullet.time > this.flightTime + 0.02;
   }
 
   get progress(): number {

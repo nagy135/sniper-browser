@@ -24,6 +24,16 @@ for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
   color[i] = c[0]; color[i + 1] = c[1]; color[i + 2] = c[2];
   const s = spec[i] / 255; orm[i] = 255 * Math.min(1, 0.45 + L * 1.6); orm[i + 1] = 255 * (glove ? lerp(0.82, 0.55, s * 1.6) : lerp(0.96, 0.84, s)); orm[i + 2] = glove ? 255 : 0; // blue = glove mask, not metalness
 }
+// cover the insignia patches with plain cloth from the lower sleeve, feathered
+for (const [x0, y0, w, h, sx, sy] of [[350, 225, 245, 345, 185, 655], [1450, 225, 245, 345, 1595, 655]]) {
+  for (const buf of [color, orm, normal]) {
+    const src = Buffer.from(buf);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const f = Math.min(1, Math.min(x, y, w - 1 - x, h - 1 - y) / 22), d = ((y0 + y) * W + x0 + x) * 3, o = ((sy + y) * W + sx + x) * 3;
+      for (let k = 0; k < 3; k++) buf[d + k] = src[d + k] * (1 - f) + src[o + k] * f;
+    }
+  }
+}
 const raw = { raw: { width: W, height: H, channels: 3 } };
 await sharp(color, raw).webp({ quality: 88 }).toFile(`${O}/arms_color.webp`);
 await sharp(orm, raw).webp({ quality: 85 }).toFile(`${O}/arms_orm.webp`);

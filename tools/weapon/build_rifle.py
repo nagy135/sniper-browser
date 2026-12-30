@@ -62,7 +62,17 @@ def cylp(name, a, b, r, mat, r2=None, seg=24, bevel=0):
     a, b = Vector(a), Vector(b); d = b-a; bm = bmesh.new()
     bmesh.ops.create_cone(bm, cap_ends=True, segments=seg, radius1=r, radius2=r2 if r2 is not None else r, depth=d.length)
     bm.transform(Matrix.Translation((a+b)/2) @ d.to_track_quat('Z', 'Y').to_matrix().to_4x4()); return link(name, bm, mat, bevel)
+def density(o):
+    """texture density relative to the average, higher near the eye"""
+    ys = [v.co.y for v in o.data.vertices]; y = sum(ys)/max(1, len(ys))
+    n = o.name.split('.')[0]
+    if n in ('ocular', 'ocring', 'mr', 'lever', 'shroud', 'te'): return 2.4
+    if n in ('octube', 'cheek', 'pad', 'stock', 'spacer', 'l', 'cutters'): return 0.6
+    return 1.7 if y < 0.02 else 1.35 if y < 0.13 else 0.85 if y < 0.6 else 0.7
 def join(name, obs, origin=None):
+    for o in obs:
+        if 'den' not in o.data.attributes:
+            at = o.data.attributes.new('den', 'FLOAT', 'FACE'); d = density(o); at.data.foreach_set('value', [d]*len(o.data.polygons))
     bpy.ops.object.select_all(action='DESELECT')
     for o in obs: o.select_set(True)
     bpy.context.view_layer.objects.active = obs[0]; bpy.ops.object.join(); o = bpy.context.view_layer.objects.active; o.name = name; o.data.name = name
@@ -120,7 +130,8 @@ def material(name, base, rough, metal, wear=(0.5, 0.5, 0.5), wear_metal=1, wear_
     n1 = noise(38, 6); n2 = noise(210, 5); n3 = noise(grain, 3)
     w = math_('ADD', edge, math_('MULTIPLY', math_('SUBTRACT', n1, 0.5), 1.5))
     w = math_('ADD', w, math_('MULTIPLY', math_('SUBTRACT', n2, 0.5), 0.9))
-    w = math_('MULTIPLY', math_('SUBTRACT', w, 1.08-wear_amt), 3.0, True)
+    w = math_('ADD', w, math_('MULTIPLY', math_('SUBTRACT', n3, 0.5), 0.9))
+    w = math_('MULTIPLY', math_('SUBTRACT', w, 1.10-wear_amt), 4.0, True)
     w = math_('MULTIPLY', w, math_('GREATER_THAN', edge, 0.06))
     # sparse scratches
     sc = noise(75, 2, (1.0, 0.045, 1.4)); scr = math_('MULTIPLY', math_('SUBTRACT', sc, 0.735), 22.0, True)
@@ -248,7 +259,7 @@ for i in range(4): ST.append(lathe('band', [(0.735+i*0.034, 0.0226), (0.7354+i*0
 Z = 0.0720
 prof = [(-0.128, 0.0190), (-0.1378, 0.0190), (-0.1392, 0.0200), (-0.1392, 0.0216), (-0.1378, 0.0228), (-0.1255, 0.0229), (-0.1247, 0.0222), (-0.1230, 0.0222), (-0.1222, 0.0229), (-0.0990, 0.0229), (-0.0980, 0.0222), (-0.0850, 0.0216), (-0.0838, 0.0202), (-0.0805, 0.0196)]
 ST.append(lathe('ocular', prof, scp, (0, Z), seg=112, close=False))
-ST.append(lathe('ocring', [(-0.1378, 0.0229), (-0.1374, 0.0236), (-0.1264, 0.0236), (-0.1260, 0.0229)], rub, (0, Z), seg=112, knurl=[(-0.1376, -0.1262, 0.0007)], close=False))
+ST.append(lathe('ocring', [(-0.1378, 0.0229), (-0.1374, 0.0236), (-0.1264, 0.0236), (-0.1260, 0.0229)], rub, (0, Z), seg=240, knurl=[(-0.1376, -0.1262, 0.0005)], close=False))
 ST.append(lathe('octube', [(-0.128, 0.0190), (-0.124, 0.0186), (-0.100, 0.0150), (-0.099, 0.0001)], scp, (0, Z), seg=48, close=False))
 tb = [(-0.0560, 0.0196), (-0.0550, 0.0184), (-0.0460, 0.0171), (0.125, 0.0171), (0.150, 0.0205), (0.172, 0.0292), (0.178, 0.0304), (0.222, 0.0306), (0.2228, 0.0300), (0.2244, 0.0300), (0.2252, 0.0308), (0.268, 0.0308), (0.2692, 0.0300), (0.2692, 0.0290), (0.2670, 0.0282), (0.225, 0.0280)]
 ST.append(lathe('tube', tb, scp, (0, Z), seg=112, close=False))
@@ -343,8 +354,15 @@ for o in allo: o.data.uv_layers.new(name='UVMap'); o.select_set(True)
 bpy.context.view_layer.objects.active = static
 bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT')
 bpy.ops.uv.smart_project(angle_limit=math.radians(60), island_margin=0.0008, area_weight=0.2, correct_aspect=False, scale_to_bounds=False)
-# less texture for parts far from the eye (muzzle end, bipod)
 bpy.ops.object.mode_set(mode='OBJECT')
+for o in allo:
+    uv = o.data.uv_layers['UVMap'].data; den = o.data.attributes['den'].data
+    for p in o.data.polygons:
+        for li in p.loop_indices: uv[li].uv = uv[li].uv * den[p.index].value
+bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT'); bpy.ops.uv.select_all(action='SELECT')
+bpy.ops.uv.pack_islands(rotate=True, scale=True, margin_method='FRACTION', margin=0.0008)
+bpy.ops.object.mode_set(mode='OBJECT')
+for o in allo: o.data.attributes.remove(o.data.attributes['den'])
 # ------------------------------------------------------------------ bake
 S.render.engine = 'CYCLES'
 try:
