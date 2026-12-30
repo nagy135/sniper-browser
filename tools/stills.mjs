@@ -9,7 +9,7 @@ import { mkdirSync } from 'node:fs';
 const SHOTS = {
   m01: { after: 6, fov: 14 }, m02: { after: 6, fov: 12 }, m03: { after: 6, fov: 12 }, m04: { after: 6, fov: 14 },
   m05: { after: 6, fov: 14 }, m06: { after: 6, fov: 12 }, m07: { after: 6, fov: 16 }, m08: { after: 6, fov: 6 },
-  title: { mission: 'm05', after: 4, hip: true },
+  title: { mission: 'm05', after: 1, hip: true, stance: 'crouch' },
 };
 const wanted = process.argv.slice(2);
 mkdirSync('public/assets/ui', { recursive: true });
@@ -22,10 +22,11 @@ for (const [name, s] of Object.entries(SHOTS)) {
   page.on('pageerror', (e) => console.log(`[${name}] ${e.message}`));
   const ready = await page.waitForFunction('window.__ready', null, { timeout: 45000 }).catch(() => null);
   if (!ready) { console.log(`[${name}] did not load in 45 s`); process.exitCode = 1; await page.close(); continue; }
-  await page.addStyleTag({ content: '.cb { visibility: hidden !important; }' });
+  await page.addStyleTag({ content: '.cb { opacity: 0 !important; }' });
   await page.evaluate((s) => {
     const g = window.game;
     g.debug.skip(s.after);
+    if (s.stance) g.debug.stance(s.stance);
     if (s.hip) return;
     const eye = g.session.player.state.eye.toArray();
     const at = s.at ?? g.session.actors.get(g.session.runtime.targetId).position.toArray();

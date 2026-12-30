@@ -399,6 +399,7 @@ export interface AmbienceConfig {
 export interface AudioSystem {
   resume(): Promise<void>;
   setVolumes(v: { master: number; effects: number; ambience: number; radio: number }): void;
+  /** Positioned sounds arrive late by distance / speed of sound on their own */
   play(name: OneShot, options?: { position?: THREE.Vector3; volume?: number; rate?: number; delay?: number; surface?: SurfaceKind; reverb?: 'open' | 'urban' | 'valley' | 'indoor' }): void;
   ambience(config: AmbienceConfig, fadeSeconds?: number): void;
   /** Looping positional source; returns a handle */
@@ -407,6 +408,12 @@ export interface AudioSystem {
   focus(amount: number): void;
   timeScale(scale: number): void;
   setListener(camera: THREE.Camera): void;
+  /** Default reverb of the place */
+  setSpace(space: 'open' | 'urban' | 'valley' | 'indoor'): void;
+  /** Silence the world while menus stay audible */
+  setPaused(paused: boolean): void;
+  /** Fade out everything when a mission ends */
+  stopAll(fadeSeconds?: number): void;
   update(dt: number): void;
 }
 

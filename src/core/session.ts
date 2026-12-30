@@ -139,7 +139,10 @@ export class Session implements PlayerWorld {
       alarm: (source) => this.raiseAlarm(source ?? this.player.state.eye.clone()),
       suspicion: (level) => (this.suspicion = clamp(level, 0, 1)),
       flash: (level) => d.environment.flash(level),
-      setReverb: (kind) => (this.reverb = kind),
+      setReverb: (kind) => {
+        this.reverb = kind;
+        d.audio.setSpace(kind);
+      },
     };
     this.objective = mission.brief.objectives[0] ?? '';
     this.runtime = await mission.build(ctx);
@@ -315,7 +318,7 @@ export class Session implements PlayerWorld {
       const isTarget = a.id === this.runtime.targetId;
       if (lethal(hit.actor.zone) || !isTarget) {
         a.kill(hit.actor, impulse);
-        d.audio.play('body-fall', { position: a.position.clone(), delay: 0.5 + record.range / 340, volume: 0.6 });
+        d.audio.play('body-fall', { position: a.position.clone(), delay: 0.5, volume: 0.6 });
       }
       d.ui.hitMarker(a.spec.role);
       if (isTarget && lethal(hit.actor.zone)) {
@@ -337,7 +340,7 @@ export class Session implements PlayerWorld {
       if (hit.kind === 'world') {
         d.effects.impact(hit.world.point, hit.world.normal, hit.world.surface, 1);
         d.effects.decal(hit.world.point, hit.world.normal, hit.world.surface, d.scene);
-        d.audio.play('impact', { position: hit.world.point, surface: hit.world.surface, delay: record.range / 340 });
+        d.audio.play('impact', { position: hit.world.point, surface: hit.world.surface });
         this.runtime.onImpact?.(hit.world.point, hit.world.surface);
         const close = this.actors.all().some((a) => a.alive && a.visible && a.position.distanceTo(hit.world.point) < 9);
         if (close) this.scheduleAlarm(this.time + 0.35, origin);
@@ -510,7 +513,7 @@ export class Session implements PlayerWorld {
 
   private breakGlass(object: THREE.Object3D, point: THREE.Vector3, normal: THREE.Vector3): void {
     this.d.effects.impact(point, normal, 'glass', 1);
-    this.d.audio.play('glass-break', { position: point.clone(), delay: point.distanceTo(this.player.state.eye) / 340 });
+    this.d.audio.play('glass-break', { position: point.clone() });
     (object.userData.onBreak as ((p: THREE.Vector3) => void) | undefined)?.(point);
   }
 

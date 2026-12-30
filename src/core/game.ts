@@ -111,7 +111,7 @@ export class Game implements UiActions {
     this.input.enabled = false;
     this.input.reset();
     this.input.unlock();
-    this.m.audio.focus(0.8);
+    this.m.audio.setPaused(true);
     this.m.ui.show('pause', { mission: this.current ?? undefined });
   }
 
@@ -119,7 +119,7 @@ export class Game implements UiActions {
     if (this.mode !== 'paused') return;
     this.mode = 'play';
     this.input.enabled = true;
-    this.m.audio.focus(0);
+    this.m.audio.setPaused(false);
     this.m.ui.show('hud', { mission: this.current ?? undefined });
     if (this.automated) return;
     // Browsers refuse the lock for about a second after Esc; fall back to the pause screen instead of an uncontrollable game.
@@ -134,7 +134,6 @@ export class Game implements UiActions {
     this.mode = 'menu';
     this.input.enabled = false;
     this.input.unlock();
-    this.m.audio.ambience({}, 1);
     this.m.ui.show('missions');
   }
 
@@ -254,6 +253,8 @@ export class Game implements UiActions {
     this.scene.fog = null;
     this.m.audio.timeScale(1);
     this.m.audio.focus(0);
+    this.m.audio.setPaused(false);
+    this.m.audio.stopAll();
     this.pipeline.desaturate = 0;
   }
 
