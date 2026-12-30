@@ -70,6 +70,7 @@ export class Session implements PlayerWorld {
   private lookRange = 200;
   private lookTimer = 0;
   private noise = 0;
+  private suspicion = 0;
   private readonly windVector = new THREE.Vector3();
   private readonly tmp = new THREE.Vector3();
   private readonly aim = new THREE.Quaternion();
@@ -121,6 +122,11 @@ export class Session implements PlayerWorld {
       onFlag: (n, cb) => this.flagListeners.set(n, [...(this.flagListeners.get(n) ?? []), cb]),
       progress,
       fail: (reason) => this.end(false, reason, 0.8),
+      player: this.player.state,
+      alarm: (source) => this.raiseAlarm(source ?? this.player.state.eye.clone()),
+      suspicion: (level) => (this.suspicion = clamp(level, 0, 1)),
+      flash: (level) => d.environment.flash(level),
+      setReverb: (kind) => (this.reverb = kind),
     };
     this.objective = mission.brief.objectives[0] ?? '';
     this.runtime = await mission.build(ctx);
@@ -550,7 +556,7 @@ export class Session implements PlayerWorld {
       time: this.time, mission: this.mission, player: p, rifle: this.rifle.state,
       wind: { speed: Math.hypot(this.windVector.x, this.windVector.z), relativeDeg: ((relative % 360) + 360) % 360 },
       range: this.range, objective: this.objective, timeLeft: this.mission.timeLimit ? Math.max(0, this.mission.timeLimit - this.time) : null,
-      alarm: this.alarm,
+      alarm: this.alarm === 'none' && this.suspicion > 0.02 ? 'suspicious' : this.alarm, suspicion: this.suspicion,
       escapeLeft: this.alarm === 'alarmed' && this.mission.escapeSeconds ? Math.max(0, this.mission.escapeSeconds - (this.time - this.alarmAt)) : null,
       solution: this.solution, prompts, fps, noiseMask: this.noise,
     };

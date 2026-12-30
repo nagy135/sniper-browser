@@ -149,7 +149,7 @@ const cm = (m: number): string => (Math.abs(m) >= 1 ? `${Math.abs(m).toFixed(2)}
 
 /** Side view of the shot: bore line rising, bullet falling back to the point of aim. Vertical scale is exaggerated. */
 function shotPlot(s: ShotRecord): string {
-  const W = 420; const H = 118; const y0 = 92; const x0 = 14; const x1 = W - 96; const lift = 66;
+  const W = 420; const H = 118; const y0 = 92; const x0 = 2; const x1 = W - 96; const lift = 66;
   let path = `M${x0} ${y0}`;
   for (let i = 1; i <= 24; i++) { const t = i / 24; path += `L${(x0 + (x1 - x0) * t).toFixed(1)} ${(y0 - lift * (t - t * t)).toFixed(1)}`; }
   return `<svg class="plot" viewBox="0 0 ${W} ${H}" role="img" aria-label="The bullet dropped ${cm(s.drop)} over ${metres(s.range)}">

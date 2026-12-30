@@ -206,11 +206,14 @@ html { font-size: clamp(13px, min(5px + 0.7vw, 5px + 1.25vh), 34px); }
 @keyframes cb-arc { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
 
 /* ---- hud ---- */
+.cb .hud::before { content: ''; position: absolute; inset: 0; background: linear-gradient(rgb(0 0 0 / .42), transparent 17%), linear-gradient(transparent 74%, rgb(0 0 0 / .58)); }
+.cb .hud[data-mode=scope]::before { display: none; }
 .cb .hud { position: absolute; inset: 0; visibility: hidden; text-shadow: var(--halo); --side: calc(50% + 46vh + 1.8rem); }
 .cb[data-screen=hud] .hud { visibility: visible; }
-.cb.in-killcam .hud { visibility: hidden; }
+.cb.in-killcam :is(.hud, .toasts) { visibility: hidden; }
 .cb .hud svg { fill: currentColor; filter: drop-shadow(0 0 2px rgb(0 0 0 / .9)) drop-shadow(0 0 6px rgb(0 0 0 / .5)); }
-.cb .hud small { font-size: .95rem; font-weight: 500; }
+.cb .hud small { font-size: .95rem; font-weight: 560; }
+.cb .hud kbd { box-shadow: 0 0 0 1px rgb(0 0 0 / .45), 0 0 .6rem rgb(0 0 0 / .4); }
 .cb .hud b { font-weight: 640; font-stretch: 104%; letter-spacing: -.01em; }
 .cb .dot { position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / .55); }
 .cb .hud:not([data-mode=hip]) .dot { display: none; }
@@ -330,7 +333,7 @@ html { font-size: clamp(13px, min(5px + 0.7vw, 5px + 1.25vh), 34px); }
 .cb .intel-close { position: absolute; left: var(--edge); bottom: var(--edge); display: flex; align-items: center; gap: .6rem; font-size: 1.1rem; font-weight: 560; text-shadow: var(--halo); }
 .cb.intel-open :is(.ballistics, .status, .prompts, .self, .spot) { visibility: hidden; }
 
-.cb .subtitles { position: absolute; left: 50%; bottom: calc(var(--edge) + 4.6rem); translate: -50% 0; width: min(40rem, 44vw); text-align: center; font-size: 1.25rem; line-height: 1.5; font-weight: 500; }
+.cb .subtitles { position: absolute; left: 50%; bottom: calc(var(--edge) + 4.6rem); translate: -50% 0; width: min(40rem, 44vw); text-align: center; text-wrap: balance; font-size: 1.25rem; line-height: 1.5; font-weight: 500; }
 .cb .subtitles p { display: inline; background: rgb(0 0 0 / .66); padding: .18rem .55rem; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .cb .subtitles b { font-weight: 680; color: #f3cb7d; }
 .cb .hud[data-mode=scope] ~ .subtitles { bottom: var(--edge); left: var(--edge); translate: none; text-align: left; font-size: 1.1rem; width: calc(50vw - 36vh - var(--edge)); max-width: 26rem; }

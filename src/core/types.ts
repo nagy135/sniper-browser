@@ -312,6 +312,16 @@ export interface MissionContext {
   progress(fraction: number, label: string): void;
   /** End the mission from script (e.g. target left). */
   fail(reason: string): void;
+  /** Live player state (read only): stance, movement, eye position. For patrols that may notice the player. */
+  readonly player: Readonly<PlayerState>;
+  /** Everyone reacts, the target runs its escape */
+  alarm(source?: THREE.Vector3): void;
+  /** 0–1 "someone is about to notice you"; above 0 the HUD shows it, the mission decides when to call alarm() */
+  suspicion(level: number): void;
+  /** Lightning burst lighting sky and scene, 0–1 */
+  flash(level: number): void;
+  /** Echo character of the shot */
+  setReverb(kind: 'open' | 'urban' | 'valley' | 'indoor'): void;
 }
 
 export interface ShotEvent {
@@ -439,6 +449,8 @@ export interface HudState {
   objective: string;
   timeLeft: number | null;
   alarm: 'none' | 'suspicious' | 'alarmed';
+  /** 0–1 while someone is about to notice the player */
+  suspicion: number;
   escapeLeft: number | null;
   /** Ballistic solution for the last range reading, only on 'recruit' and 'marksman' */
   solution: { elevationMil: number; windageMil: number } | null;

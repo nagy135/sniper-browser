@@ -37,3 +37,9 @@ node tools/sheet.mjs shots/m01-sheet.png shots/m01-*.png --cols 2
 ```
 Look at every screenshot. A mission is done when the opening frame, the scoped view in every window, the escape and the kill cam all look right,
 `autoShot()` succeeds from the hide during each window, a miss leads to the escape, and `game.debug.bench()` stays under 16 ms.
+
+## Context extras
+`ctx.player` (live, read only), `ctx.alarm()`, `ctx.suspicion(0–1)`, `ctx.flash(0–1)` for lightning, `ctx.setReverb('open'|'urban'|'valley'|'indoor')`,
+`runtime.noiseMask(time)` returns 0–1: at 0.5 and above a shot goes unheard. When it exists, firing at a lower value costs the "unheard" bonus.
+`mesh.userData.breakable = true` lets a bullet pass with a small deflection; `mesh.userData.onBreak = (point) => {}` reacts to it.
+Set `ctx.audio.ambience({...})` and positional `ctx.audio.loop(...)` in `build`. Stop loops in `dispose`.

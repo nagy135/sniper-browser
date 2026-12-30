@@ -1,9 +1,13 @@
 /** Drawn assets: wordmark, icons and the painted still used until a photograph is available. */
 import type { MissionDef, Stance } from '../core/types';
 
-const LANDS = [0, 60, 120, 180, 240, 300]
-  .map((a) => `<path d="M-88 -322h176v62h-176z" transform="translate(1695 1650) rotate(${a + 15}) skewX(-8)"/>`)
-  .join('');
+/** Bore cut-out with six lands: alternating arcs of two radii joined by radial steps. */
+const RIFLING = (() => {
+  const at = (r: number, deg: number): string => `${(1695 + r * Math.cos((deg * Math.PI) / 180)).toFixed(1)} ${(500 + r * Math.sin((deg * Math.PI) / 180)).toFixed(1)}`;
+  let d = `M${at(322, 0)}`;
+  for (let a = 0; a < 360; a += 60) d += `A322 322 0 0 1 ${at(322, a + 34)}L${at(262, a + 38)}A262 262 0 0 1 ${at(262, a + 56)}L${at(322, a + 60)}`;
+  return `${d}Z`;
+})();
 
 /** COLD over BORE with the two Os on one axis. The lower one is a muzzle seen from the front, rifling included. */
 export const WORDMARK = `<svg class="wordmark" viewBox="0 -20 4439 2190" role="img" aria-label="Cold Bore" fill="currentColor">
@@ -12,10 +16,10 @@ export const WORDMARK = `<svg class="wordmark" viewBox="0 -20 4439 2190" role="i
 <path d="M2325 1000V-1H2549V806H3275V1000Z"/>
 <path fill-rule="evenodd" transform="translate(3377)" d="M0 1000V-1H500Q676 -1 801 55Q927 112 994 223Q1062 334 1062 500Q1062 664 994 775Q927 887 801 943Q676 1000 500 1000ZM224 815H491Q567 815 629 796Q691 777 736 740Q781 703 806 647Q830 590 830 517V482Q830 408 806 352Q781 296 736 259Q691 221 629 202Q567 183 491 183H224Z"/>
 <g transform="translate(0 1150)"><path fill-rule="evenodd" d="M0 1000V-1H719Q799 -1 863 30Q926 61 963 116Q1000 172 1000 246Q1000 304 978 351Q956 398 918 429Q881 460 834 475V481Q889 493 933 525Q977 558 1002 608Q1027 658 1027 725Q1027 817 986 879Q944 940 875 970Q805 1000 719 1000ZM224 817H672Q726 817 761 788Q797 759 797 698Q797 663 782 636Q767 609 738 594Q708 579 663 579H224ZM224 402H646Q686 402 714 387Q741 373 756 348Q770 323 770 293Q770 237 738 209Q706 181 654 181H224Z"/>
-<path fill-rule="evenodd" d="M1175 500a520 520 0 1 0 1040 0a520 520 0 1 0-1040 0ZM1385 500a310 310 0 1 1 620 0a310 310 0 1 1-620 0Z"/>
+<path fill-rule="evenodd" d="M1175 500a520 520 0 1 0 1040 0a520 520 0 1 0-1040 0Z${RIFLING}"/>
 <path fill-rule="evenodd" transform="translate(2325)" d="M0 1000V-1H726Q834 -1 903 41Q973 83 1008 154Q1042 225 1042 313Q1042 405 997 482Q952 559 860 602L1070 1000H819L638 642H224V1000ZM224 460H672Q739 460 776 420Q813 381 813 317Q813 274 796 244Q780 214 749 199Q717 183 672 183H224Z"/>
 <path transform="translate(3475)" d="M0 1000V-1H954V183H225V399H872V582H225V815H964V1000Z"/></g>
-${LANDS}</svg>`;
+</svg>`;
 
 const STANCE_PATH: Record<Stance, string> = {
   stand: '<circle cx="22" cy="6.500" r="3.800"/><path d="M17 12.500q0-1.500 1.500-1.500h6q1.500 0 1.700 1.500L27 16h5v3h-7l-.500 7 2.500 9v11h-3.800V36l-2.700-7-2 7-1 10h-3.900l1.100-12z"/><path d="M12 14.500h26v1.800H12z"/>',
