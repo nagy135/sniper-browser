@@ -4,6 +4,12 @@ import bpy, bmesh, math, numpy as np, openvdb as vdb
 from mathutils import Vector, Matrix, Euler
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
+import time, collections; T0 = time.time(); TM = collections.Counter(); TN = collections.Counter()
+def timed(f):
+    def g(*a, **k):
+        t = time.time(); r = f(*a, **k); TM[f.__name__] += time.time() - t; TN[f.__name__] += 1; return r
+    return g
+def stamp(m): print(f'[{time.time() - T0:6.1f}s] {m} ' + ' '.join(f'{k}:{v:.1f}/{TN[k]}' for k, v in TM.most_common(6)), flush=True)
 SC = bpy.context.scene
 MATS = {}
 def mat(name):
@@ -43,14 +49,17 @@ def from_bm(bm, name, m=None):
     return o
 def raw(verts, faces, m, name='raw'):
     me = bpy.data.meshes.new(name); me.from_pydata([tuple(map(float, v)) for v in verts], [], [tuple(f) for f in faces]); me.update(); me.materials.append(mat(m)); return obj(name, me)
+@timed
 def rm(*os):
     for o in os:
         if o is not None: me = o.data; bpy.data.objects.remove(o); (bpy.data.meshes.remove(me) if me and me.users == 0 else None)
+@timed
 def dup(o): n = obj(o.name, o.data.copy()); return n
 def applymods(o):
     dg = bpy.context.evaluated_depsgraph_get(); me = bpy.data.meshes.new_from_object(o.evaluated_get(dg)); old = o.data; o.modifiers.clear(); o.data = me
     if old.users == 0: bpy.data.meshes.remove(old)
     return o
+@timed
 def boolean(o, tool, op='DIFFERENCE', keep=False):
     n0 = len(o.data.polygons)
     md = o.modifiers.new('b', 'BOOLEAN'); md.operation = op; md.object = tool; md.solver = 'MANIFOLD'; md.material_mode = 'TRANSFER'
@@ -63,6 +72,7 @@ def cut(o, *tools):
     for t in tools: boolean(o, t)
     return o
 def inter(o, tool, keep=False): return boolean(o, tool, 'INTERSECT', keep)
+@timed
 def join(objs, name):
     """Merge into one mesh object with shared material slots."""
     bm = bmesh.new(); names = []
@@ -83,7 +93,8 @@ class Field:
     def __init__(s, F, lo, hi, h):
         s.F = F; s.lo = np.array(lo, float); s.h = h; n = np.ceil((np.array(hi) - s.lo) / h).astype(int) + 1
         g = np.stack(np.meshgrid(*[s.lo[i] + np.arange(n[i]) * h for i in range(3)], indexing='ij'), -1).reshape(-1, 3)
-        s.a = np.clip(F(g), -4 * h, 4 * h).reshape(n).astype(np.float32)
+        s.a = np.clip(F(g), -.2, 4 * h).reshape(n).astype(np.float32)
+    @timed
     def mesh(s, off=0.0, m='paint', keep=1.0, name='S'):
         G = vdb.FloatGrid(4 * s.h); G.copyFromArray(s.a); P, Q = G.convertToQuads(isovalue=off)
         P = project(s.F, P.astype(float) * s.h + s.lo, off); Q = Q.astype(int)
@@ -116,6 +127,7 @@ def rnd(pts, r, seg=5):
         for k in range(seg + 1):
             t = k / seg; out.append(tuple((1 - t) ** 2 * (p + a * d) + 2 * t * (1 - t) * p + t * t * (p + b * d)))
     return out
+@timed
 def prism(axis, pts, a, b, m='black'):
     if a > b: a, b = b, a
     bm = bmesh.new(); f = AX[axis]; lo = [bm.verts.new(f(u, v, a)) for u, v in pts]; hi = [bm.verts.new(f(u, v, b)) for u, v in pts]; n = len(pts)
@@ -130,6 +142,7 @@ def grow(pts, d):
         a = P[i] - P[i - 1]; b = P[(i + 1) % n] - P[i]; a /= max(np.linalg.norm(a), 1e-9); b /= max(np.linalg.norm(b), 1e-9); na = np.array([a[1], -a[0]]) * s; nb = np.array([b[1], -b[0]]) * s
         q = na + nb; l = np.linalg.norm(q); q = q / l if l > 1e-6 else na; out.append(tuple(P[i] + q * d / max(0.5, q @ na)))
     return out
+@timed
 def ribbon(axis, pts, w, a, b, closed=False, m='black'):
     P = np.array(pts, float); n = len(P); L, Rr = [], []
     for i in range(n):
@@ -161,6 +174,7 @@ def ellipsoid(c, r, m='black', p=2.0, u=24, v=14, rot=(0, 0, 0)):
     for x in bm.verts:
         q = x.co; l = (abs(q.x) ** p + abs(q.y) ** p + abs(q.z) ** p) ** (1 / p); q = q / l; x.co = R @ Vector((q.x * r[0], q.y * r[1], q.z * r[2])) + Vector(c)
     return from_bm(bm, 'ell', m)
+@timed
 def tube(path, r, m='black', seg=8, ry=None, closed=False, up=(0, 1, 0), caps=True):
     P = np.array(path, float); n = len(P); rings = []; ry = r if ry is None else ry
     for i in range(n):
@@ -186,6 +200,7 @@ def lathe(profile, m, seg=64, axis='x', c=(0, 0, 0), radial=None):
     return raw(V, F, m, 'lathe')
 
 # ---------------------------------------------------------------- finishing
+@timed
 def shade(o, F=None, offs=(0.0,), angle=42):
     """Split normals: analytic on the implicit surface, area weighted within `angle` elsewhere."""
     me = o.data; bm = bmesh.new(); bm.from_mesh(me); bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=2e-5); bmesh.ops.dissolve_degenerate(bm, dist=1e-5, edges=bm.edges[:]); bmesh.ops.triangulate(bm, faces=bm.faces[:]); bm.normal_update()
@@ -223,6 +238,7 @@ def remat(o, fn):
             if n not in names: o.data.materials.append(mat(n)); names.append(n)
             p.material_index = names.index(n)
     return o
+@timed
 def keep_faces(o, fn):
     bm = bmesh.new(); bm.from_mesh(o.data); names = [s.name for s in o.data.materials]; bmesh.ops.delete(bm, geom=[f for f in bm.faces if not fn(names[f.material_index], f.calc_center_median(), f.normal)], context='FACES'); bm.to_mesh(o.data); bm.free(); return o
 def tris(o): return sum(len(p.vertices) - 2 for p in o.data.polygons)

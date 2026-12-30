@@ -106,6 +106,7 @@ def _build_car(S):
         o = inter(dup(sheet[off]), tool); keep_faces(o, lambda k, p, n: k == 'sheet'); remat(o, lambda k, p, n: m); shade(o, F, (off,)); o.name = name; return o
     def groove(axis, pts, w=.0055, a=-2, b=2, closed=False):
         r = ribbon(axis, pts, w, a, b, closed); cut(r, dup(gapfloor)); cut(shell, r)
+    stamp('shell')
     # ---- side glass outline from the roof profile
     def top(z, m): e = Rf(z + wsc * .45 * np.tanh((z - zc) / .4)); return float(e - m * math.sqrt(1 + float(slope(Rf, z)) ** 2))
     def dlo(z0, z1, m=.075, low=None, n=26):
@@ -119,11 +120,13 @@ def _build_car(S):
         if not w: continue
         yb, yt, xb, xt = w['y0'], w['y1'], w['x0'], w['x1']; sag = w.get('sag', .03); lowr = [(x, yb - sag * (1 - (x / xb) ** 2) * -1 * 0 + sag * (x / xb) ** 2) for x in np.linspace(xb, -xb, 13)]; upr = [(x, yt - .02 * (x / xt) ** 2) for x in np.linspace(-xt, xt, 9)]; p = rnd(lowr + upr, [.04 if i in (0, 12, 13, 21) else 0 for i in range(22)]); a, b = (zc, 4) if n == 'windshield' else (zc - w.get('dz', 0), -4)
         band = inter(dup(shell), prism('z', grow(p, .022), a, b, 'black')); remat(band, lambda m, q, nn: 'gloss' if m == 'paint' else None); cut(shell, prism('z', grow(p, .022), a, b, 'black')); cut(band, prism('z', p, a, b, 'rubber')); trim = join([trim, band], 'trim'); glass.append((n, '', sheetcut(prism('z', p, a, b, 'cut'), -.010, 'glass', n)))
+    stamp('windows')
     # ---- wheel arches
     for a in (axf, axr):
         for s in (1, -1): cut(shell, cylinder('x', a, yw, Ra, s * S.get('archdepth', .52), s * 1.3, 'black', 56))
     # ---- grooves
     for g in S['grooves']: groove(*g[:2], **g[2])
+    stamp('grooves')
     # ---- recesses: lamps, grilles, plates, handles
     det = []
     def recess(axis, p, a, b, depth, m='black'):
@@ -131,6 +134,7 @@ def _build_car(S):
         if depth not in sheet.setdefault('solid', {}): sheet['solid'][depth] = fld.mesh(-depth, m, .3, 'rs')
         cut(t, dup(sheet['solid'][depth])); cut(shell, t)
     S['details'](dict(F=F, recess=recess, sheet=sheetcut, det=det, shell=lambda: shell, ray=lambda ax, p, a, b, off=0: ray(F, ax, p, a, b, off), wins=wins, S=S, cut=lambda *t: cut(shell, *t), zc=zc))
+    stamp('details')
     # ---- lower cladding
     if S.get('clad'): paint_below(shell, S['clad'], 'black')
     # ---- doors
@@ -139,6 +143,7 @@ def _build_car(S):
         inner = prism('x', grow(rnd(dp, d['r']), -.0022), s * .3, s * 1.4, 'paint'); outer = prism('x', grow(rnd(dp, d['r']), .0022), s * .3, s * 1.4, 'paint'); parts = []
         for o in (shell, trim): q = inter(dup(o), inner, True); cut(o, dup(outer)); parts.append(q)
         rm(inner, outer); doors[k] = parts
+    stamp('doors')
     # ---- shade everything, assign to nodes
     lod = []
     near = empty('near', (0, 0, 0)); offs = (0.0,)
@@ -156,10 +161,13 @@ def _build_car(S):
         else: o.parent = near
         lod.append(o)
     # ---- wheels
-    R, Wd, rim = S['wheel']; wm = wheel(R, Wd, rim, S.get('rimkind', 'alloy'), spokes=S.get('spokes', 5)); 
+    R, Wd, rim = S['wheel']; wm = wheel(R, Wd, rim, S.get('rimkind', 'alloy'), spokes=S.get('spokes', 5)); wr = wm
+    if S.get('dualrear'):
+        o1 = wheel(R, Wd, rim, 'steel', dual=True); o2 = obj('w2', o1.data.copy()); o2.data.transform(Matrix.Translation((-Wd * 1.08, 0, 0))); wr = join_shaded([o1, o2], 'wheel_dual')
     for n, x, z in (('FL', 1, axf), ('FR', -1, axf), ('RL', 1, axr), ('RR', -1, axr)):
-        o = obj('wheel_' + n, wm.data); o.location = (x * S['track'], R, z); o.parent = near; o['radius'] = R
+        o = obj('wheel_' + n, (wr if n[0] == 'R' else wm).data); o.location = (x * S['track'], R, z); o.parent = near; o['radius'] = R
         if x < 0: o.rotation_mode = 'XYZ'; o.rotation_euler = (0, math.pi, 0)
+    stamp('shaded')
     # ---- far level
     bpy.context.view_layer.update(); src = []
     for o in lod:
@@ -168,5 +176,5 @@ def _build_car(S):
     for x in (1, -1):
         for z in (axf, axr): ws += [shade(cyl((x * S['track'], R, z), R, Wd, 'x', 'tyre', 24, bevel=.02)), shade(cyl((x * (S['track'] + Wd * .43), R, z), rim * .92, .02, 'x', 'alloy' if S.get('rimkind', 'alloy') == 'alloy' else 'steelrim', 20))]
     far = join_shaded(ws, 'far'); hl, tl = S['at_head'], S['at_tail']; empty('at_head', hl, near); empty('at_tail', tl, near)
-    rm(solid, gapfloor); [rm(v) for k, v in sheet.items() if k != 'solid']; [rm(v) for v in sheet.get('solid', {}).values()]; rm(wm)
+    rm(solid, gapfloor); [rm(v) for k, v in sheet.items() if k != 'solid']; [rm(v) for v in sheet.get('solid', {}).values()]; rm(wm); (rm(wr) if wr is not wm else None)
     tot = sum(tris(o) for o in near.children_recursive if o.type == 'MESH'); print(f"## {S['name']} near {tot} far {tris(far)}")

@@ -16,6 +16,7 @@ const S = {
   foley: [10, ['turret-click', 'turret-click', 'zoom', 'scope-in', 'dry-fire', 'cloth', 'crawl', 'breath-out', 'range-beep', 'radio-open', 'radio-close', 'ui-hover', 'ui-click', 'ui-confirm', 'ui-back'].map((play, i) => ({ at: 0.2 + i * 0.6, play }))],
   steps: [9, ['dirt', 'grass', 'sand', 'snow', 'rock', 'metal', 'wood', 'water'].flatMap((surface, i) => [{ at: 0.2 + i, play: 'footstep', surface }, { at: 0.7 + i, play: 'footstep', surface }])],
   world: [30, [{ at: 0, play: 'thunder' }, { at: 9, play: 'ship-horn', distance: 200 }, { at: 16, play: 'dog-bark', distance: 40 }, { at: 18, play: 'crowd-panic', distance: 60 }, { at: 24, play: 'alarm', distance: 60 }]],
+  radio: [6, [{ at: 0.3, play: 'radio-open' }, { at: 3.5, play: 'radio-close' }]],
   stings: [12, [{ at: 0.2, play: 'success' }, { at: 6, play: 'fail' }]],
   killcam: [6, [amb({ wind: 0.6 }), { at: 1, play: 'shot' }, { at: 1.1, timeScale: 0.15 }, { at: 1.4, play: 'bullet-fly' }, { at: 4, play: 'impact', surface: 'fabric', distance: 4 }, { at: 4.8, timeScale: 1 }]],
   stress: [6, [amb({ wind: 1, rain: 1, crowd: 1, water: 1, industrial: 1, city: 1 }), { at: 0, loop: 'helicopter', distance: 10 }, { at: 0, loop: 'train', distance: 10 }, ...Array.from({ length: 24 }, (_, i) => ({ at: 0.5 + i * 0.12, play: i % 3 ? 'impact' : 'shot', distance: i % 3 ? 5 : 0 }))]],

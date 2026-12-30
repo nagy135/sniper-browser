@@ -71,6 +71,14 @@ class GradeEffect extends Effect {
   }
 }
 
+/** One NaN or infinite pixel would spread over the whole frame through the bloom pyramid. Bit tests survive fast-math compilers. */
+const SANITIZE = /* glsl */ `
+bool broken( const in float v ) { return ( floatBitsToUint( v ) & 0x7f800000u ) == 0x7f800000u; }
+void mainImage( const in vec4 inputColor, const in vec2 uv, out vec4 outputColor ) {
+  bool bad = broken( inputColor.r ) || broken( inputColor.g ) || broken( inputColor.b );
+  outputColor = vec4( bad ? vec3( 0.0 ) : clamp( inputColor.rgb, 0.0, 4000.0 ), 1.0 );
+}`;
+
 const MOTION = /* glsl */ `
 uniform mat4 toPrevious;
 uniform float strength;
@@ -208,12 +216,14 @@ export class Pipeline {
     this.dofPass.enabled = false;
     this.composer.addPass(this.dofPass);
     this.composer.addPass(this.viewmodel);
+    const sanitize = new EffectPass(camera, new Effect('Sanitize', SANITIZE, { blendFunction: BlendFunction.SRC }));
+    this.composer.addPass(sanitize);
     const main = new EffectPass(camera, this.bloom, this.grade);
     this.composer.addPass(main);
     this.smaa = new EffectPass(camera, new SMAAEffect({ preset: SMAAPreset.HIGH }));
     this.composer.addPass(this.smaa);
     this.composer.addPass(this.optics);
-    for (const p of [this.motionPass, this.dofPass, main, this.smaa]) (p as unknown as { encodeOutput: boolean }).encodeOutput = false;
+    for (const p of [this.motionPass, this.dofPass, sanitize, main, this.smaa]) (p as unknown as { encodeOutput: boolean }).encodeOutput = false;
     addEventListener('resize', () => this.resize());
     this.resize();
   }
