@@ -117,7 +117,7 @@ void main() {
   float fres = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 4.0);
   float refl = smoothstep(0.35, 0.0, abs(length(vP - vec2(-0.25, 0.42)) - 0.42)) * (1.0 - uOpen);
   c += uSky * (0.012 + 0.45 * fres) * vec3(0.55, 0.9, 0.75) + uSky * refl * vec3(0.035, 0.05, 0.075);
-  gl_FragColor = vec4(c, 1.0);
+  gl_FragColor = vec4(clamp(c, 0.0, 64.0), 1.0);
 }`;
 const LENS_VERT = /* glsl */ `
 varying vec3 vN, vV; varying vec2 vP;

@@ -27,6 +27,7 @@ uniform sampler2D tScene, tPeriphery, tDigits, tEngrave;
 uniform vec2 uRes, uEye, uWind, uSun;
 uniform float uTime, uTanHalf, uMirage, uLight, uAlpha, uOpen, uScale, uHasPeriphery, uMag, uShake;
 
+float sq(float x) { return x * x; }
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float noise(vec2 p) {
   vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -183,7 +184,7 @@ void main() {
     g *= 1.0 - 0.13 * sp;
     g += 0.012 * sp * uLight;
     vec2 cp = p - uSun * 0.45 - uEye * 0.12;
-    float arc = exp(-pow((length(cp) - 0.62) / 0.13, 2.0)) * smoothstep(-0.2, 0.9, dot(normalize(cp + 1e-4), normalize(uSun + 1e-4)));
+    float arc = exp(-sq((length(cp) - 0.62) / 0.13)) * smoothstep(-0.2, 0.9, dot(normalize(cp + 1e-4), normalize(uSun + 1e-4)));
     vec3 coat = mix(vec3(0.16, 0.42, 0.36), vec3(0.42, 0.22, 0.52), smoothstep(0.52, 0.74, length(cp)));
     float ghost = smoothstep(0.17, 0.10, length(p + uSun * 0.42 + uEye * 0.2));
     g += (coat * arc * 0.05 + vec3(0.2, 0.34, 0.42) * ghost * 0.018) * uLight;
@@ -212,8 +213,8 @@ void main() {
     vec3 envc = mix(vec3(dot(amb, vec3(0.33))), amb, 0.55) + 0.02 * uLight;
     // bevelled inner lip, knurled rubber ring, outer roll-off
     float lip = smoothstep(0.004, 0.012, w) * smoothstep(0.036, 0.020, w);
-    float glint = exp(-pow((w - 0.0155) / 0.0035, 2.0));
-    float ring2 = exp(-pow((w - 0.086) / 0.004, 2.0));
+    float glint = exp(-sq((w - 0.0155) / 0.0035));
+    float ring2 = exp(-sq((w - 0.086) / 0.004));
     float grain = noise(bodyP * 340.0) * 0.5 + noise(bodyP * 120.0) * 0.5;
     vec3 body = vec3(0.010, 0.0105, 0.011) + envc * 0.030 * skyLit * (0.7 + 0.6 * grain);
     body += envc * lip * 0.10 * key;
@@ -221,7 +222,7 @@ void main() {
     body += envc * ring2 * 0.10 * pow(key, 3.0);
     float roll = smoothstep(0.075, 0.17, w);
     body *= 1.0 - 0.55 * roll;
-    body += envc * 0.045 * pow(key, 2.0) * exp(-pow((w - 0.09) / 0.022, 2.0));
+    body += envc * 0.045 * sq(key) * exp(-sq((w - 0.09) / 0.022));
     // engraving
     vec2 euv = vec2(1.0 - (ang + 2.6179939) / 2.0943951, 1.0 - (w - 0.040) / 0.040);   // -150°..-30°, reads left to right along the lower rim, tops towards the glass
     if (ang < -0.5236 && ang > -2.6179 && euv.y > 0.0 && euv.y < 1.0) {
@@ -282,7 +283,7 @@ void main() {
   float day = smoothstep(0.12, 0.4, uLight * 0.6 + dot(g, vec3(0.33)) * 0.8);
   vec3 ink = mix(vec3(1.0, 0.16, 0.09), vec3(0.02, 0.025, 0.02), day);
   g = mix(g, ink, lcd * mix(0.95, 0.82, day));
-  g += vec3(0.20, 0.30, 0.42) * 0.025 * uLight * exp(-pow((length(p - uSun * 0.5) - 0.8) / 0.12, 2.0));
+  g += vec3(0.20, 0.30, 0.42) * 0.025 * uLight * exp(-sq((length(p - uSun * 0.5) - 0.8) / 0.12));
   g *= 1.0 - 0.38 * e * e * e;
   float sh = 1.0 - smoothstep(-0.16 + 0.1 * uOpen, 0.05, d + dot(uEye, dir) * 0.5 - (uOpen - 1.0) * 1.1);
   g *= sh;
@@ -290,7 +291,7 @@ void main() {
   g *= vec3(smoothstep(0.0, w * 0.8, -d), smoothstep(0.0, w, -d), smoothstep(0.0, w * 1.25, -d));
   vec3 amb = periphery(p, 0.12);
   vec3 body = vec3(0.007) + amb * 0.022 * exp(-d * 9.0);
-  body += amb * 0.10 * exp(-pow((d - 0.016) / 0.006, 2.0)) * smoothstep(-0.5, 1.0, dot(normalize(b), normalize(uSun + vec2(0.0, 0.6))));
+  body += amb * 0.10 * exp(-sq((d - 0.016) / 0.006)) * smoothstep(-0.5, 1.0, dot(normalize(b), normalize(uSun + vec2(0.0, 0.6))));
   vec3 col = mix(g, body, smoothstep(-0.001, 0.004, d));
   col += (hash(gl_FragCoord.xy + fract(uTime) * 61.0) - 0.5) / 255.0;
   gl_FragColor = vec4(max(col, 0.0) * uAlpha, uAlpha);

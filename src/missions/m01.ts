@@ -4,8 +4,8 @@ import type { ActorStep, MissionDef } from '../core/types';
 import { createGrass, createTerrain, fbm, scatter, setWetness, smooth, type ScatterModel } from '../world';
 import { glow, hasModel, placeModels, stack, texture, type Placement } from './m01-build';
 import { createMistBanks } from './m01-mist';
-import { buildWorks, inYard, onRoad, quarryHeight, ROAD } from './m01-quarry';
-import { createCar, createTipper } from './m01-vehicles';
+import { buildWorks, inYard, onRoad, quarryHeight } from './m01-quarry';
+import { createCar, createTipper, follow } from './m01-vehicles';
 
 const TARGET = 'broker';
 const CAR_SPOT: [number, number] = [24, -212.5];
@@ -73,13 +73,13 @@ export const mission: MissionDef = {
 
     ctx.progress(0.45, 'Dressing the yard');
     const tipper = await createTipper();
-    tipper.position.set(4, ground(4, -222), -222);
-    tipper.rotation.y = THREE.MathUtils.degToRad(90 - 86);
-    ctx.addStatic(tipper);
-    const old = await createTipper('#6b6f62');
-    old.position.set(52, ground(52, -246) + 0.05, -246.5);
-    old.rotation.y = THREE.MathUtils.degToRad(76);
-    ctx.addStatic(old);
+    tipper.object.position.set(4.6, ground(4.6, -220.5), -220.5);
+    tipper.object.rotation.y = THREE.MathUtils.degToRad(84);
+    ctx.addStatic(tipper.object);
+    const old = await createTipper('#5f665c', '#6d6a60', 1);
+    old.object.position.set(52, ground(52, -246) + 0.05, -246.5);
+    old.object.rotation.y = THREE.MathUtils.degToRad(76);
+    ctx.addStatic(old.object);
 
     const props: Placement[] = [
       { model: 'wooden_military_crate', at: [CRATE[0], CRATE[1] - 1.05], yaw: 4, scale: 1.15 },
@@ -143,18 +143,12 @@ export const mission: MissionDef = {
 
     /* the car that brings him */
     const car = await createCar('#14161a');
-    ctx.addDynamic(car);
+    ctx.addDynamic(car.object);
     const inbound = new THREE.CatmullRomCurve3([[190, -243], [150, -227], [110, -217.5], [70, -213], [44, -212.4], [CAR_SPOT[0], CAR_SPOT[1]]].map(([x, z]) => new THREE.Vector3(x, 0, z)));
     const outbound = new THREE.CatmullRomCurve3([[CAR_SPOT[0], CAR_SPOT[1]], [12, -211], [2, -204], [6, -196.5], [18, -197], [40, -206], [80, -214], [150, -228], [230, -252]].map(([x, z]) => new THREE.Vector3(x, 0, z)));
-    const at = new THREE.Vector3(), dir = new THREE.Vector3();
-    const drive = (curve: THREE.CatmullRomCurve3, t: number) => {
-      curve.getPointAt(t, at);
-      curve.getTangentAt(t, dir);
-      car.position.set(at.x, ground(at.x, at.z), at.z);
-      car.rotation.y = Math.atan2(dir.x, dir.z);
-    };
+    const drive = (curve: THREE.CatmullRomCurve3, t: number) => follow(car, curve, t, ground);
     drive(inbound, 0);
-    const engine = ctx.audio.loop('engine', { position: car.position, volume: 0.5, refDistance: 18 });
+    const engine = ctx.audio.loop('engine', { position: car.object.position, volume: 0.5, refDistance: 18 });
     const generator = ctx.audio.loop('generator', { position: new THREE.Vector3(23.4, 1, -240.6), volume: 0.35, refDistance: 14 });
     ctx.audio.ambience({ wind: 0.22, birds: 0.6, industrial: 0.12, music: 0.18 }, 2);
 
@@ -236,13 +230,13 @@ export const mission: MissionDef = {
         if (carState === 'in') {
           const t = Math.min(1, carTime / 15);
           drive(inbound, 1 - Math.pow(1 - t, 1.7));
-          engine.move(car.position);
+          engine.move(car.object.position);
           engine.volume(0.5 * (1 - t * 0.7));
-          if (t >= 1) { carState = 'parked'; engine.volume(0.08); ctx.flag('parked'); }
+          if (t >= 1) { carState = 'parked'; car.setLights({ head: 0.25, brake: 0 }); engine.volume(0.08); ctx.flag('parked'); }
         } else if (carState === 'out') {
           const t = Math.min(1, carTime / 15);
           drive(outbound, Math.pow(t, 1.6));
-          engine.move(car.position);
+          engine.move(car.object.position);
           engine.volume(0.6);
           if (ctx.hasFlag('boarded') && !ctx.hasFlag('alarm') && carTime > 6) ctx.fail('Harrow drove away with the deal done.');
         }
@@ -265,7 +259,7 @@ export const mission: MissionDef = {
           if (time - steadySince > 0.7) tell('breath', 'Good. Now squeeze, do not pull.');
         } else {
           steadySince = -1;
-          if (ctx.hasFlag('calling') && p.aimBlend > 0.8 && time - carTime < 1e9) tell('hold', 'Hold your breath with Shift, settle the cross on his chest.', 3.5);
+          if (ctx.hasFlag('calling') && p.aimBlend > 0.8) tell('hold', 'Hold your breath with Shift, settle the cross on his chest.', 3.5);
         }
       },
       onAlarm() {
@@ -285,4 +279,3 @@ export const mission: MissionDef = {
     };
   },
 };
-void ROAD;

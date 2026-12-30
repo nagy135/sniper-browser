@@ -6,7 +6,7 @@ import { Input } from './input';
 import { Pipeline } from './pipeline';
 import { Session } from './session';
 import { loadProgress, loadSettings, saveProgress, saveSettings } from './store';
-import type { ActorSystem, AudioSystem, MissionDef, MissionResult, Progress, Quality, ScopeOverlay, Settings, Ui, UiActions, WeaponView } from './types';
+import type { ActorSystem, AudioSystem, MissionDef, MissionResult, Progress, ScopeOverlay, Settings, Ui, UiActions, WeaponView } from './types';
 import * as World from '../world';
 
 export interface GameModules {
@@ -15,7 +15,7 @@ export interface GameModules {
   weapon: WeaponView | null;
   scope: ScopeOverlay | null;
   spotter: ScopeOverlay | null;
-  createActors(renderer: THREE.WebGLRenderer, quality: Quality): ActorSystem;
+  createActors(hasFlag: (flag: string) => boolean, anisotropy: number): ActorSystem;
   missions: MissionDef[];
 }
 
@@ -166,7 +166,7 @@ export class Game implements UiActions {
     ui.loading(0.02, 'Preparing');
     const session = new Session(mission, {
       scene: this.scene, camera: this.camera, renderer: this.pipeline.renderer, environment: this.environment, effects: this.effects, audio, ui, weapon,
-      input: this.input, settings: this.settings, createActors: () => this.m.createActors(this.pipeline.renderer, this.settings.quality), onEnd: (r) => this.finish(r),
+      input: this.input, settings: this.settings, createActors: (hasFlag) => this.m.createActors(hasFlag, Math.min(8, this.pipeline.renderer.capabilities.getMaxAnisotropy())), onEnd: (r) => this.finish(r),
     });
     try {
       const [sky] = await Promise.all([World.loadSky(mission.env.hdri as World.SkyKey), weapon?.load()]);

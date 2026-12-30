@@ -38,19 +38,19 @@ void main() {
   vec2 q = p * 1.6 + vMisc.x * 37.0;
   float n = noise(q) * 0.5 + noise(q * 2.3 + vMisc.y) * 0.3 + noise(q * 5.1 - vMisc.y) * 0.2;
   float a = smoothstep(1.0, 0.1, r + (n - 0.5) * 0.9) * (0.45 + 0.9 * n);
-  a *= vCol.a; if (a < 0.002) discard;
-  gl_FragColor = vec4(vCol.rgb * (0.75 + 0.5 * n), min(a, 1.0));
+  a *= vCol.a; if (!(a > 0.002)) discard;
+  gl_FragColor = vec4(clamp(vCol.rgb * (0.75 + 0.5 * n), 0.0, 64.0), clamp(a, 0.0, 1.0));
 }`;
 
 const FLASH_FRAG = /* glsl */ `
 varying vec2 vUv; uniform float uI, uSeed;
 float hash(float p) { return fract(sin(p * 91.7 + uSeed) * 4375.5); }
 void main() {
-  vec2 p = vUv * 2.0 - 1.0; float r = length(p), a = atan(p.y, p.x);
+  vec2 p = vUv * 2.0 - 1.0; float r = length(p), a = r > 1e-4 ? atan(p.y, p.x) : 0.0;
   float lobes = 0.55 + 0.25 * sin(a * 3.0 + uSeed) + 0.2 * sin(a * 7.0 - uSeed * 2.0);
   float core = exp(-r * r * 60.0), body = exp(-r * r * mix(26.0, 9.0, lobes));
   vec3 c = vec3(1.0, 0.86, 0.6) * core * 26.0 + vec3(1.0, 0.42, 0.13) * body * 3.2;
-  gl_FragColor = vec4(c * uI * smoothstep(1.0, 0.7, r), 1.0);
+  gl_FragColor = vec4(clamp(c * uI * (1.0 - smoothstep(0.7, 1.0, r)), 0.0, 64.0), 1.0);
 }`;
 
 const HAZE_FRAG = /* glsl */ `
@@ -62,8 +62,8 @@ void main() {
   vec2 q = vec2(vUv.x * 7.0, vUv.y * 2.2 - uTime * 1.5);
   float n = noise(q + noise(q * 1.7 + 3.0) * 1.2) * 0.65 + noise(q * 2.7) * 0.35;
   float band = smoothstep(0.42, 0.62, n) * smoothstep(0.85, 0.6, n);
-  float m = smoothstep(0.0, 0.12, vUv.y) * pow(1.0 - vUv.y, 1.6) * smoothstep(0.0, 0.15, vUv.x) * smoothstep(1.0, 0.85, vUv.x);
-  gl_FragColor = vec4(uCol, band * m * uI);
+  float m = smoothstep(0.0, 0.12, vUv.y) * pow(clamp(1.0 - vUv.y, 0.0, 1.0), 1.6) * smoothstep(0.0, 0.15, vUv.x) * smoothstep(1.0, 0.85, vUv.x);
+  gl_FragColor = vec4(clamp(uCol, 0.0, 64.0), clamp(band * m * uI, 0.0, 1.0));
 }`;
 
 const PLAIN_VERT = /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;

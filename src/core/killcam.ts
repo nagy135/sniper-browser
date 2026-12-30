@@ -84,7 +84,7 @@ export class KillCam {
         .addScaledVector(this.forward, -Math.cos(angle) * distance)
         .addScaledVector(this.right, Math.sin(angle) * distance);
       camera.position.y += lerp(0.06, 0.11, orbit);
-      this.look.copy(this.position).addScaledVector(this.forward, 0.12);
+      this.look.copy(this.position).addScaledVector(this.forward, 0.04);
       camera.up.set(0, 1, 0);
       camera.lookAt(this.look);
       camera.rotateZ(Math.sin(this.real * 1.3) * 0.02);

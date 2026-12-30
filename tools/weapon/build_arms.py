@@ -16,7 +16,7 @@ def armw(v): return sum(w for g, w in v[dl].items() if any(k in names[g] for k i
 bad = [f for f in bm.faces if f.material_index != 0 or min(armw(v) for v in f.verts) < 0.5]
 bmesh.ops.delete(bm, geom=bad, context='FACES')
 bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 4])
-bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.0001)
+bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.02)
 bmesh.ops.join_triangles(bm, faces=bm.faces, angle_face_threshold=0.7, angle_shape_threshold=0.9, cmp_seam=False, cmp_sharp=False, cmp_uvs=True, cmp_vcols=False, cmp_materials=False)
 uv = bm.loops.layers.uv.active
 for f in bm.faces:
@@ -32,6 +32,11 @@ m = bpy.data.materials.new('arms'); me.data.materials[0] = m
 sub = me.modifiers.new('s', 'SUBSURF'); sub.levels = 2; sub.uv_smooth = 'PRESERVE_BOUNDARIES'
 me.modifiers.move(len(me.modifiers)-1, 0)
 bpy.context.view_layer.objects.active = me; me.select_set(True); bpy.ops.object.modifier_apply(modifier='s')
+print('ATTR', [(x.name, x.domain) for x in me.data.attributes])
+for n in ('custom_normal', 'sharp_edge', 'sharp_face'):
+    if n in me.data.attributes: me.data.attributes.remove(me.data.attributes[n])
+while me.data.color_attributes: me.data.color_attributes.remove(me.data.color_attributes[0])
+me.data.shade_smooth()
 bpy.ops.object.vertex_group_limit_total(limit=4); bpy.ops.object.vertex_group_normalize_all(lock_active=False)
 # bones: keep the arm chains only
 bpy.ops.object.select_all(action='DESELECT'); arm.select_set(True); bpy.context.view_layer.objects.active = arm

@@ -25,7 +25,7 @@ export interface SessionDeps {
   weapon: WeaponView | null;
   input: Input;
   settings: Settings;
-  createActors(): ActorSystem;
+  createActors(hasFlag: (flag: string) => boolean): ActorSystem;
   onEnd(result: MissionResult): void;
 }
 
@@ -83,7 +83,7 @@ export class Session implements PlayerWorld {
     this.player = new Player(d.input, d.audio);
     this.player.difficulty = d.settings.difficulty;
     this.rifle = new Rifle(d.audio);
-    this.actors = d.createActors();
+    this.actors = d.createActors((flag) => this.flags.has(flag));
     this.ballistics = new Ballistics(LOAD, mission.env.air);
     d.scene.add(this.actors.root, d.effects.root);
   }

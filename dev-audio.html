@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Audio bench</title>
+    <style>
+      body { margin: 0; padding: 24px; background: #15171a; color: #d8d6cf; font: 13px/1.5 ui-monospace, Menlo, monospace; }
+      h2 { font-size: 12px; font-weight: 600; color: #8f9489; margin: 22px 0 8px; }
+      button { background: #23262a; color: inherit; border: 1px solid #383c41; border-radius: 3px; font: inherit; padding: 5px 10px; margin: 0 5px 6px 0; cursor: pointer; }
+      button:hover { background: #2e3237; } button.on { background: #6d5a2c; }
+      button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #c9a24b; }
+      label { display: inline-grid; grid-template-columns: 92px 130px 38px; align-items: center; margin: 0 22px 4px 0; }
+      select { background: #23262a; color: inherit; border: 1px solid #383c41; font: inherit; padding: 4px; margin-right: 12px; }
+      #stat { color: #8f9489; }
+    </style>
+  </head>
+  <body>
+    <div id="stat">loading…</div>
+    <div id="app"></div>
+    <script type="module" src="/src/dev/audio.ts"></script>
+  </body>
+</html>

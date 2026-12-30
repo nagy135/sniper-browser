@@ -173,7 +173,7 @@ export function debrief(r: MissionResult, m: MissionDef | undefined, hasNext: bo
     ['Breath', shot.heldBreath ? 'Held' : 'Not held'],
     ['Heart rate', `${Math.round(shot.heartRate)} bpm`],
   ] : [];
-  const extra: [string, string][] = [['Shots fired', String(r.shots.length)], ['Time', clock(r.time)], ...r.extra.map((e): [string, string] => [e.label, e.value])];
+  const extra: [string, string][] = [['Shots fired', String(r.shots.length)], ...(r.breakdown.some((b) => b.label === 'Time') ? [] : [['Time', clock(Math.floor(r.time))] as [string, string]]), ...r.extra.map((e): [string, string] => [e.label, e.value])];
   const table = (rows: [string, string][]): string => `<dl>${rows.map(([a, b]) => `<div><dt>${esc(a)}</dt><dd>${esc(b)}</dd></div>`).join('')}</dl>`;
   return `<div class="brief-side"><div class="brief-head"><h1 class="display">${headline}</h1>${reason ? `<p class="lede">${esc(reason)}</p>` : ''}
       ${r.success ? stars(r.rating, 'large') : ''}
