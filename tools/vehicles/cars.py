@@ -88,7 +88,7 @@ def _build_car(S):
         L = smax(dx, dt, S.get('kshoulder', .10)); L = smax(L, smax(df, dr, .05), S.get('kcorner', .12)); L = smax(L, db, .06)
         if S.get('nocabin'): return L
         zz = z + wsc * x * x * np.tanh((z - zc) / .4); r = Rf(zz); sr = slope(Rf, zz); gt = (y - (r - S.get('rcrown', .045) * x * x)) / np.sqrt(1 + sr * sr)
-        gx = (x - (Wg(z) - tum * (y - ybelt) - S.get('gcurve', .10) * np.maximum(y - ybelt, 0) ** 2)) / math.sqrt(1 + tum * tum); G = smax(gx, gt, S.get('kroof', .09)); G = smax(G, .5 - y, .05)
+        gx = (x - (Wg(z) - tum * (y - ybelt) - S.get('gcurve', .10) * np.maximum(y - ybelt, 0) ** 2)) / math.sqrt(1 + tum * tum); G = smax(gx, gt, S.get('kroof', .09)); G = smax(G, ybelt - .13 - y, .03)
         cr = S.get('cabrear', (zr + .14, 0)); G = smax(G, (cr[0] + cr[1] * (y - ybelt) + .05 * x * x) - z, .06)
         G = smax(G, z - (zf - .15), .06); G = smin(L, G, kf)
         if 'bed' in S: b = S['bed']; box = np.maximum(np.maximum(x - b['w'], np.maximum(b['z0'] - z, z - b['z1'])), b['y'] - y); G = smax(G, -box, .02)

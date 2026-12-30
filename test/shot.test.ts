@@ -66,4 +66,17 @@ describe('shot', () => {
       expect(fly(s, dt, () => at.addScaledVector(velocity, dt)).kind).toBe('actor');
     }
   });
+  it('keeps a committed hit when the target changes step, but not when it runs away', () => {
+    const run = (speed: number) => {
+      const at = new THREE.Vector3(0, -0.7, -300);
+      const velocity = new THREE.Vector3(1.3, 0, 0);
+      const aim = make(world(slab(-320, false)), person(at), new THREE.Vector3(0.0018, 0, -1).normalize());
+      const predicted = make(world(slab(-320, false)), person(at), new THREE.Vector3(0.0018, 0, -1).normalize()).predict({ id: 't', velocity });
+      if (predicted.kind !== 'actor') throw new Error('expected a predicted hit');
+      aim.commit(predicted.actor, predicted.time, velocity, at);
+      return fly(aim, 1 / 120, () => (at.x += speed / 120)).kind;
+    };
+    expect(run(0)).toBe('actor');
+    expect(run(-4)).toBe('world');
+  });
 });

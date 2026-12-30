@@ -87,7 +87,7 @@ def interior(S, x=.37, zs=.10, y=.42, rear=None, dash=.78, wheelz=.42, console=T
     for s in (1, -1): o.append(rbox((s * .37, t(zq - .04, .075), zq - .04), (.40, .012, .15), .005, 'headliner', (.25, 0, 0)))
     return o
 def under(S):
-    zf, zr = S['zf'], S['zr']; o = [tube([(.42, .22, S['axles'][1] - .1), (.45, .24, zr + .35), (.45, .25, zr + .05)], .032, 'steel', 14)]
+    zf, zr = S['zf'], S['zr']; bt = curve(S['bottom'], .1); o = [tube([(.42, float(bt(zr + .6)) + .03, S['axles'][1] - .2), (.45, float(bt(zr + .35)) - .005, zr + .35), (.45, float(bt(zr + .12)) - .02, zr + .07)], .030, 'steel', 14)]
     for a in S['axles']: o.append(cyl((0, S['wheel'][0], a), .035, S['track'] * 2 - .1, 'x', 'frame', 12))
     return o
 
@@ -141,7 +141,7 @@ def suv():
         for s, k in SIDES:
             for a in S['axles']: c['det'].append(tube(on(c, k, [(a + (S['arch'] + .028) * math.cos(t), S['wheel'][0] + (S['arch'] + .028) * math.sin(t)) for t in np.linspace(-.15, math.pi + .15, 32)], .003), .012, 'black', 6, .030, up=(1, 0, 0)))
             c['det'].append(tube(on(c, k, [(z, .43) for z in np.linspace(.96, -.94, 24)], .008), .016, 'black', 8, .045))
-        c['det'] += under(S); q = c['ray'](1, (0, 0, -1.94), 2.5, .5); c['det'].append(rbox((0, 1.655, -2.05), (1.12, .035, .26), .014, 'paint', (.10, 0, 0))); c['det'].append(tube([(x, 1.633, -2.175) for x in np.linspace(-.16, .16, 5)], .005, 'lampBrake', 6)); c['det'].append(tube(on(c, 'r', [(.02 + .05 * i, 1.215 + .004 * i) for i in range(9)], .014), .006, 'black', 6))
+        c['det'] += under(S); q = c['ray'](1, (0, 0, -1.94), 2.5, .5); ys = float(c['ray'](1, (0, 0, -1.93), 2.5, .5)[1]); c['det'].append(rbox((0, ys - .004, -2.03), (1.14, .034, .24), .014, 'paint', (-.16, 0, 0))); c['det'].append(tube([(x, ys - .03, -2.152) for x in np.linspace(-.16, .16, 5)], .005, 'lampBrake', 6)); c['det'].append(tube(on(c, 'r', [(.02 + .05 * i, 1.215 + .004 * i) for i in range(9)], .014), .006, 'black', 6))
         ypath(c, [(0, z) for z in np.linspace(-1.50, -1.70, 7)], .02, [.004, .012, .014, .016, .017, .015, .012], 'gloss', [.004, .015, .028, .04, .048, .05, .046])
     S['details'] = details; S['interior'] = lambda S: interior(S, y=.60, zs=.12, rear=-.78, dash=.80, wheelz=.44, ytop=1.10); return S
 

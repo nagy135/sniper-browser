@@ -5,6 +5,8 @@ import type { ActorHit, ActorSystem, WorldHit } from './types';
 
 export const STEP = 1 / 480;
 const MAX_FLIGHT = 4;
+/** How far (m) a target may stray from its predicted path and still be hit by a round the kill cam already follows */
+const FORGIVENESS = 0.6;
 
 export type ShotHit = { kind: 'actor'; actor: ActorHit; time: number; speed: number } | { kind: 'world'; world: WorldHit; time: number; speed: number } | { kind: 'lost'; time: number; speed: number };
 
@@ -32,6 +34,31 @@ export class Shot {
     this.bullet = { position: origin.clone(), velocity: direction.clone().multiplyScalar(ballistics.load.muzzleVelocity), time: 0 };
   }
 
+  private promise: { hit: ActorHit; time: number; start: THREE.Vector3; velocity: THREE.Vector3; position: THREE.Vector3 } | null = null;
+  private readonly drift = new THREE.Vector3();
+
+  /**
+   * The kill cam has committed to this hit. A target that shifts its weight or changes step in the meantime is still hit;
+   * one that really moves away is not. `position` is the live position of the target.
+   */
+  commit(hit: ActorHit, time: number, velocity: THREE.Vector3, position: THREE.Vector3): void {
+    this.promise = { hit, time, start: position.clone(), velocity: velocity.clone(), position };
+  }
+
+  private kept(actor: ActorHit | null): ActorHit | null {
+    const p = this.promise;
+    if (!p) return actor;
+    if (actor) return actor.actorId === p.hit.actorId ? { ...actor, zone: p.hit.zone } : actor;
+    if (this.bullet.time < p.time - 1e-9) return null;
+    this.promise = null;
+    if (this.strayed(p).length() > FORGIVENESS) return null;
+    return { ...p.hit, point: p.hit.point.clone().add(p.position).sub(p.start) };
+  }
+
+  private strayed(p: NonNullable<Shot['promise']>): THREE.Vector3 {
+    return this.drift.copy(p.position).sub(p.start).addScaledVector(p.velocity, -this.bullet.time);
+  }
+
   private advance(lead: { id: string; velocity: THREE.Vector3 } | null): boolean {
     const b = this.bullet;
     this.previous.copy(b.position);
@@ -41,7 +68,8 @@ export class Shot {
     // Walk everything on this short segment in the order the bullet meets it.
     for (let guard = 0; guard < 8; guard++) {
       const world = this.solid(from, end);
-      const actor = this.person(from, world ? world.point : end, lead);
+      const seen = this.person(from, world ? world.point : end, lead);
+      const actor = lead ? seen : this.kept(seen);
       const speed = b.velocity.length();
       if (actor) {
         this.hit = { kind: 'actor', actor, time: b.time, speed };
@@ -121,6 +149,9 @@ export class Shot {
 
   /** Smooth position between fixed steps for slow motion */
   renderPosition(out: THREE.Vector3): THREE.Vector3 {
-    return out.copy(this.bullet.position).addScaledVector(this.bullet.velocity, this.hit ? 0 : this.carry);
+    out.copy(this.bullet.position).addScaledVector(this.bullet.velocity, this.hit ? 0 : this.carry);
+    const p = this.promise;
+    if (p && !this.hit && this.strayed(p).length() <= FORGIVENESS) out.addScaledVector(this.drift, Math.min(1, this.bullet.time / p.time) ** 2);
+    return out;
   }
 }

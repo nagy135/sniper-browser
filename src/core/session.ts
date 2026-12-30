@@ -282,6 +282,7 @@ export class Session implements PlayerWorld {
     if (!d.settings.killCam) return;
     const predicted: ShotHit = make().predict({ id: target.id, velocity: target.velocity.clone() });
     if (predicted.kind === 'actor' && predicted.actor.actorId === target.id && lethal(predicted.actor.zone)) {
+      flight.shot.commit(predicted.actor, predicted.time, target.velocity, target.position);
       this.killCam = new KillCam(flight.shot, target, predicted.time, predicted.actor.zone, this.collision, predicted.actor.point.distanceTo(origin));
     }
   }
