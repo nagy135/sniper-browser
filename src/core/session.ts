@@ -46,6 +46,8 @@ const FORWARD = new THREE.Vector3(0, 0, -1);
 const HEARING_MASK = 0.5;
 
 /** One attempt at one mission: world, player, rifle, bullets, alarm state and outcome. */
+const CONFIRM = ['Good hit. Target down.', 'Target down. Clean work.', 'Hit confirmed. Pack up.', 'That is a kill. Get out of there.'];
+
 export class Session implements PlayerWorld {
   readonly player: Player;
   readonly rifle: Rifle;
@@ -208,11 +210,12 @@ export class Session implements PlayerWorld {
   }
 
   say(speaker: string, text: string, delay = 0, seconds?: number): void {
+    if (this.ending?.success) return; // whatever the script still had to say is out of date
     this.radio.push({ speaker, text, at: this.time + delay, seconds: seconds ?? clamp(1.6 + text.length * 0.055, 2.4, 8) });
   }
 
   private updateRadio(): void {
-    if (this.time < this.radioBusyUntil) return;
+    if (this.time < this.radioBusyUntil || (this.killCam && !this.ending)) return;
     const i = this.radio.findIndex((l) => l.at <= this.time);
     if (i < 0) return;
     const [line] = this.radio.splice(i, 1);
@@ -327,6 +330,9 @@ export class Session implements PlayerWorld {
         others.forEach((o) => o.alarm(hit.actor.point));
         this.pendingAlarm = null;
         this.deferred = null;
+        this.radio.length = 0;
+        this.radioBusyUntil = 0;
+        this.say('Overwatch', CONFIRM[Math.floor(this.time * 7) % CONFIRM.length], 0.25);
         this.end(true, 'Target down.', this.killCam ? 3.4 : 3.2);
       } else if (isTarget) {
         this.killCam = null;
