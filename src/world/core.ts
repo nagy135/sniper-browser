@@ -12,7 +12,7 @@ export interface WorldPart {
 export const kit = {
   renderer: null as THREE.WebGLRenderer | null,
   quality: 'high' as Quality,
-  base: './assets',
+  base: `${import.meta.env.BASE_URL}assets`,
   anisotropy: 8,
 };
 

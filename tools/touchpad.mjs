@@ -21,13 +21,13 @@ const check = (name, ok, detail = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} 
 const wait = (ms) => page.waitForTimeout(ms);
 const key = async (k, ms = 700) => { await page.keyboard.press(k); await wait(ms); return state(); };
 try {
-  await page.goto(base);
+  await page.goto(base, { timeout: 60000 });
   await until('title');
   await page.keyboard.press('Enter');
   await until('briefing'); await wait(400); await snap('briefing-mouse');
   await page.locator('label:has(input[name=pointer][value=touchpad])').click(); await wait(200); await snap('briefing');
   await page.getByRole('button', { name: 'Deploy' }).click();
-  await until('hud'); await wait(800);
+  await until('hud', 90000); await wait(800);
   let s = await key('KeyZ', 1500);
   check('the tutorial names the touchpad controls', s.objective.includes('(V)'), s.objective);
   s = await key('Space'); check('Space does nothing outside the scope', s.stance === 'prone' && s.shots === 0);
@@ -61,7 +61,7 @@ try {
   s = await key('Space', 300); check('Space while the bolt cycles changes nothing', s.stance === "prone" && s.shots === 1, `${s.stance} ${s.shots}`);
   await until('debrief', 60000); await wait(500);
   await page.getByRole('button', { name: 'Retry' }).click();
-  await until('hud'); await wait(500);
+  await until('hud', 90000); await wait(500);
   await key('KeyZ', 1500); await key('KeyV', 900);
   s = await key('Space', 300); check('Space fires in the scope', s.shots === 1);
   await page.keyboard.press('KeyP'); await until('pause'); await wait(300);

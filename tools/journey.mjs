@@ -21,7 +21,7 @@ try {
   await page.keyboard.press('Enter');
   await until('briefing'); await page.waitForTimeout(500); await snap('briefing'); step('briefing');
   await page.keyboard.press('Enter');
-  await until('hud'); step('mission running');
+  await until('hud', 90000); step('mission running');
   await page.waitForTimeout(800); await snap('hip');
   await page.keyboard.press('KeyC');
   await page.mouse.move(800, 450);
@@ -38,7 +38,7 @@ try {
   await page.keyboard.press('Tab'); await page.waitForTimeout(500); await snap('intel'); await page.keyboard.press('Tab');
   await until('debrief', 45000); await page.waitForTimeout(1500); await snap('debrief'); step('debrief');
   await page.keyboard.press('Enter');
-  await until('hud'); step('retry runs');
+  await until('hud', 90000); step('retry runs');
 } catch (e) {
   step(`stopped on screen "${await screen()}": ${e.message.split('\n')[0]}`); await snap('stopped'); process.exitCode = 1;
 }

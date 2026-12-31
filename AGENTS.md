@@ -15,7 +15,8 @@ Public copy: https://html.infiniter.tech/sniper-browser
 - Only the user-facing agent deploys. Subagents report back instead.
 
 The page is `sniper-browser.html` and all other files are in `sniper-browser-files` on the share host, so asset URLs must go
-through `import.meta.env.BASE_URL`. A path that starts with `/assets` works locally and breaks there.
+through `import.meta.env.BASE_URL`. A path such as `/assets` or `./assets` works locally and breaks there. After changing how
+anything loads, play the live copy too: `node tools/journey.mjs https://html.infiniter.tech/sniper-browser`.
 
 ## Checks
 
