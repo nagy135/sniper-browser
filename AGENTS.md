@@ -23,6 +23,8 @@ anything loads, play the live copy too: `node tools/journey.mjs https://html.inf
 - `npm run typecheck` and `npm test` must pass.
 - With `npm run dev` running: `node tools/journey.mjs` plays mission 1 with a mouse, `node tools/touchpad.mjs` with a touchpad,
   and `node tools/playtest.mjs m03` checks the shots and frame times of a mission. Stop the server afterwards.
+- After changing a mission's target route, wind, zero or position, update its `aim` entry, retake the hint pictures with
+  `node tools/aim.mjs m03` and prove them with `node tools/aim.mjs --check m03`.
 - `node tools/shot.mjs --url '/?mission=range' --ready window.__ready --eval "$(cat tools/regress.js)" --out shots/regress.png`
   checks the session rules.
 - Changes to touchpad controls must leave mouse handling as it is.

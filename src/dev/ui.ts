@@ -67,6 +67,7 @@ const missions: MissionDef[] = ROWS.map(([codename, place, localTime, rangeLabel
   },
   wind: { bearingDeg: 90, speed: 2, gust: 1, gustPeriod: 8 },
   shooter: { position: [0, 0, 0], yawDeg: 0, stance: 'crouch', area: [], zeroRange: 200, magazine: 5, reserve: 5, minMagnification: 4, maxMagnification: 16 },
+  aim: [{ label: 'At the car', range: [210, 307, 479, 352, 429, 538, 407, 1145][i], inclineDeg: -3, bearingDeg: 0, at: 0 }, ...(i === 6 ? [{ label: 'On the boat', range: 385, inclineDeg: -1, bearingDeg: 0, across: 2, at: 0 }] : [])],
   build: () => Promise.reject(new Error('mock')),
 }));
 

@@ -43,6 +43,7 @@ export const mission: MissionDef = {
     bloom: { strength: 0.5, threshold: 1.1, radius: 0.75 }, mirage: 0.04, weather: {}, air: { temperatureC: 7, pressureHpa: 1009, humidity: 0.88 },
   },
   wind: { bearingDeg: 250, speed: 0.8, gust: 0.5, gustPeriod: 14 },
+  aim: [{ label: 'On the phone', range: 210, inclineDeg: -7, bearingDeg: -2.3, at: 92 }],
   shooter: {
     position: [0, 26, 0], yawDeg: 7, pitchDeg: -6.5, stance: 'crouch', area: [[-3.2, -1.7], [3.4, -1.7], [4, 0.6], [3, 2.8], [-3, 2.8], [-3.8, 0.6]],
     zeroRange: 220, magazine: 5, reserve: 5, minMagnification: 5, maxMagnification: 20,

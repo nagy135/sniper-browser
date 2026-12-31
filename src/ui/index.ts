@@ -1,6 +1,7 @@
 /** DOM interface: menus, briefing, HUD and debrief. See the contract in src/core/types.ts. */
 import './ui.css';
 import type { MissionDef, MissionResult, Progress, Screen, Settings, Ui, UiActions } from '../core/types';
+import { aimHint } from './aim';
 import { missionPicture } from './art';
 import { Hud, KillCam } from './hud';
 import * as S from './screens';
@@ -29,6 +30,7 @@ class GameUi implements Ui {
   private readonly cam = new KillCam();
   private readonly menu = el('<main class="screen"></main>');
   private readonly intel = el('<div class="intel-layer" inert></div>');
+  private readonly aim = el('<div class="aim-layer" inert></div>');
   private readonly subs = el('<div class="subtitles" aria-live="polite"></div>');
   private readonly toasts = el('<div class="toasts" role="status"></div>');
   private readonly black = el('<div class="fade" aria-hidden="true"></div>');
@@ -41,6 +43,9 @@ class GameUi implements Ui {
   private lastTip = -1;
   private blocked = false;
   private intelOpen = false;
+  private aimView = -1; // which picture of the aiming hint is open
+  private aimFrom: HTMLElement | null = null;
+  private aimAlone = false; // opened straight from the rifle, so closing it closes the briefing too
   private subTimer = 0;
   private subEnd = 0;
   private subLeft = 0; // seconds a paused line still has to stay
@@ -56,12 +61,22 @@ class GameUi implements Ui {
     root.dataset.pointer = settings.pointer;
     const still = document.createElement('div');
     still.className = 'title-still';
-    root.replaceChildren(still, this.hudView.root, this.cam.root, this.intel, this.menu, this.subs, this.toasts, this.black);
+    root.replaceChildren(still, this.hudView.root, this.cam.root, this.intel, this.menu, this.aim, this.subs, this.toasts, this.black);
     this.hudView.showFps = settings.showFps;
     this.menu.addEventListener('click', (e) => this.onClick(e));
     this.menu.addEventListener('input', (e) => this.onInput(e));
     this.menu.addEventListener('submit', (e) => e.preventDefault());
-    this.intel.addEventListener('click', (e) => { if ((e.target as Element).closest('[data-act="close-intel"]')) this.toggleIntel(false); });
+    this.intel.addEventListener('click', (e) => {
+      const act = (e.target as Element).closest<HTMLElement>('[data-act]')?.dataset.act;
+      if (act === 'close-intel') this.toggleIntel(false);
+      else if (act === 'aim-hint') this.showAim(0);
+    });
+    this.aim.addEventListener('click', (e) => {
+      const t = e.target as Element;
+      const view = t.closest<HTMLElement>('[data-view]')?.dataset.view;
+      if (view) this.showAim(Number(view));
+      else if (t === this.aim || t.closest('[data-act="close-aim"]')) this.showAim(-1);
+    });
     // Capture phase, so a key the menu uses never reaches the game.
     window.addEventListener('keydown', (e) => this.onKey(e), { capture: true });
     // Pointer lock can drop a moment before the window reports the blur.
@@ -89,6 +104,7 @@ class GameUi implements Ui {
     this.root.dataset.screen = screen;
     this.root.classList.toggle('at-title', screen === 'title' || ((screen === 'settings' || screen === 'controls') && this.back === 'title'));
     this.toggleIntel(false);
+    this.showAim(-1);
     this.loadBar = this.loadLabel = null;
     if (screen === 'hud' && from !== 'pause') this.hudView.reset();
     if (screen !== 'hud') this.killCam(null);
@@ -160,6 +176,7 @@ class GameUi implements Ui {
       case 'quit': this.selected = m?.id ?? ''; this.actions.quitToMenu(); break;
       case 'to-missions': this.selected = m?.id ?? ''; this.actions.quitToMenu(); if (this.current !== 'missions') this.show('missions'); break;
       case 'intel': this.toggleIntel(true); break;
+      case 'aim-hint': this.showAim(0); break;
       case 'back': this.goBack(); break;
     }
   }
@@ -180,9 +197,16 @@ class GameUi implements Ui {
     const take = (): void => { e.preventDefault(); e.stopImmediatePropagation(); };
     if (this.current === 'hud') {
       if (e.code === 'Tab') { e.preventDefault(); if (!e.repeat) this.toggleIntel(); }
+      // The mouse belongs to the rifle here, so the key also steps through the pictures.
+      if (e.code === 'KeyH') { take(); if (!e.repeat) this.stepAim(); }
       return;
     }
     if (!MENUS.has(this.current)) return;
+    if (this.aimView >= 0) {
+      if (e.code === 'Escape' || e.code === 'KeyH') { take(); if (!e.repeat) this.showAim(-1); }
+      return;
+    }
+    if (e.code === 'KeyH' && !e.repeat && (this.current === 'briefing' || this.current === 'pause')) { take(); this.showAim(0); return; }
     if (this.intelOpen && (e.code === 'Escape' || e.code === 'Tab')) { take(); this.toggleIntel(false); return; }
     if (e.code === 'Escape') {
       // The key press that opened the pause menu must not close it again.
@@ -310,12 +334,39 @@ class GameUi implements Ui {
   toggleIntel(open = !this.intelOpen): void {
     if (open === this.intelOpen || (open && !this.mission)) return;
     this.intelOpen = open;
+    if (!open) this.showAim(-1);
     if (open && this.mission) {
       this.intel.innerHTML = `<button class="intel-close" data-act="close-intel" aria-label="Close briefing"><kbd>Tab</kbd>Close</button>${S.dossier(this.mission)}`;
       this.hudView.recallObjective();
     }
     this.intel.inert = !open;
     this.root.classList.toggle('intel-open', open);
+  }
+
+  private stepAim(): void {
+    if (this.aimView < 0 && !this.intelOpen) { this.toggleIntel(true); this.aimAlone = true; }
+    this.showAim(this.aimView + 1 < (this.mission?.aim.length ?? 0) ? this.aimView + 1 : -1);
+  }
+
+  /** The aiming hint lies on top of the briefing, in the menu and in the field. -1 closes it. */
+  private showAim(view: number): void {
+    const m = this.mission;
+    if (view === this.aimView || (view >= 0 && !m?.aim[view])) return;
+    const wasOpen = this.aimView >= 0;
+    this.aimView = view;
+    const open = view >= 0;
+    if (open && m) {
+      if (!wasOpen) this.aimFrom = document.activeElement as HTMLElement | null;
+      this.aim.innerHTML = aimHint(m, view, this.settings.difficulty);
+    }
+    this.aim.inert = !open;
+    this.menu.inert = open;
+    this.root.classList.toggle('aim-open', open);
+    if (this.current !== 'hud') {
+      if (open) this.aim.querySelector<HTMLElement>(`[data-view="${view}"], [data-act="close-aim"]`)?.focus({ preventScroll: true });
+      else if (this.aimFrom?.isConnected) this.aimFrom.focus({ preventScroll: true });
+    }
+    if (!open && this.aimAlone) { this.aimAlone = false; this.toggleIntel(false); }
   }
 
   subtitle(speaker: string, text: string, seconds: number): void {

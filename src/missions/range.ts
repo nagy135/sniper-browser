@@ -12,6 +12,7 @@ export const range: MissionDef = {
     bloom: { strength: 0.35, threshold: 1.1, radius: 0.7 }, mirage: 0.2, weather: {}, air: { temperatureC: 15, pressureHpa: 1013, humidity: 0.4 },
   },
   wind: { bearingDeg: 90, speed: 3, gust: 2, gustPeriod: 9 },
+  aim: [],
   shooter: { position: [0, 0, 0], yawDeg: 0, stance: 'prone', area: [[-4, -4], [4, -4], [4, 4], [-4, 4]], zeroRange: 100, magazine: 5, reserve: 10, minMagnification: 5, maxMagnification: 25 },
   async build(ctx) {
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#6c6a4c', roughness: 1 }));

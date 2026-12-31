@@ -60,6 +60,7 @@ export const mission: MissionDef = {
     bloom: { strength: 0.5, threshold: 1.1, radius: 0.7 }, mirage: 0, weather: { rain: 0.3 }, air: { temperatureC: 7, pressureHpa: 1004, humidity: 0.85 },
   },
   wind: { bearingDeg: 82, speed: 3.2, gust: 2.6, gustPeriod: 10 },
+  aim: [{ label: 'At the window', range: 538, inclineDeg: -1.4, bearingDeg: 2.6, at: 58 }],
   shooter: { position: [-0.4, SLAB, -1.65], yawDeg: 1.5, pitchDeg: -1.7, stance: 'crouch', area: [[-2.0, -1.72], [1.05, -1.72], [1.15, -2.3], [3.0, -2.3], [3.0, 0.1], [1.8, 1.6], [-2.0, 0.1]], zeroRange: 500, magazine: 5, reserve: 5, minMagnification: 6, maxMagnification: 25 },
   timeLimit: 270,
   async build(ctx): Promise<MissionRuntime> {

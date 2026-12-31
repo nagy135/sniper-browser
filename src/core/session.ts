@@ -6,6 +6,7 @@ import type { Effects } from './effects';
 import type { Environment } from './environment';
 import type { Input } from './input';
 import { KillCam } from './killcam';
+import { windFactor } from './hold';
 import { DEG, bearingToVector, bearingToYaw, clamp, noise1, vectorToBearing } from './math';
 import { Player, type PlayerWorld } from './player';
 import { Rifle } from './rifle';
@@ -201,9 +202,7 @@ export class Session implements PlayerWorld {
     const phase = (t / w.gustPeriod) * 2 + (p.x + p.z) * 0.004;
     const gust = Math.max(0, noise1(phase, 11) * 0.75 + noise1(phase * 2.7, 12) * 0.3);
     const swing = noise1(t / (w.gustPeriod * 1.8), 13) * 16;
-    // Wind picks up a little away from ground cover
-    const height = clamp(0.88 + (p.y - this.player.feet.y) * 0.004, 0.75, 1.2);
-    return bearingToVector(w.bearingDeg + swing, out).multiplyScalar((w.speed + w.gust * gust) * height);
+    return bearingToVector(w.bearingDeg + swing, out).multiplyScalar((w.speed + w.gust * gust) * windFactor(p.y - this.player.feet.y));
   }
 
   private aimDirection(out: THREE.Vector3): THREE.Vector3 {

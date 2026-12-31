@@ -53,6 +53,7 @@ export const mission: MissionDef = {
     bloom: { strength: 0.45, threshold: 1.1, radius: 0.75 }, mirage: 0.12, weather: {}, air: AIR,
   },
   wind: { bearingDeg: 96, speed: 2.8, gust: 2, gustPeriod: 11 },
+  aim: [{ label: 'In the garden', range: 429, inclineDeg: -2, bearingDeg: -1.8, at: 85 }],
   shooter: {
     position: [0, 15, 0], yawDeg: 0, pitchDeg: -2.4, stance: 'prone', area: [[-2.4, -1.6], [2.6, -1.6], [3.4, 0.6], [2.4, 3], [-2.2, 3], [-3.2, 0.6]],
     zeroRange: ZERO, magazine: 5, reserve: 5, minMagnification: 5, maxMagnification: 25,

@@ -57,7 +57,7 @@ export function dossier(m: MissionDef): string {
     <div><section class="who"><h2>${esc(b.target.name)}</h2>${b.target.alias ? `<p class="alias">Known as ${esc(b.target.alias)}</p>` : ''}
       <p class="desc">${esc(b.target.description)}</p>
       ${b.target.tells.length ? `<h3 class="pencil">How to know the target</h3><ul class="tells">${b.target.tells.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}</section>
-    ${b.hints.length ? `<section class="hints"><h3>Advice</h3>${b.hints.map((x) => `<p>${esc(x)}</p>`).join('')}</section>` : ''}</div>
+    ${b.hints.length || m.aim.length ? `<section class="hints"><h3>Advice</h3>${m.aim.length ? '<button class="aim-hint" data-act="aim-hint"><kbd>H</kbd>Show me where to aim</button>' : ''}${b.hints.map((x) => `<p>${esc(x)}</p>`).join('')}</section>` : ''}</div>
     <div><section class="situation"><h3>Situation</h3>${b.situation.map((p) => `<p>${esc(p)}</p>`).join('')}</section>
     <section class="orders"><h3>Objectives</h3><ul>${b.objectives.map((o) => `<li>${esc(o)}</li>`).join('')}</ul></section>
     <section class="intel"><h3>Conditions</h3><dl>${b.intel.map((i) => `<div><dt>${esc(i.label)}</dt><dd>${esc(i.value)}</dd></div>`).join('')}</dl></section></div>
@@ -154,7 +154,7 @@ const KEYS: [string, [keys: string[], action: string, only?: Pointer][]][] = [
   ['Range and turrets', [
     [['B'], 'Binocular rangefinder'], [['F'], 'Range the point you are aiming at'], [['G'], 'Dial in the firing solution'], [['↑', '↓'], 'Elevation turret'], [['←', '→'], 'Windage turret'], [['Backspace'], 'Zero the turrets'],
   ]],
-  ['Mission', [[['Tab'], 'Briefing'], [['Esc', 'P'], 'Pause']]],
+  ['Mission', [[['Tab'], 'Briefing'], [['H'], 'Where to aim'], [['Esc', 'P'], 'Pause']]],
 ];
 export const controls = (): string => `${topbar('Controls', aimWith(false))}<div class="keys" tabindex="-1">${KEYS.map(([name, rows]) => `<section><h2>${name}</h2><dl>${rows.map(([k, t, only]) => `<div${only ? ` class="for-${only}"` : ''}><dt>${k.map((x) => `<kbd>${x}</kbd>`).join('')}</dt><dd>${t}</dd></div>`).join('')}</dl></section>`).join('')}</div>`;
 

@@ -342,6 +342,36 @@ html { font-size: clamp(13px, min(5px + 0.7vw, 5px + 1.25vh), 34px); }
 .cb .fps { display: none; position: absolute; left: 50%; top: .4rem; translate: -50% 0; font-size: .9rem; font-weight: 600; }
 .cb .has-fps .fps { display: block; }
 
+/* ---- where to aim ---- */
+.cb .aim-hint { display: inline-flex; align-items: center; gap: .7rem; margin-bottom: .9rem; padding: .6rem 1.1rem .6rem .7rem; background: var(--ink); color: var(--paper); font-weight: 600; border-radius: .15rem; }
+.cb .aim-hint:hover { background: #000; }
+.cb .aim-layer { position: absolute; inset: 0; z-index: 4; display: grid; padding: var(--edge); overflow: auto; background: rgb(9 12 12 / .985); visibility: hidden; opacity: 0; transition: opacity .18s, visibility 0s .18s; }
+.cb.aim-open .aim-layer { visibility: visible; opacity: 1; pointer-events: auto; transition: opacity .18s; }
+.cb .aim-card { margin: auto; display: grid; grid-template-columns: auto minmax(0, 27rem); align-items: center; gap: 3.6rem; }
+.cb .sight { position: relative; margin: 0; width: min(calc(100vh - 2 * var(--edge)), 54vw); aspect-ratio: 1; }
+.cb .sight img { display: block; width: 100%; height: 100%; }
+.cb .sight .glass { position: absolute; inset: 0; scale: 1.05; clip-path: circle(47.3%); background: #000; }
+.cb .sight svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cb .sight :is(path, circle) { fill: none; stroke: #ffc44d; stroke-width: calc(var(--u) * .9); }
+.cb .sight .under { stroke: rgb(0 0 0 / .6); stroke-width: calc(var(--u) * 2.1); }
+.cb .sight mask circle { fill: #000; stroke: none; }
+.cb .sight text { fill: #ffc44d; font-weight: 700; paint-order: stroke; stroke: rgb(0 0 0 / .75); stroke-width: calc(var(--u) * 1.6); stroke-linejoin: round; }
+.cb .wide { position: absolute; right: -2.4rem; bottom: 0; width: 27%; text-align: center; }
+.cb .wide > div { position: relative; }
+.cb .wide img { clip-path: circle(47.3%); height: auto; }
+.cb .wide::before { content: ''; position: absolute; left: -2%; top: -2%; width: 104%; aspect-ratio: 1; border-radius: 50%; background: #080a0a; z-index: -1; }
+.cb .wide span { display: block; font-size: .95rem; color: var(--bone-soft); }
+.cb .aim-text { display: grid; gap: 1rem; justify-items: start; }
+.cb .aim-text h2 { font-size: 2.3rem; font-weight: 640; font-stretch: 112%; line-height: 1.1; letter-spacing: -.02em; }
+.cb .aim-text .lede { font-weight: 600; font-size: 1.4rem; line-height: 1.35; }
+.cb .aim-text p:not(.lede) { color: var(--bone-soft); text-wrap: pretty; }
+.cb .aim-text .secondary { display: inline-flex; align-items: center; gap: .7rem; text-decoration: none; }
+.cb .aim-text .secondary:hover { text-decoration: underline; }
+.cb .views { display: flex; background: rgb(227 229 218 / .12); border-radius: .15rem; }
+.cb .views button { padding: .45rem 1rem; border-radius: .15rem; }
+.cb .views button:hover { background: rgb(227 229 218 / .12); }
+.cb .views button[aria-pressed=true] { background: var(--paper); color: var(--ink); font-weight: 600; }
+
 /* ---- layers above the hud ---- */
 .cb .intel-layer { position: absolute; inset: 0; visibility: hidden; transition: visibility 0s .28s; z-index: 3; }
 .cb .intel-layer .sheet { position: absolute; right: 0; top: 0; bottom: 0; width: min(64rem, 74vw); transform: translateX(102%); transition: transform .28s var(--ease); }
@@ -403,6 +433,8 @@ html { font-size: clamp(13px, min(5px + 0.7vw, 5px + 1.25vh), 34px); }
   .cb .tells li::before { top: .7rem; }
 }
 @media (max-width: 900px) {
+  .cb .aim-card { grid-template-columns: minmax(0, 1fr); gap: 2rem; justify-items: center; }
+  .cb .sight { width: min(78vw, 70vh); }
   .cb .screen-missions { overflow: auto; }
   .cb .reel { flex-direction: column; flex: none; }
   .cb .panel { flex: none; height: 4rem; transition: height .4s var(--ease); }

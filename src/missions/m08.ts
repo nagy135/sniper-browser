@@ -63,6 +63,7 @@ export const mission: MissionDef = {
     mirage: 0.85, weather: { dust: 0.4 }, air: AIR,
   },
   wind: WIND,
+  aim: [{ label: 'On the balcony', range: 1150, inclineDeg: -2.5, bearingDeg: 0.2, at: 42 }],
   shooter: {
     position: [0, EDGE, 0], yawDeg: 0, pitchDeg: -2.5, stance: 'prone', area: [[-1.9, -0.55], [3.2, -0.55], [3.2, 2.6], [-1.5, 2.6]],
     zeroRange: ZERO, magazine: 5, reserve: 5, minMagnification: 6, maxMagnification: 40,

@@ -68,6 +68,7 @@ export const mission: MissionDef = {
     mirage: 0, weather: { snow: 1 }, air: { temperatureC: -11, pressureHpa: 801, humidity: 0.85 },
   },
   wind,
+  aim: [{ label: 'At the checkpoint', range: 479, inclineDeg: -5.3, bearingDeg: 1.6, at: 62 }],
   shooter: {
     position: [0, 45, 0.1], yawDeg: 0.6, pitchDeg: -5.2, stance: 'prone', area: [[-1.7, -0.5], [4.2, -0.5], [4.4, 3.2], [-2.6, 3.2]],
     zeroRange: 100, magazine: 5, reserve: 5, minMagnification: 5, maxMagnification: 25,

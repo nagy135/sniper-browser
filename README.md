@@ -47,6 +47,7 @@ Choose **Mouse** or **Touchpad** on any briefing or in Settings. Mouse is the de
 | G | Dial in the firing solution |
 | Arrow keys | Elevation and windage turrets, Backspace returns them to zero |
 | Tab | Briefing |
+| H | Where to aim |
 | Esc | Pause |
 
 ## Missions
@@ -71,6 +72,8 @@ node tools/playtest.mjs m01      # loads a mission in Chrome, checks shots and f
 node tools/journey.mjs           # plays mission 1 with a mouse
 node tools/touchpad.mjs          # plays mission 1 with a touchpad
 node tools/stills.mjs            # renders the mission pictures from the game
+node tools/aim.mjs m03           # renders the “Where to aim” pictures of a mission
+node tools/aim.mjs --check m03   # fires with the chest on the mark of the hint
 ```
 
 Open a mission directly with `/?mission=m01`. `/?mission=range` is a firing range for testing.

@@ -257,6 +257,20 @@ export interface MissionBrief {
   hints: string[];
 }
 
+/** A moment the briefing explains with a picture through the scope (tools/aim.mjs takes the pictures). */
+export interface AimMoment {
+  /** Shown in the briefing when there is more than one */
+  label: string;
+  /** From the shooter to the target's chest */
+  range: number;
+  inclineDeg: number;
+  bearingDeg: number;
+  /** Speed across the view in m/s, positive to the right */
+  across?: number;
+  /** Mission time of the picture, seconds */
+  at: number;
+}
+
 export interface ShooterConfig {
   position: [number, number, number]; // ground position
   yawDeg: number; // compass bearing the player starts looking at
@@ -289,6 +303,7 @@ export interface MissionDef {
   env: EnvConfig;
   wind: WindConfig;
   shooter: ShooterConfig;
+  aim: AimMoment[];
   /** Seconds until the opportunity is gone; undefined = no limit */
   timeLimit?: number;
   /** Seconds the player has after an alarm before the target escapes, used if the target has no escape script */

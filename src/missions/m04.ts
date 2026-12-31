@@ -59,6 +59,7 @@ export const mission: MissionDef = {
     bloom: { strength: 0.55, threshold: 1.2, radius: 0.74 }, mirage: 0, weather: { rain: 1, lightning: true }, air: { temperatureC: 9, pressureHpa: 1002, humidity: 0.97 },
   },
   wind: { bearingDeg: 95, speed: 3.6, gust: 2.4, gustPeriod: 11 },
+  aim: [{ label: 'On the quay', range: 352, inclineDeg: -3.5, bearingDeg: -1.1, at: 76 }],
   shooter: { position: [0, DECK, -0.7], yawDeg: 358, pitchDeg: -3.4, stance: 'crouch', area: [[-3.4, -0.86], [3.4, -0.86], [3.4, 1.1], [-3.4, 1.1]], zeroRange: 100, magazine: 5, reserve: 5, minMagnification: 5, maxMagnification: 25 },
   timeLimit: 300,
 
