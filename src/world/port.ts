@@ -80,20 +80,20 @@ const RUST_VERT = /* glsl */ `vObj=position; vObjN=normal;
 #endif
 `;
 /** Painted steel with chips, streaks running down from edges, and sun-bleached tops. `h` = local height of the top edge. */
-function steelPaint(color: THREE.ColorRepresentation, rust: number, o: { roughness?: number; h?: number; key?: string; fragment?: string } & SurfaceOptions = {}): THREE.MeshStandardMaterial {
-  const { roughness = 0.52, h = 2.59, key = '', fragment = '', ...rest } = o;
+function steelPaint(color: THREE.ColorRepresentation, rust: number, o: { roughness?: number; h?: number; key?: string; fragment?: string; /** Rain and rust runs, 0–1 */ runs?: number } & SurfaceOptions = {}): THREE.MeshStandardMaterial {
+  const { roughness = 0.52, h = 2.59, key = '', fragment = '', runs = 1, ...rest } = o;
   const m = new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.1 });
   return patchSurface(m, {
-    macro: 0.12, key: `steel|${key}|${h}`, uniforms: { uRust: { value: rust } }, vertexPars: 'varying vec3 vObj; varying vec3 vObjN; varying float vSeed;', vertexEnd: RUST_VERT, fragmentPars: RUST_PARS + 'float kRust=0.0;',
+    macro: 0.12, key: `steel|${key}|${h}|${runs}`, uniforms: { uRust: { value: rust } }, vertexPars: 'varying vec3 vObj; varying vec3 vObjN; varying float vSeed;', vertexEnd: RUST_VERT, fragmentPars: RUST_PARS + 'float kRust=0.0;',
     fragment: /* glsl */ `${fragment}
       { float along=abs(vObjN.x)>abs(vObjN.z)?vObj.z:vObj.x; vec2 q=vec2(along+vSeed*3.0,vObj.y); float amt=uRust*(0.55+0.9*fract(vSeed*7.31));
         float big=kFbm(q*1.1+vSeed), mid=kFbm(q*6.0+vSeed*2.0), fine=kNoise(q*70.0);
         float edge=max(1.0-smoothstep(0.0,0.24,vObj.y),smoothstep(${(h - 0.16).toFixed(3)},${h.toFixed(3)},vObj.y));
         float chip=smoothstep(0.815-amt*0.24,0.85-amt*0.22,mid*0.62+big*0.26+edge*0.20*(0.4+amt)+fine*0.10);
-        float src=kNoise(vec2(q.x*4.3+vSeed,3.0)); float run=kNoise(vec2(q.x*19.0,q.y*0.7+vSeed))*kNoise(vec2(q.x*57.0,q.y*1.3));
+        float src=kNoise(vec2(q.x*4.3+vSeed,3.0)); float run=${runs.toFixed(2)}*kNoise(vec2(q.x*19.0,q.y*0.7+vSeed))*kNoise(vec2(q.x*57.0,q.y*1.3));
         float streak=smoothstep(0.16,0.42,run)*smoothstep(0.62-amt*0.25,0.8,src*0.7+big*0.4)*amt;
         diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*0.86+0.055,smoothstep(0.35,0.75,big)*0.5*(0.4+max(vObjN.y,0.0)));
-        diffuseColor.rgb*=1.0-0.30*smoothstep(0.1,0.5,run)*(0.4+amt);
+        diffuseColor.rgb*=1.0-0.55*smoothstep(0.1,0.5,run)*min(amt,0.8);
         vec3 rc=mix(vec3(0.045,0.021,0.013),vec3(0.135,0.058,0.027),clamp(mid*1.1+fine*0.35-0.2,0.0,1.0));
         diffuseColor.rgb=mix(diffuseColor.rgb,rc,clamp(streak*0.75,0.0,0.8)); diffuseColor.rgb=mix(diffuseColor.rgb,rc,chip); kRust=max(chip,streak*0.7); }`,
     roughnessCode: 'roughnessFactor=mix(roughnessFactor,0.9,kRust);', ...rest,
@@ -360,7 +360,7 @@ function industrialWheel(b: Builder, x: number, y: number, z: number, r: number,
   b.geo('tyre', new THREE.LatheGeometry(p.reverse(), 40).rotateZ(-Math.PI / 2).translate(x, y, z)); b.cyl(rim, x, y, z, r * 0.57, w * 0.5, 28, r * 0.57, 'x'); b.cyl('dark', x, y, z, r * 0.42, w * 0.56, 24, r * 0.42, 'x'); b.cyl(rim, x, y, z, r * 0.2, w * 0.72, 16, r * 0.2, 'x');
   for (let i = 0; i < 26; i++) { const a = (i / 26) * Math.PI * 2; for (const s of [1, -1]) b.box('tyre', x + s * w * 0.22, y + Math.cos(a) * r * 0.995, z + Math.sin(a) * r * 0.995, w * 0.42, 0.03, r * 0.09, 0, new THREE.Euler(a, s * 0.35, 0, 'YXZ')); }
 }
-function machineMaterials(color: THREE.ColorRepresentation): Record<string, THREE.Material> { return { body: steelPaint(color, 0.18, { key: 'mach', h: 99, roughness: 0.4 }), dark: plain('#17181a', 0.65, 0.2), tyre: plain('#121212', 0.92), rim: steelPaint('#c4c4bd', 0.3, { key: 'mach', h: 99 }), glass: glassMaterial(), steel: plain('#8b8f91', 0.3, 0.85), seat: plain('#202023', 0.8), lamp: lampMaterial('#fff3dc'), red: lampMaterial('#ff1a0a', '#5a0a08'), beacon: lampMaterial('#ff9a18', '#9a5a14') }; }
+function machineMaterials(color: THREE.ColorRepresentation): Record<string, THREE.Material> { return { body: steelPaint(color, 0.18, { key: 'mach', h: 99, roughness: 0.4, runs: 0.25 }), dark: plain('#17181a', 0.65, 0.2), tyre: plain('#121212', 0.92), rim: steelPaint('#c4c4bd', 0.3, { key: 'mach', h: 99 }), glass: glassMaterial(), steel: plain('#8b8f91', 0.3, 0.85), seat: plain('#202023', 0.8), lamp: lampMaterial('#fff3dc'), red: lampMaterial('#ff1a0a', '#5a0a08'), beacon: lampMaterial('#ff9a18', '#9a5a14') }; }
 export interface MachinePart extends PortPart { drive(distance: number): void; steer(angle: number): void }
 export interface ReachStackerPart extends MachinePart { /** raise 0–1, extend 0–1 */ setBoom(raise: number, extend: number): void; setLoad(color: THREE.ColorRepresentation | null): void }
 function wheelGroup(mats: Record<string, THREE.Material>, x: number, z: number, r: number, w: number): { pivot: THREE.Group; spin: THREE.Group; r: number } { const b = new Builder(); industrialWheel(b, 0, 0, 0, r, w, 'rim'); const spin = b.build(mats), pivot = new THREE.Group(); pivot.position.set(x, r, z); pivot.add(spin); return { pivot, spin, r }; }
@@ -397,8 +397,8 @@ export async function createForklift(o: { color?: THREE.ColorRepresentation; lig
   b.prism('body', [[-1.25, 0.35], [-1.32, 0.9], [-1.2, 1.12], [-0.55, 1.14], [-0.45, 0.98], [0.15, 0.95], [0.2, 0.5], [0.85, 0.5], [0.95, 0.85], [1.0, 0.85], [1.0, 0.28], [-1.1, 0.24]], 0, 1.08, 0.04); b.box('dark', 0, 0.62, -1.24, 1.0, 0.5, 0.22, 0.08); b.box('seat', 0, 1.13, -0.25, 0.48, 0.13, 0.48, 0.04); b.box('seat', 0, 1.46, -0.5, 0.46, 0.55, 0.12, 0.04);
   b.beam('dark', V(0, 0.55, 0.75), V(0, 1.22, 0.45), 0.06, 0.06, 8); b.geo('dark', new THREE.TorusGeometry(0.16, 0.014, 8, 26).rotateX(Math.PI / 2 - 0.55).translate(0, 1.25, 0.44)); b.box('dark', 0, 0.95, 0.88, 0.95, 0.2, 0.12, 0.03);
   for (const s of [1, -1]) { b.beam('dark', V(s * 0.48, 0.85, 0.95), V(s * 0.46, 2.12, 0.5), 0.065); b.beam('dark', V(s * 0.48, 1.05, -1.1), V(s * 0.46, 2.12, -0.75), 0.065); b.box('dark', s * 0.46, 2.12, -0.12, 0.06, 0.06, 1.3); b.box('lamp', s * 0.5, 1.95, 0.64, 0.14, 0.12, 0.08, 0.02); b.box('red', s * 0.46, 1.0, -1.3, 0.1, 0.16, 0.04); b.box('body', s * 0.54, 0.72, 0.68, 0.24, 0.05, 0.75, 0.02); b.box('dark', s * 0.36, 1.25, 1.12, 0.09, 2.15, 0.13, 0.01); b.cyl('steel', s * 0.24, 1.2, 1.1, 0.03, 1.9, 10); }
-  for (let i = 0; i < 6; i++) b.box('dark', 0, 2.13, -0.65 + i * 0.22, 0.9, 0.03, 0.04); b.box('dark', 0, 2.3, 1.12, 0.8, 0.08, 0.1); b.box('dark', 0, 0.35, 1.12, 0.8, 0.12, 0.1); b.cyl('beacon', 0, 2.22, -0.7, 0.05, 0.13, 12); b.cyl('body', 0, 1.27, -0.95, 0.15, 0.75, 20, 0.15, 'x'); root.add(b.build(mats));
-  const wheels = [wheelGroup(mats, 0.47, 0.72, 0.33, 0.24), wheelGroup(mats, -0.47, 0.72, 0.33, 0.24), wheelGroup(mats, 0.45, -0.85, 0.26, 0.18), wheelGroup(mats, -0.45, -0.85, 0.26, 0.18)]; wheels.forEach((w) => root.add(w.pivot));
+  for (let i = 0; i < 6; i++) b.box('dark', 0, 2.13, -0.65 + i * 0.22, 0.9, 0.03, 0.04); b.box('dark', 0, 2.3, 1.12, 0.8, 0.08, 0.1); b.box('dark', 0, 0.35, 1.12, 0.8, 0.12, 0.1); b.cyl('beacon', 0, 2.22, -0.7, 0.05, 0.13, 12); b.cyl('steel', 0, 1.27, -0.95, 0.15, 0.75, 20, 0.15, 'x'); b.cyl('dark', 0, 0.27, -0.85, 0.315, 1.096, 28, 0.315, 'x'); root.add(b.build(mats));
+  const wheels = [wheelGroup(mats, 0.47, 0.72, 0.33, 0.24), wheelGroup(mats, -0.47, 0.72, 0.33, 0.24), wheelGroup(mats, 0.5, -0.85, 0.26, 0.18), wheelGroup(mats, -0.5, -0.85, 0.26, 0.18)]; wheels.forEach((w) => root.add(w.pivot));
   const forks = new THREE.Group(), f = new Builder(); f.box('dark', 0, 0.42, 1.24, 0.95, 0.07, 0.05); f.box('dark', 0, 0.1, 1.24, 0.95, 0.07, 0.05); for (const s of [1, -1]) { f.box('steel', s * 0.27, 0.27, 1.3, 0.11, 0.54, 0.045); f.box('steel', s * 0.27, 0.03, 1.85, 0.11, 0.04, 1.1); } for (let i = 0; i < 6; i++) f.box('dark', -0.42 + i * 0.168, 0.85, 1.22, 0.03, 0.8, 0.03); f.box('dark', 0, 1.25, 1.22, 0.9, 0.04, 0.04); forks.add(f.build(mats)); root.add(forks);
   const lamps = lampSet(mats, root, [[0.5, 1.95, 0.72, 1], [-0.5, 1.95, 0.72, 1], [0, 2.3, -0.7, 0]]);
   const part: ForkliftPart = register({ object: root, drive(d) { for (const w of wheels) w.spin.rotation.x = (w.spin.rotation.x + d / w.r) % (Math.PI * 2); }, steer(a) { wheels[2].pivot.rotation.y = wheels[3].pivot.rotation.y = -a; }, setForks(h) { forks.position.y = clamp01(h / 3) * 3; }, setLights(v) { lamps.set(v); }, update(_dt, _t, c) { lamps.update(c); }, dispose() { disposeTree(root); } });

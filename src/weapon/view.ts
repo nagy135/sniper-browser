@@ -132,7 +132,9 @@ class Weapon implements WeaponView {
   private readonly armsRoot = new THREE.Group();
   private readonly fx = new Effects();
   private readonly sun = new THREE.DirectionalLight('#ffffff', 3);
-  private readonly fill = new THREE.HemisphereLight('#dfe9f5', '#8a8272', 0.5);
+  private readonly fill = new THREE.HemisphereLight('#f1eee6', '#a89a80', 0.5);
+  /** 1 = bright day, small at dusk and night so that black stays black */
+  private readonly lift = { value: 1 };
   private readonly sunDir = v3(-0.4, 0.8, 0.3).normalize();
   private readonly parts = new Map<string, THREE.Object3D>();
   private readonly partHome = new Map<string, THREE.Vector3>();
@@ -198,7 +200,12 @@ class Weapon implements WeaponView {
       texture('detail_leather.webp', false), texture('detail_cloth.webp', false),
     ]);
     const metal = new THREE.MeshStandardMaterial({ map: rc, roughnessMap: ro, metalnessMap: ro, aoMap: ro, normalMap: rn, roughness: 1, metalness: 1 });
-    metal.color.setScalar(1.05);
+    // worn coatings are never as black as the baked base colour
+    metal.onBeforeCompile = (sh) => {
+      sh.uniforms.uLift = this.lift;
+      sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n  diffuseColor.rgb = diffuseColor.rgb * 1.12 + vec3(0.020, 0.0205, 0.0215) * uLift;')
+        .replace('#include <common>', '#include <common>\nuniform float uLift;');
+    };
     for (const node of [...rifle.scene.children]) {
       node.traverse((o) => {
         const m = o as THREE.Mesh;
@@ -251,6 +258,7 @@ class Weapon implements WeaponView {
       s.uniforms.tCloth = { value: cloth };
       s.fragmentShader = s.fragmentShader
         .replace('#include <common>', '#include <common>\nuniform sampler2D tLeather, tCloth;')
+        .replace('#include <map_fragment>', '#include <map_fragment>\n  diffuseColor.rgb = diffuseColor.rgb * 1.12 + 0.018 * texture2D(roughnessMap, vRoughnessMapUv).b;')
         .replace('#include <normal_fragment_maps>', THREE.ShaderChunk.normal_fragment_maps.replace('mapN.xy *= normalScale;', `
           float gloveMask = texture2D(roughnessMap, vRoughnessMapUv).b;
           vec2 dUv = vNormalMapUv * vec2(1.0, 0.78);
@@ -280,8 +288,11 @@ class Weapon implements WeaponView {
     this.scene.environment = env;
     // the rifle is held in the open: a little more sky than the world gets, so dark metal keeps its edges,
     // and at night the hands never vanish completely.
-    this.scene.environmentIntensity = Math.max(0.15, intensity * lerp(1.65, 1.3, clamp(intensity)));
-    this.fill.intensity = intensity * 0.12 + sunIntensity * 0.07;
+    // By day bright ground bounces light into the shaded side that faces the player.
+    const day = clamp(sunIntensity / 3) * step(0.15, 0.5, this.sunDir.y);
+    this.lift.value = lerp(0.15, 1, day);
+    this.scene.environmentIntensity = Math.max(0.095, intensity * lerp(1.65, 1.3, clamp(intensity)) * (1 + 0.5 * day));
+    this.fill.intensity = intensity * 0.12 + Math.min(sunIntensity, 3.2) * lerp(0.07, 0.5, day);
     this.sunDir.copy(sunDir).normalize();
     this.sun.color.copy(sunColor);
     this.sun.intensity = sunIntensity;

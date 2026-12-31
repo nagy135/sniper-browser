@@ -4,12 +4,12 @@ import { airDensity, Ballistics, LOAD } from '../core/ballistics';
 import type { ActorSpec, ActorStep, EnvConfig, IntelItem, MissionDef, WindConfig } from '../core/types';
 import { createDust, smooth } from '../world';
 import { createVehicle } from '../world/vehicles';
-import { createFlames, createSmoke, Route } from './m03-kit';
+import { createFlames, createSmoke, lightShadows, Route } from './m03-kit';
 import { BALCONY, buildFort, buildHide, buildTerrain, dress, EDGE, floorAt, FORT_Z, height, LEVEL, ROOF, TERRACE, TRACK } from './m08-place';
 
 const AIR: EnvConfig['air'] = { temperatureC: 35, pressureHpa: 975, humidity: 0.12 };
 const ZERO = 100;
-const WIND: WindConfig = { bearingDeg: 84, speed: 3.2, gust: 1.5, gustPeriod: 13 };
+const WIND: WindConfig = { bearingDeg: 84, speed: 3.2, gust: 0.7, gustPeriod: 13 };
 const ballistics = new Ballistics(LOAD, AIR);
 const DOWNHILL = -Math.atan((EDGE - LEVEL - BALCONY) / 1150);
 const at = (range: number, wind = 0) => ballistics.solve(range, DOWNHILL, wind, ZERO);
@@ -41,14 +41,14 @@ export const mission: MissionDef = {
     intel: [
       { label: 'Range', value: '1,130 to 1,155 m, 3° downhill' },
       ...table,
-      { label: 'Wind', value: `Left to right, 3 to 5 m/s. ${reference.windageMil === 0 ? '' : `${Math.abs(reference.windageMil).toFixed(2)} mil for each 1 m/s`}` },
+      { label: 'Wind', value: `Left to right, about 3 m/s, small gusts. ${reference.windageMil === 0 ? '' : `${Math.abs(reference.windageMil).toFixed(2)} mil for each 1 m/s`}` },
       { label: 'Indicators', value: 'Red cloth on the tower, cooking smoke, dust on the terrace' },
       { label: 'Air', value: `${AIR.temperatureC} °C, density altitude ${densityAltitude.toLocaleString('en-GB')} m` },
     ],
     objectives: ['Find Merrin and stop him with one long shot'],
     hints: [
       'Range him with F, then dial elevation with the up arrow. One click is 0.1 mil.',
-      `Fire only when he has settled. He needs to stay put for ${Math.ceil(reference.time)} seconds after you press the trigger.`,
+      `Fire soon after he settles. If he walks off while the bullet is in the air, it misses. It flies for nearly ${Math.ceil(reference.time)} seconds.`,
       `If he strolls across your view, lead him by about ${mil((1.0 * reference.time * 1000) / 1150)} mil.`,
       'Heat shimmer leans with the wind. Straight up means the wind has dropped.',
     ],
@@ -94,6 +94,7 @@ export const mission: MissionDef = {
       createVehicle({ kind: 'box-truck', color: '#7d6a48', cargoColor: '#a59a80', dirt: 0.9, seed: 5 }),
       createVehicle({ kind: 'pickup', color: '#8c8f88', dirt: 0.9, seed: 9 }),
     ]);
+    for (const v of [buyerCar, ownCar, truck, pickup]) lightShadows(v.object);
     truck.object.position.set(...w3(22.5, 0, -4.6));
     truck.object.rotation.y = -Math.PI / 2;
     pickup.object.position.set(...w3(-33.5, 0, -12));
@@ -126,7 +127,9 @@ export const mission: MissionDef = {
 
     /* People */
     const inside = w3(0, BALCONY, -12.6);
-    const say = (text: string, delay = 0) => ctx.say('Overwatch', text, { delay });
+    const radio = (text: string, delay = 0) => ctx.say('Overwatch', text, { delay });
+    /** Routine lines: pointless once he is running */
+    const say = (text: string, delay = 0) => { if (!ctx.hasFlag('alarm')) radio(text, delay); };
     const routine: ActorStep[] = [
       // 1. Balcony
       { do: 'show' },
@@ -135,7 +138,7 @@ export const mission: MissionDef = {
       { do: 'play', clip: 'look-around', seconds: 5, face: 178 },
       { do: 'play', clip: 'phone', seconds: 13, face: 172 },
       { do: 'walk', to: w(4.3, -8.1), speed: 0.9 },
-      { do: 'play', clip: 'thoughtful', seconds: 10, face: 165 },
+      { do: 'play', clip: 'thoughtful', seconds: 14, face: 165 },
       { do: 'walk', to: w(0, -8.5), speed: 1.0 },
       { do: 'walk', to: w(0, -12.6), speed: 1.1 },
       { do: 'hide' },
@@ -146,10 +149,10 @@ export const mission: MissionDef = {
       // 2. Crates
       { do: 'walk', to: w(0, -7), speed: 1.2 },
       { do: 'walk', to: w(6.6, 4.4), speed: 1.15 },
-      { do: 'play', clip: 'thoughtful', seconds: 12, face: 25 },
+      { do: 'play', clip: 'thoughtful', seconds: 16, face: 25 },
       { do: 'play', clip: 'present', seconds: 6, face: 65 },
       { do: 'walk', to: w(11.6, 4.7), speed: 0.8 },
-      { do: 'play', clip: 'thoughtful', seconds: 11, face: 350 },
+      { do: 'play', clip: 'thoughtful', seconds: 14, face: 350 },
       // 3. Awning
       { do: 'walk', to: w(0, 6.2), speed: 1.15 },
       { do: 'walk', to: w(-15.4, 6.4), speed: 1.15 },
@@ -207,10 +210,6 @@ export const mission: MissionDef = {
     ctx.onFlag('courtyard', () => say('He is down in the courtyard, going to the crates. He always takes his time there.'));
     ctx.onFlag('awning', () => say('He is sitting down under the awning. You will not get him stiller than that.'));
     ctx.onFlag('terrace', () => say('Roof terrace, right side.'));
-    ctx.onFlag('alarm', () => {
-      say('They know. He will run for the dark car on the right. Lead him, or wait until he stops at the door.', 0.8);
-      ctx.setObjective('Stop Merrin before the car leaves');
-    });
 
     const escapeFrom = (x: number, y: number, z: number): ActorStep[] => {
       const run = (lx: number, lz: number): ActorStep => ({ do: 'run', to: w(lx, lz), speed: 3.9 });
@@ -229,7 +228,7 @@ export const mission: MissionDef = {
       targetId: 'merrin',
       update(dt, time) {
         ctx.windAt(probe, time, wind);
-        if (scenery.length) scenery.splice(0).forEach((o) => o.traverse((m) => (m.castShadow = false)));
+        if (scenery.length) [...scenery.splice(0), terrain.object].forEach((o) => o.traverse((m) => (m.castShadow = false)));
 
         if (!parked) {
           const there = driveBuyer(time);
@@ -273,7 +272,7 @@ export const mission: MissionDef = {
           engine.move(ownCar.object.position);
           engine.volume(0.9);
         }
-        if (!last && time > 350) {
+        if (!last && time > 350 && !ctx.hasFlag('alarm')) {
           last = true;
           say('The crates are nearly loaded. They leave within the minute.');
           ctx.setObjective('Last chance: they are about to leave');
@@ -287,6 +286,10 @@ export const mission: MissionDef = {
         devil.position.y = height(devil.position.x, devil.position.z);
         devil.update(dt, wind);
         veil.setOpacity(0.16 + 0.05 * wind.length());
+      },
+      onAlarm() {
+        radio('They know. He will run for the dark car on the right. Lead him, or wait until he stops at the door.', 0.8);
+        ctx.setObjective('Stop Merrin before the car leaves');
       },
       debrief() {
         const s = at(1150);

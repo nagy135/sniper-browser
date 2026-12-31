@@ -19,6 +19,7 @@ car.object.position.set(4, 0, -210); car.object.rotation.y = Math.PI / 2; ctx.ad
 | `setLights({ head, tail, brake, indicatorLeft, indicatorRight, interior })` | 0–1 each, omitted ones keep their value |
 | `setDoor(0–1, 'left' \| 'right')` | front doors; left (+X) is the driver |
 | `doorSpot('left')` | local point where a person stands to get in: `car.object.localToWorld(car.doorSpot())` |
+| `settle(ground)` | sets height, pitch and roll so that all wheels touch `ground(x, z)`; call after changing x, z or heading (keep the heading yourself and set `object.rotation.set(0, yaw, 0)` first) |
 | `size` | overall width, height, length |
 
 Driving along a path, per frame: `object.position.addScaledVector(forward, v * dt); drive(v * dt); steer(curvature * 2.7); lean(-accel * 0.004, latAccel * 0.006)`.
@@ -54,4 +55,5 @@ All lights accept `setLights(0–1)` on the part. Glows and cones are additive a
 
 ## Gallery and rebuild
 `/dev-vehicles.html?kind=sedan|suv|pickup|van|box-truck|tipper-truck|launch|rowboat|yacht|container|stack|crane|stacker|forklift|mast|ship|yard&night=1&door=1&yaw=35&dist=7&h=1.5&fov=35`
-Models: `sh tools/vehicles/build.sh [kind …]`.
+Models: `sh tools/vehicles/build.sh [kind …]` (Blender 5.2, about 30 s for all). Shape parameters: `tools/vehicles/build.py` (cars, van), `trucks.py`, `boats.py`.
+Check in a real mission: `node tools/vehicles/mission-check.mjs m01 [skipSeconds] [max]` writes `shots/vm-m01-*.png` and prints the gap between every wheel and the ground.

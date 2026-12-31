@@ -42,7 +42,7 @@ function tuft(blades: number, segments: number, seeds: number, seed: number): TH
 }
 export async function createGrass(o: GrassOptions): Promise<WorldPart & { object: THREE.Group; count: number }> {
   const q = kit.quality, density = (o.density ?? 14) * (q === 'low' ? 0.4 : q === 'medium' ? 0.7 : 1), [h0, h1] = o.height ?? [0.18, 0.45], r = rng(o.seed ?? 5), a = o.area;
-  const half: [number, number] = 'radius' in a ? [a.radius, a.radius] : [a.width / 2, a.depth / 2], cell = Math.max(5, Math.min(14, Math.max(...half) / 4)), group = new THREE.Group(); group.name = 'grass';
+  const half: [number, number] = 'radius' in a ? [a.radius, a.radius] : [a.width / 2, a.depth / 2], cell = Math.max(5, Math.min(20, Math.max(...half) / 4)), group = new THREE.Group(); group.name = 'grass';
   const geos = [tuft(8, 4, o.seeds ?? 0, 3), tuft(7, 2, o.seeds ?? 0, 3)], step = 1 / Math.sqrt(density);
   const material = new THREE.MeshStandardMaterial({ roughness: 0.62, metalness: 0, side: THREE.DoubleSide }); material.name = 'grass';
   const col = (c: THREE.ColorRepresentation) => ({ value: new THREE.Color(c) });
@@ -99,7 +99,7 @@ export async function createGrass(o: GrassOptions): Promise<WorldPart & { object
     object: group, count,
     update(_dt: number, _t: number, camera: THREE.Camera) {
       const cam = camera as THREE.PerspectiveCamera, tan = Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2); cam.getWorldPosition(cp); uniform.value = Math.min(0.0012, (2 * tan) / 1080);
-      for (const it of items) { const d = Math.max(0.5, cp.distanceTo(it.c) - it.r), size = h1 / (2 * d * tan); it.mesh.visible = size > (o.minSize ?? 0.004); if (!it.mesh.visible) continue; const lod = size > 0.05 ? 0 : 1; const g = it.geos[lod] as THREE.InstancedBufferGeometry; it.mesh.geometry = g; g.instanceCount = Math.ceil(it.n * Math.min(1, Math.max(0.3, size / 0.03))); }
+      for (const it of items) { const d = Math.max(0.5, cp.distanceTo(it.c) - it.r), size = h1 / (2 * d * tan); it.mesh.visible = size > (o.minSize ?? 0.004); if (!it.mesh.visible) continue; const lod = size > 0.12 ? 0 : 1; const g = it.geos[lod] as THREE.InstancedBufferGeometry; it.mesh.geometry = g; g.instanceCount = Math.ceil(it.n * Math.min(1, Math.max(0.3, size / 0.03))); }
     },
     dispose() { for (const it of items) for (const g of it.geos) g.dispose(); for (const g of geos) g.dispose(); material.dispose(); },
   });

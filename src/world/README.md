@@ -22,6 +22,9 @@ scene.environment = sky.environment; scene.environmentRotation.y = THREE.MathUti
 scene.add(sky.dome);                              // sharp background
 sun.position.copy(sky.sunDirection).multiplyScalar(500); sky.setHorizon(fogColor, 0.8);
 ```
+
+`sky.setTint(color)` recolours the dome, `setIntensity` dims it. Choosing a sky: `night_clouds` is a clear starry sky with a teal glow, so for a clouded night use `overcast` with a low intensity and a dark blue tint. `overcast_blue` has a visible sunset; `overcast` with a blue tint is the neutral blue hour.
+
 Keys: `dawn_clear dusk_city overcast_snow night_clouds golden_hour overcast_blue lake_morning desert_noon partly_cloudy moonrise sunset_warm overcast`
 
 ## Materials and models
@@ -57,7 +60,7 @@ await scatter({ model: 'boulder_01', area: { x: 0, z: -200, radius: 150 }, count
   mask: (x, z) => fbm(x, z, 40) > 0 ? 1 : 0, align: 0.6, sink: 0.15, seed: 3 });
 await scatter({ model: ['fir_a', 'fir_b'], ... });                       // kit trees: see TreeKey
 await scatter({ model: 'pine_a', points: [{ x: 4, z: -30, yaw: 1, scale: 1.1 }] , ground });
-await createGrass({ area: { x: 0, z: 0, radius: 30 }, ground: terrain.heightAt, density: 9, height: [0.2, 0.5], color: '#6f7f3a', tip: '#a79a5a', mask });
+await createGrass({ area: { x: 0, z: 0, radius: 30 }, ground: terrain.heightAt, density: 14, height: [0.2, 0.5], color: '#6f7f3a', tip: '#a79a5a', mask });
 ```
 LOD follows projected size on screen (scope zoom included). Trunks and rocks stop bullets, leaves do not.
 
@@ -65,7 +68,8 @@ LOD follows projected size on screen (scope zoom included). Trunks and rocks sto
 ```ts
 const water = createWater({ size: [900, 700], center: [0, -300], level: 0, waveHeight: 0.06, depthAt: (x, z) => -height(x, z) }); // sync
 water.setWake(boat.x, boat.z, heading, speed); boat.y = water.heightAt(boat.x, boat.z, time);
-const snow = createSnowfall({ density: 1, size: 1 }); snow.setIntensity(0.4);     // 0–1 per frame for gusts
+const snow = createSnowfall({ density: 1, size: 1, brightness: 1.25 }); // brightness 0.1–0.3 at night
+ snow.setIntensity(0.4);     // 0–1 per frame for gusts
 const rain = createRain({ density: 1, ground, dry: [[x, z, radius]] }); setWetness(0.9, 1);
 createMist({ area: { x: 0, z: -150, width: 200, depth: 160 }, ground, count: 28, height: 5, color: '#c3cad0', opacity: 0.35, sunDirection, sunColor });
 createDust({ area, ground, color: '#cdb48a', opacity: 0.35 });                     // blowing sand or spindrift, needs wind over about 3 m/s
@@ -88,7 +92,7 @@ Styles: `plaster brick concrete industrial office mudbrick farmhouse barn`. All 
 ```ts
 createFence({ path: [[-20, -200], [20, -200]], ground, type: 'chain', barbed: true, gaps: [[20, 5]] }); // chain wood wire palisade railing
 createPowerLine({ points: [[-60, -90], [-20, -110], [30, -140]], ground });         // type: 'lattice' for pylons
-const lamp = createLamp({ type: 'street', intensity: 300 });                       // street double flood wall lantern mast; intensity only for the 4–6 that matter
+const lamp = createLamp({ type: 'street', intensity: 300 });                       // street double flood wall lantern mast; intensity only for the 4–6 that matter, others get a fake light pool (`pool`, flat ground only)
 createStringLights({ points: [[0, 5, 0], [8, 5, 0]] });
 await createRoad({ path: [[0, 10], [0, -100]], width: 6, ground, markings: 'centre', kerb: false });
 const p = await createProp('guard-hut', { color: '#7d8578' });
@@ -103,3 +107,10 @@ Vehicles, boats and port equipment: see `VEHICLES.md`.
 ## Build your own
 `Geo` batches boxes, tubes and quads into one mesh per material: `new Geo().box('wall', x, y, z, w, h, d, { bevel: 0.02 })`, then `.build({ wall: { material, surface: 'concrete' } })`.
 `paint(color, { roughness, metalness })` gives a weathered plain material; `patchSurface(material)` adds wetness and snow to any MeshStandardMaterial.
+
+## Cost
+- Terrain is the largest surface on screen: up to 2 layers per spot is cheap, 3–4 overlapping soft masks cost most. Prefer masks that are 0 or 1 in most places.
+- `createTerrain({ adaptive: true })` saves up to half of the terrain triangles; check shallow puddles afterwards, their edges can turn angular.
+- Every `scatter` species costs 1–2 draws per visible LOD plus its shadow draws. Use one call with several models instead of many small calls, and pass `castShadow: false` for pebbles and small plants.
+- Every lamp with `intensity` is evaluated on every lit pixel of the scene: 4–6 at most.
+- `createWater` with a mirror draws the scene a second time.

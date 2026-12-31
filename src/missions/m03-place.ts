@@ -5,7 +5,7 @@ import type { MissionContext } from '../core/types';
 import { createTerrain, fbm, lerp, loadMaterial, loadModel, noise2, paint, ridged, rng, scatter, smooth, type ModelKey, type Terrain, type TextureKey } from '../world';
 import { TEXTURE_INFO, MODEL_INFO } from '../world/manifest';
 import { createGlow, createLightCone, createVehicle } from '../world/vehicles';
-import { Batch, fixedSnow, setCanopySnow, toned, type V3 } from './m03-kit';
+import { Batch, fixedSnow, lightShadows, setCanopySnow, toned, type V3 } from './m03-kit';
 
 export const ROAD_Z = -478;
 export const EYE_Y = 45.3;
@@ -409,6 +409,7 @@ export async function buildCheckpoint(ctx: MissionContext, terrain: Terrain): Pr
     t.object.position.set(x, ground(x, z), z);
     t.object.rotation.y = (yaw * Math.PI) / 180;
     t.setLights({ tail: i === 0 ? 0.6 : 0 });
+    lightShadows(t.object);
     ctx.addStatic(t.object);
   });
 

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import type { ActorStep, MissionDef, WindConfig } from '../core/types';
 import { createSnowfall, setSnowCover, smooth } from '../world';
 import { createVehicle } from '../world/vehicles';
-import { createFlames, createGroundDrift, createSmoke, createWindsock, releaseCanopySnow, Route } from './m03-kit';
+import { createFlames, createGroundDrift, createSmoke, createWindsock, lightShadows, releaseCanopySnow, Route } from './m03-kit';
 import { buildCheckpoint, buildTerrain, height, placeModels, placeRocks, plantTrees, roadY, roadZ, ROAD_Z } from './m03-place';
 
 /** Squall rhythm in seconds: clear, closing, closed, opening */
@@ -103,6 +103,7 @@ export const mission: MissionDef = {
 
     /* Rask's car */
     const suv = await createVehicle({ kind: 'suv', color: '#23272b', dirt: 0.65, snow: 0.35, headlights: true, taillights: true, beams: 0.5, seed: 17 });
+    lightShadows(suv.object);
     ctx.addDynamic(suv.object);
     const route = new Route(Array.from({ length: 60 }, (_, i): [number, number] => { const x = -190 + ((SUV_STOP + 190) * i) / 59; return [x, roadZ(x)]; }));
     const CAR_START = 0.5, CAR_TIME = 18.5;
@@ -193,7 +194,9 @@ export const mission: MissionDef = {
     ctx.progress(1, 'Snow');
 
     /* Radio */
-    const say = (text: string, delay = 0) => ctx.say('Overwatch', text, { delay });
+    const radio = (text: string, delay = 0) => ctx.say('Overwatch', text, { delay });
+    /** Routine lines: pointless once he is running */
+    const say = (text: string, delay = 0) => { if (!ctx.hasFlag('alarm')) radio(text, delay); };
     say('Control Point 4 in sight. Rask is not there yet. Dark SUV coming in from the left.', 2);
     ctx.onFlag('rask-out', () => {
       say('Two men out of the car, same jackets. Red scarf and briefcase is Rask.', 0.5);
@@ -201,10 +204,6 @@ export const mission: MissionDef = {
     });
     ctx.onFlag('to-fire', () => say('He is walking to the fire barrel. Let him settle.'));
     ctx.onFlag('inside', () => say('He is in the hut. He will come out by the same door.'));
-    ctx.onFlag('alarm', () => {
-      say('They heard that. He is running for the gallery on the right. You have one more chance.', 0.6);
-      ctx.setObjective('Stop Rask before he reaches the gallery');
-    });
 
     let doorGoal = 0, doorAngle = 0, warned = false, cleared = false, lastCall = false, ran = false;
     let started = false, visibility = 0;
@@ -288,7 +287,7 @@ export const mission: MissionDef = {
           cleared = true;
           say('It is opening up. The wind drops as the snow thins. That is your window.');
         }
-        if (!lastCall && time > 265) {
+        if (!lastCall && time > 265 && !ctx.hasFlag('alarm')) {
           lastCall = true;
           say('They are about to lift the barrier. This is the last clear spell.');
           ctx.setObjective('Last chance: stop Rask before the barrier opens');
@@ -307,6 +306,10 @@ export const mission: MissionDef = {
       },
       onShot() {
         ctx.flag(visibility > 0.7 ? 'shot-clear' : 'shot-snow');
+      },
+      onAlarm() {
+        radio('They heard that. He is running for the gallery on the right. You have one more chance.', 0.6);
+        ctx.setObjective('Stop Rask before he reaches the gallery');
       },
       debrief() {
         return [

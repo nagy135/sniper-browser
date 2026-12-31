@@ -404,3 +404,13 @@ export function setCanopySnow(root: THREE.Object3D, near: number, far: number): 
 export function releaseCanopySnow(): void {
   canopySnow.leaf.value = canopySnow.impostor.value = 0;
 }
+
+/** Only the large parts of a distant vehicle draw into the shadow map; trim and handles cost a draw call each and show nothing */
+export function lightShadows(root: THREE.Object3D, smallest = 0.9): void {
+  root.traverse((o) => {
+    const g = (o as THREE.Mesh).geometry as THREE.BufferGeometry | undefined;
+    if (!g || !o.castShadow) return;
+    if (!g.boundingSphere) g.computeBoundingSphere();
+    if ((g.boundingSphere?.radius ?? 1) < smallest) o.castShadow = false;
+  });
+}

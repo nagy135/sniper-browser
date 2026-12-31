@@ -114,7 +114,10 @@ export async function scatter(o: ScatterOptions): Promise<Scatter> {
     const levels = src.lods.map((l) => ({ n: 0, meshes: l.map((p) => { const m = make(p, false); m.receiveShadow = true; m.frustumCulled = false; Object.assign(m.userData, { noCollide: true, bulletproof: false }); return m; }) }));
     if (src.impostor) { const m = make(src.impostor, false); m.receiveShadow = true; m.frustumCulled = false; Object.assign(m.userData, { noCollide: true, bulletproof: false }); levels.push({ n: 0, meshes: [m] }); }
     // proxy: every instance at a middle LOD, only visible to shadow maps and to bullet raycasts
-    const pl = src.lods[Math.min(src.lods.length - 1, 1)], leafy = src.surface === 'foliage';
+    const leafy = src.surface === 'foliage', trisOf = (l: ScatterPrimitive[]) => l.reduce((t, p) => t + (p.geometry.index?.count ?? p.geometry.attributes.position.count) / 3, 0);
+    // large groups get a lighter proxy: it is drawn in full into every shadow map
+    let level = Math.min(src.lods.length - 1, 1); while (level < src.lods.length - 1 && trisOf(src.lods[level]) * list.length > 60000) level++;
+    const pl = src.lods[level];
     if (o.castShadow !== false || (o.collide !== false && !leafy)) for (const p of pl) {
       const m = make(p, true); m.castShadow = o.castShadow !== false; m.receiveShadow = false; const total = list.length;
       m.onBeforeRender = () => { m.count = 0; }; m.onAfterRender = () => { m.count = total; }; m.renderOrder = -900;

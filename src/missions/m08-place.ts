@@ -20,6 +20,7 @@ const SAND: V3 = [0.4, 0.29, 0.185], EARTH: V3 = [0.33, 0.225, 0.14], ROCK: V3 =
 export const TRACK: V3[] = [[18, -1142, 40], [44, -1143, 40], [84, -1139, 38], [150, -1112, 31], [212, -1060, 23], [236, -990, 17], [205, -915, 11.5], [130, -850, 7.5], [70, -770, 5], [58, -680, 2.5], [90, -600, -3], [170, -520, -3.5], [300, -470, 0], [460, -440, 4]];
 function onTrack(x: number, z: number): { d: number; y: number } {
   let d = Infinity, y = 0;
+  if (x < -2 || x > 480 || z < -1163 || z > -420) return { d, y };
   for (let i = 0; i + 1 < TRACK.length; i++) {
     const [ax, az, ay] = TRACK[i], [bx, bz, by] = TRACK[i + 1], dx = bx - ax, dz = bz - az;
     const t = Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)));
@@ -84,7 +85,7 @@ export function floorAt(x: number, z: number, y?: number): number {
 export async function buildTerrain(ctx: MissionContext): Promise<Terrain> {
   const sand = tex('sand'), earth = tex('dry_ground'), gravel = tex('sand_gravel', 'gravel'), rock = tex('cliff', 'rock');
   const terrain = await createTerrain({
-    size: 6000, center: [0, -2100], height, segments: 1024, macro: 0.55,
+    size: 6000, center: [0, -2100], height, segments: 704, macro: 0.55,
     focus: [
       { x: 0, z: 0, radius: 9, resolution: 0.25 }, { x: 0, z: FORT_Z, radius: 52, resolution: 0.6 }, { x: 120, z: -1090, radius: 60, resolution: 1.6 },
       { x: 0, z: -960, radius: 130, resolution: 2.4 }, { x: 0, z: -70, radius: 70, resolution: 1.6 },
@@ -306,10 +307,10 @@ export async function buildFort(ctx: MissionContext): Promise<Fort> {
     b.add(clay, 'rock', jar(0.7), { at: [-5.0, BALCONY, -9.5] });
 
     /* Square tower behind the keep's left shoulder */
-    wall(mud, 8.4, TOWER, 8.4, [-20, 0, -19], { taper: 0.022, step: 0.9 });
+    wall(mud, 8.4, TOWER, 8.4, [-20, 0, -19], { taper: 0.003, step: 0.9 });
     for (const [ax, x, zz] of [['x', -23.7, -15.4], ['x', -23.7, -22.6], ['z', -23.6, -22.6], ['z', -16.4, -22.6]] as const) merlons([x, TOWER, zz], ax, 7.2);
     beams(-22.6, -17.2, TOWER - 0.7, -15.0, 1.1);
-    for (const y of [5.4, 10.6]) recess(-20, y, -14.86 - y * 0.012, 0.7, 1.2);
+    for (const y of [5.4, 10.6]) recess(-20, y, -14.74 - y * 0.0233, 0.7, 1.2);
     b.rod(timber, 'wood', [-20, TOWER, -19], [-20, TOWER + 6.4, -19], 0.07);
 
     /* Right wing with roof terrace and reed shade */
@@ -496,8 +497,8 @@ export async function dress(ctx: MissionContext, terrain: Terrain): Promise<THRE
   const rocks = ['boulder_01', 'namaqualand_boulder_02', 'namaqualand_boulder_03'].filter(hasModel) as ModelKey[];
   const shrubs = ['shrub_02', 'searsia_lucida'].filter(hasModel) as ModelKey[];
   if (rocks.length) {
-    jobs.push({ model: rocks, area: { x: 0, z: -1010, width: 420, depth: 230 }, count: 900, ground, scale: [0.25, 1.7], mask: (x, z) => offFort(x, z) * (fbm(x, z, 40, 3) > 0.02 ? 1 : 0.2), align: 0.5, sink: 0.22, seed: 3 });
-    jobs.push({ model: rocks, area: { x: 0, z: -560, width: 620, depth: 420 }, count: 520, ground, scale: [0.4, 2.6], mask: clearTrack, align: 0.4, sink: 0.25, seed: 6 });
+    jobs.push({ model: rocks, area: { x: 0, z: -1010, width: 420, depth: 230 }, count: 900, ground, scale: [0.25, 1.7], mask: (x, z) => offFort(x, z) * (fbm(x, z, 40, 3) > 0.02 ? 1 : 0.2), align: 0.5, sink: 0.22, seed: 3, detail: 0.5 });
+    jobs.push({ model: rocks, area: { x: 0, z: -560, width: 620, depth: 420 }, count: 520, ground, scale: [0.4, 2.6], mask: clearTrack, align: 0.4, sink: 0.25, seed: 6, detail: 0.5 });
     jobs.push({ model: rocks, area: { x: 0, z: -1160, width: 190, depth: 90 }, count: 90, ground, scale: [0.2, 0.7], mask: offFort, align: 0.4, sink: 0.2, seed: 16 });
   }
   if (shrubs.length) {

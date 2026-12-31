@@ -46,6 +46,8 @@ export interface VehiclePart extends WorldPart {
   setDoor(amount: number, side?: 'left' | 'right'): void;
   /** Body roll and pitch in radians for braking and cornering; wheels stay on the ground */
   lean(pitch: number, roll: number): void;
+  /** Puts all four wheels on the ground: sets height, pitch and roll of `object` for its current x, z and heading. Call after moving it. */
+  settle(ground: (x: number, z: number, y?: number) => number): void;
   /** Local position where a person stands to get in on that side */
   doorSpot(side?: 'left' | 'right'): THREE.Vector3;
 }
@@ -303,7 +305,7 @@ export async function createVehicle(options: VehicleOptions): Promise<VehiclePar
     for (const [p, z, dir] of [[hl, 0.05, front], [tl, -0.05, back]] as const) { const i = createGlow('#ff8a18', 0.6, dir); i.object.position.set(p.x * s * 1.04, p.y, p.z + z); sprung.add(i.object); (s > 0 ? glows.left : glows.right).push(i); }
   }
   const cones: ReturnType<typeof createLightCone>[] = [];
-  if (options.beams) for (const s of [1, -1]) { const c = createLightCone('#ffeed6', 26, 0.16, options.beams * 0.55); c.object.position.set(hl.x * s, hl.y, hl.z + 0.02); c.object.rotation.set(0.03, 0, 0); sprung.add(c.object); cones.push(c); }
+  if (options.beams) for (const s of [1, -1]) { const c = createLightCone('#ffeed6', 26, 0.16, options.beams * 0.16, 0.05); c.object.position.set(hl.x * s, hl.y, hl.z + 0.02); c.object.rotation.set(0.03, 0, 0); sprung.add(c.object); cones.push(c); }
   let spot: THREE.SpotLight | null = null;
   if (options.spot) { spot = new THREE.SpotLight('#fff0da', 0, 70, 0.55, 0.75, 1.6); spot.position.set(0, hl.y + 0.05, hl.z + 0.1); spot.target.position.set(0, 0, hl.z + 16); sprung.add(spot, spot.target); }
 
@@ -327,6 +329,14 @@ export async function createVehicle(options: VehicleOptions): Promise<VehiclePar
     },
     setDoor(amount, side = 'left') { const d = doors[side]; if (d) d.rotation.y = (side === 'left' ? -1 : 1) * clamp01(amount) * 1.12; },
     lean(pitch, roll) { sprung.rotation.set(pitch, 0, roll); },
+    settle(ground) {
+      const [f, r] = spec.axle, t = spec.track, h = new THREE.Vector3(0, 0, 1).applyQuaternion(root.quaternion).setY(0).normalize(), p = root.position;
+      const at = (side: number, along: number) => new THREE.Vector3(p.x + h.z * side + h.x * along, 0, p.z - h.x * side + h.z * along);
+      const [fl, fr, rl, rr] = [at(t, f), at(-t, f), at(t, r), at(-t, r)].map((v) => v.setY(ground(v.x, v.z, p.y)));
+      const fwd = fl.clone().add(fr).sub(rl).sub(rr).normalize(), left = fl.clone().add(rl).sub(fr).sub(rr).normalize(), up = fwd.clone().cross(left).normalize();
+      left.crossVectors(up, fwd); root.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(left, up, fwd));
+      p.y = ((fl.y + fr.y) * -r + (rl.y + rr.y) * f) / (2 * (f - r));
+    },
     doorSpot(side = 'left') { const d = doors[side]; const s = side === 'left' ? 1 : -1; return new THREE.Vector3(s * (w / 2 + 0.45), 0, d ? d.position.z - 0.75 : 0.2); },
     update(_dt, _time, camera) {
       if (far) { const px = projectedSize(root, radius, camera); const next = showNear ? px > 150 : px > 175; if (next !== showNear) { showNear = next; setLayer(near, next); setLayer(far, !next); } }
@@ -385,8 +395,8 @@ function createWake(length: number, width: number): { object: THREE.Mesh; set(sp
       vec2 fp=vec2(vObj.x*1.6,(vObj.z+0.0)*0.9+kitTime*uSpeed*0.9); float n=kFbm(fp*1.7), n2=kFbm(fp*vec2(6.0,5.0)+n*2.0), n3=kNoise(fp*vec2(23.0,17.0));
       float crest=exp(-d*d)*exp(-max(b,0.0)*0.075)*1.25; float along=exp(-pow((ax-uHalf*0.96)*3.2,2.0))*step(b,uLen)*smoothstep(0.0,1.5,b)*0.8;
       float churn=exp(-pow(ax/(uHalf*0.75+max(b-uLen,0.0)*0.045),4.0))*smoothstep(uLen-0.4,uLen+0.3,b)*exp(-max(b-uLen,0.0)*0.075)*1.25;
-      float f=max(max(crest,along),churn)*s*1.35; float lace=smoothstep(0.62-f*0.55,0.95-f*0.55,n*0.55+n2*0.55+n3*0.12); float edge=smoothstep(0.0,3.0,uLen*0.5+46.0-0.0-b)*smoothstep(13.0,10.0,ax);
-      diffuseColor.a=clamp(lace*smoothstep(0.02,0.3,f)*1.1+f*0.12,0.0,0.95)*edge*step(-0.5,b); diffuseColor.rgb*=0.75+0.35*n2; if(diffuseColor.a<0.004) discard; }`,
+      float f=max(max(crest,along),churn)*s*1.35; float lace=smoothstep(0.66-f*0.34,0.90-f*0.30,n*0.45+n2*0.50+n3*0.16)*(0.45+0.55*smoothstep(0.25,0.6,kNoise(fp*vec2(9.0,2.2)+n*3.0))); float edge=smoothstep(0.0,3.0,uLen*0.5+46.0-0.0-b)*smoothstep(13.0,10.0,ax);
+      diffuseColor.a=clamp(lace*smoothstep(0.02,0.45,f)*0.95+f*0.09,0.0,0.88)*edge*step(-0.5,b); diffuseColor.rgb*=0.55+0.4*n2; if(diffuseColor.a<0.004) discard; }`,
   });
   const o = new THREE.Mesh(g, m); o.receiveShadow = true; o.renderOrder = 3; o.userData.noCollide = true; o.userData.bulletproof = false; o.raycast = () => {}; o.visible = false; o.frustumCulled = false;
   return { object: o, set(v) { u.uSpeed.value = v; o.visible = Math.abs(v) > 0.15; }, dispose() { g.dispose(); m.dispose(); } };

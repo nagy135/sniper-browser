@@ -1,6 +1,6 @@
 /**
  * Gallery of vehicles, boats and port props.
- *   /dev-vehicles.html?kind=<kind>&night=1&wet=1&snow=1&dirt=0.4&door=1&open=1&yaw=35&dist=7&h=1.5&fov=35&ty=0.8&tx=0&tz=0&color=%23334&sky=overcast&seed=1&far=1
+ *   /dev-vehicles.html?kind=<kind>&night=1&wet=1&snow=1&dirt=0.4&door=1&open=1&yaw=35&dist=7&h=1.5&fov=35&ty=0.8&tx=0&tz=0&color=%23334&sky=overcast&seed=1
  */
 import * as THREE from 'three';
 import { configureWorld, setNight, setSnowCover, setWetness, updateWorld, type WorldPart } from '../world/core';
@@ -10,7 +10,7 @@ import * as port from '../world/port';
 
 const q = new URLSearchParams(location.search), num = (k: string, d: number) => (q.has(k) ? Number(q.get(k)) : d), kind = q.get('kind') ?? 'sedan', night = num('night', 0);
 const renderer = new THREE.WebGLRenderer({ antialias: true }); renderer.setSize(innerWidth, innerHeight); renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
-renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = num('exp', night ? 1.1 : 0.85); document.body.append(renderer.domElement);
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = num('exp', night ? 1.6 : 0.85); document.body.append(renderer.domElement);
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(num('fov', 32), innerWidth / innerHeight, 0.1, 3000);
 configureWorld({ renderer, quality: 'high' }); setNight(night); if (num('wet', night)) setWetness(num('wet', 0.85), 0); if (num('snow', 0)) setSnowCover(num('snow', 1));
 
@@ -18,8 +18,8 @@ const big: Record<string, [number, number, number]> = { crane: [120, 14, 26], sh
 const [dd, dh, dt] = big[kind] ?? [7.2, 1.45, 0.72];
 
 async function main() {
-  const sky = await loadSky((q.get('sky') as SkyKey) ?? (night ? 'night_clouds' : 'partly_cloudy'), { intensity: 1 }); scene.environment = sky.environment; scene.environmentIntensity = num('env', night ? 0.5 : 0.8); scene.add(sky.dome);
-  const sun = new THREE.DirectionalLight(night ? '#9db4d8' : sky.sunColor, night ? 0.25 : num('sun', 3.2)); const sd = sky.sunDirection.clone(); if (sd.y < 0.35) sd.setY(0.5).normalize(); sun.position.copy(sd).multiplyScalar(150); sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096); const s = Math.max(6, dd * 0.7); Object.assign(sun.shadow.camera, { left: -s, right: s, top: s, bottom: -s, near: 1, far: 400 }); sun.shadow.bias = -0.0002; sun.shadow.normalBias = 0.02; scene.add(sun);
+  const sky = await loadSky((q.get('sky') as SkyKey) ?? (night ? 'night_clouds' : 'partly_cloudy'), { intensity: night ? 0.04 : 1 }); scene.environment = sky.environment; scene.environmentIntensity = num('env', night ? 0.08 : 0.8); scene.add(sky.dome);
+  const sun = new THREE.DirectionalLight(night ? '#9db4d8' : sky.sunColor, night ? 0.09 : num('sun', 3.2)); const sd = sky.sunDirection.clone(); if (sd.y < 0.35) sd.setY(0.5).normalize(); sun.position.copy(sd).multiplyScalar(150); sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096); const s = Math.max(6, dd * 0.7); Object.assign(sun.shadow.camera, { left: -s, right: s, top: s, bottom: -s, near: 1, far: 400 }); sun.shadow.bias = -0.0002; sun.shadow.normalBias = 0.02; scene.add(sun);
   const water = ['launch', 'rowboat', 'yacht', 'ship'].includes(kind);
   const mat = water ? new THREE.MeshStandardMaterial({ color: '#16272b', roughness: 0.18 }) : await loadMaterial('concrete_floor');
   const uv = new THREE.PlaneGeometry(600, 600).rotateX(-Math.PI / 2); const a = uv.attributes.uv; for (let i = 0; i < 4; i++) a.setXY(i, a.getX(i) * 600, a.getY(i) * 600); const floor = new THREE.Mesh(uv, mat); floor.receiveShadow = true; if (kind !== 'yard') scene.add(floor);

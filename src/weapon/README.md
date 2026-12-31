@@ -26,4 +26,11 @@ $B -b -P tools/weapon/build_arms.py -- $C/Military_Male_01.fbx $C/arms_raw.glb
 node tools/weapon/textures.mjs $C/rifle                        # WebP atlases
 node tools/weapon/pack.mjs $C/rifle/rifle_raw.glb $C/arms_raw.glb
 ```
+The shipped rifle was baked before `build_rifle.py` gained per-part texture density and finer eyepiece knurling, so a rebuild sharpens the eyepiece.
+Replace `rifle.glb` and all three `rifle_*.webp` together: the UV layout changes. The new layout has only been test-baked at 256 px.
+
 Sources for `.cache/weapon`: see "Weapon" in `docs/CREDITS.md`. The three Rocketbox TGA files are first converted to `color.src.png`, `normal.src.png` and `spec.src.png`.
+
+## Checks
+- `tools/weapon/game-shots.sh <mission> [hip|scope]`: fire, bolt, reload and scoped shot in the real game.
+- `tools/weapon/invalid.js`: pass it to `tools/shot.mjs --eval` on `/dev-weapon.html`; counts NaN, infinite and negative HDR values after firing, with the first (faulty) haze shader as a control.

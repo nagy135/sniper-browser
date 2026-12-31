@@ -7,6 +7,20 @@ float kHash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return f
 float kNoise(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(kHash(i),kHash(i+vec2(1,0)),f.x),mix(kHash(i+vec2(0,1)),kHash(i+vec2(1,1)),f.x),f.y); }
 float kFbm(vec2 p){ float s=0.0,a=0.5; for(int i=0;i<4;i++){ s+=kNoise(p)*a; p=mat2(1.6,1.2,-1.2,1.6)*p+3.7; a*=0.5; } return s; }
 `;
+/** Same value range as NOISE_GLSL, but kFbm reads a tiling, mipmapped texture: far cheaper and free of shimmer at a distance. */
+const NOISE_TEXTURE_GLSL = `uniform sampler2D kNoiseMap;\n${NOISE_GLSL.slice(0, NOISE_GLSL.indexOf('float kFbm'))}float kFbm(vec2 p){ return texture2D(kNoiseMap,p*${(1 / 32).toFixed(5)}).r; }\n`;
+let noiseMap: THREE.DataTexture | null = null;
+function noiseTexture(): THREE.DataTexture {
+  if (noiseMap) return noiseMap;
+  const N = 1024, P = 32, sum = new Float32Array(N * N);
+  for (let o = 0, cells = P, a = 0.5; o < 4; o++, cells *= 2, a *= 0.5) {
+    const grid = new Float32Array(cells * cells); let h = 97 + o * 7919; for (let i = 0; i < grid.length; i++) { h = (Math.imul(h ^ (h >>> 15), 0x2c1b3c6d) + 0x9e3779b9) | 0; let t = Math.imul(h ^ (h >>> 13), 0x297a2d39); t ^= t >>> 16; grid[i] = (t >>> 0) / 4294967296; }
+    const k = cells / N, i0 = new Int32Array(N), i1 = new Int32Array(N), f = new Float32Array(N); for (let x = 0; x < N; x++) { const u = x * k, i = Math.floor(u), q = u - i; i0[x] = i; i1[x] = (i + 1) % cells; f[x] = q * q * (3 - 2 * q); }
+    for (let y = 0; y < N; y++) { const r0 = i0[y] * cells, r1 = i1[y] * cells, fy = f[y], row = y * N; for (let x = 0; x < N; x++) { const A = i0[x], B = i1[x], fx = f[x], t = grid[r0 + A] + (grid[r0 + B] - grid[r0 + A]) * fx, b = grid[r1 + A] + (grid[r1 + B] - grid[r1 + A]) * fx; sum[row + x] += (t + (b - t) * fy) * a; } }
+  }
+  const data = new Uint8Array(N * N); for (let i = 0; i < data.length; i++) data[i] = Math.round(sum[i] * 255);
+  noiseMap = new THREE.DataTexture(data, N, N, THREE.RedFormat); noiseMap.wrapS = noiseMap.wrapT = THREE.RepeatWrapping; noiseMap.magFilter = THREE.LinearFilter; noiseMap.minFilter = THREE.LinearMipmapLinearFilter; noiseMap.generateMipmaps = true; noiseMap.needsUpdate = true; return noiseMap;
+}
 /** Rain rings: returns an xy normal offset. */
 export const RIPPLE_GLSL = /* glsl */ `
 vec2 kRipple(vec2 p,float t){ vec2 r=vec2(0.0); for(int l=0;l<2;l++){ vec2 q=p*(l==0?2.2:3.1)+float(l)*7.7; vec2 c=floor(q); for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){ vec2 g=c+vec2(i,j); float h=kHash(g); float ph=fract(t*(0.7+h*0.5)+h*9.0); vec2 o=g+vec2(kHash(g+3.1),kHash(g+7.9))-q; float d=length(o); float w=sin((d-ph*1.1)*28.0)*smoothstep(0.16,0.0,abs(d-ph*1.1))*(1.0-ph); r+=o/max(d,0.01)*w; } } return r*0.35; }
@@ -41,7 +55,7 @@ export function patchSurface<T extends THREE.MeshStandardMaterial>(material: T, 
   material.onBeforeCompile = (shader, renderer) => {
     previous?.call(material, shader, renderer);
     const s = shader as unknown as Shader;
-    Object.assign(s.uniforms, worldUniforms, o.uniforms ?? {}, { kGrime: { value: new THREE.Vector3(o.grime?.base ?? 0, o.grime?.height ?? 1, o.grime?.strength ?? 0) } });
+    Object.assign(s.uniforms, worldUniforms, o.uniforms ?? {}, { kNoiseMap: { value: noiseTexture() }, kGrime: { value: new THREE.Vector3(o.grime?.base ?? 0, o.grime?.height ?? 1, o.grime?.strength ?? 0) } });
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>\nvarying vec3 kPos; varying vec3 kNor; uniform float kitTime; uniform vec3 kitWind;\n${o.vertexPars ?? ''}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${o.vertexBegin ?? ''}`)
@@ -53,7 +67,7 @@ export function patchSurface<T extends THREE.MeshStandardMaterial>(material: T, 
         kPos=(modelMatrix*kp).xyz; kNor=normalize(mat3(modelMatrix)*kn); }
         ${o.vertexEnd ?? ''}`);
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 kPos; varying vec3 kNor; uniform float kitWet,kitSnow,kitTime,kitRipple; uniform vec3 kGrime; float kPuddle=0.0; float kSnowAmt=0.0;\n${NOISE_GLSL}${RIPPLE_GLSL}${o.fragmentPars ?? ''}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 kPos; varying vec3 kNor; uniform float kitWet,kitSnow,kitTime,kitRipple; uniform vec3 kGrime; float kPuddle=0.0; float kSnowAmt=0.0;\n${NOISE_TEXTURE_GLSL}${RIPPLE_GLSL}${o.fragmentPars ?? ''}`)
       .replace('#include <color_fragment>', /* glsl */ `#include <color_fragment>
         vec3 kN=normalize(kNor)*(gl_FrontFacing?1.0:-1.0);
         { vec2 kq=abs(kN.y)>0.6?kPos.xz:vec2(kPos.x+kPos.z,kPos.y);

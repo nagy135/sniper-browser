@@ -127,11 +127,11 @@ export class Effects {
     const r = () => Math.random() - 0.5;
     const n = Math.round(9 * this.density);
     for (let i = 0; i < n; i++) {
-      this.add({ p: muzzle.clone().addScaledVector(forward, 0.02 + i * 0.05).add(new THREE.Vector3(r() * 0.03, r() * 0.03, r() * 0.03)), v: forward.clone().multiplyScalar(2.6 - i * 0.12 + r()).add(new THREE.Vector3(r() * 0.35, r() * 0.3 + 0.05, r() * 0.35)), life: 0.5 + Math.random() * 0.7, size: 0.012 + Math.random() * 0.035, grow: 0.22 + Math.random() * 0.2, alpha: 0.085, color: new THREE.Color(0.85, 0.86, 0.88), lit: 1, drag: 5, rise: 0.12 });
+      this.add({ p: muzzle.clone().addScaledVector(forward, 0.02 + i * 0.05).add(new THREE.Vector3(r() * 0.03, r() * 0.03, r() * 0.03)), v: forward.clone().multiplyScalar(2.6 - i * 0.12 + r()).add(new THREE.Vector3(r() * 0.35, r() * 0.3 + 0.05, r() * 0.35)), life: 0.5 + Math.random() * 0.7, size: 0.012 + Math.random() * 0.035, grow: 0.22 + Math.random() * 0.2, alpha: 0.16, color: new THREE.Color(0.85, 0.86, 0.88), lit: 1, drag: 5, rise: 0.12 });
     }
     // lazy wisp from the bore
     for (let i = 0; i < 6 * this.density; i++) {
-      this.add({ p: muzzle.clone(), v: forward.clone().multiplyScalar(0.10 + Math.random() * 0.12).add(new THREE.Vector3(r() * 0.05, 0.05, r() * 0.05)), life: 1.4 + Math.random() * 1.4, size: 0.007, grow: 0.045, alpha: 0.10, color: new THREE.Color(0.8, 0.82, 0.86), lit: 1, drag: 1.2, rise: 0.10 });
+      this.add({ p: muzzle.clone(), v: forward.clone().multiplyScalar(0.10 + Math.random() * 0.12).add(new THREE.Vector3(r() * 0.05, 0.05, r() * 0.05)), life: 1.7 + Math.random() * 1.6, size: 0.008, grow: 0.06, alpha: 0.17, color: new THREE.Color(0.8, 0.82, 0.86), lit: 1, drag: 1.2, rise: 0.10 });
     }
     if (prone) {
       for (let i = 0; i < 26 * this.density; i++) {
@@ -160,15 +160,15 @@ export class Effects {
   }
 
   update(dt: number, muzzle: THREE.Vector3, camera: THREE.Camera, time: number): void {
-    // flash: about two frames, mostly hidden by the suppressor
+    // flash: about four frames, mostly hidden by the suppressor
     this.flashAge += dt;
-    const f = this.flashAge < 0.045 ? 1 - this.flashAge / 0.045 : 0;
+    const f = this.flashAge < 0.07 ? 1 - this.flashAge / 0.07 : 0;
     this.flash.visible = f > 0;
-    this.light.intensity = f * 0.55;
+    this.light.intensity = f * 0.8;
     if (f > 0) {
       this.flash.position.copy(muzzle);
       this.flash.quaternion.copy(camera.quaternion);
-      this.flash.scale.setScalar(0.17 + 0.05 * (1 - f));
+      this.flash.scale.setScalar(0.27 + 0.10 * (1 - f));
       this.flash.material.uniforms.uI!.value = f;
       this.light.position.copy(muzzle);
     }
