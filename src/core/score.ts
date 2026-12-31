@@ -28,7 +28,8 @@ export function score(i: ScoreInput): MissionResult {
   let total = 0;
   let stars: MissionResult['rating'] = 0;
   if (i.success) {
-    const last = i.shots[i.shots.length - 1];
+    // An earlier miss may still be in the air when the target falls
+    const last = i.shots.find((s) => s.outcome === 'target' && s.zone && lethal(s.zone)) ?? i.shots[i.shots.length - 1];
     const add = (label: string, value: string, points: number) => {
       breakdown.push({ label, value, points });
       total += points;

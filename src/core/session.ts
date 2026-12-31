@@ -294,7 +294,7 @@ export class Session implements PlayerWorld {
     if (heard) this.scheduleAlarm(this.time + target.position.distanceTo(origin) / this.ballistics.sound + 0.15, origin);
     const predicted: ShotHit = make().predict({ id: target.id, velocity: target.velocity.clone() });
     if (predicted.kind === 'actor' && predicted.actor.actorId === target.id && lethal(predicted.actor.zone)) {
-      flight.shot.commit(predicted.actor, predicted.time, target.velocity, target.position);
+      flight.shot.commit(predicted.actor, predicted.time, target.velocity, target);
       if (!d.settings.killCam) return;
       d.ui.subtitle('', '', 0);
       this.killCam = new KillCam(flight.shot, target, predicted.time, predicted.actor.zone, this.collision, predicted.actor.point.distanceTo(origin), this.actors.all().filter((o) => o !== target && o.visible));
@@ -446,14 +446,24 @@ export class Session implements PlayerWorld {
     this.ending = { success, reason, in: delay };
   }
 
+  /** The target is down, but the player leaves before the kill cam ends: the contract still counts. */
+  confirmed(): MissionResult | null {
+    return this.ending?.success && !this.ended ? this.result() : null;
+  }
+
+  private result(): MissionResult {
+    const e = this.ending!;
+    return score({
+      missionId: this.mission.id, success: e.success, reason: e.reason, time: this.time, shots: this.shots, detected: this.detected,
+      difficulty: this.difficulty, extra: this.runtime.debrief?.() ?? [],
+    });
+  }
+
   private finish(): void {
     const e = this.ending!;
     this.ended = true;
     this.d.audio.play(e.success ? 'success' : 'fail', { volume: 0.7 });
-    this.d.onEnd(score({
-      missionId: this.mission.id, success: e.success, reason: e.reason, time: this.time, shots: this.shots, detected: this.detected,
-      difficulty: this.difficulty, extra: this.runtime.debrief?.() ?? [],
-    }));
+    this.d.onEnd(this.result());
   }
 
   /* ---------------------------------------------------------------- */

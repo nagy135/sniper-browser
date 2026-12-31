@@ -549,7 +549,11 @@ export function createAudioSystem(testContext?: OfflineAudioContext): GameAudio 
     get state() { return testContext ? 'running' : live?.state ?? 'idle'; },
     resume,
     setSpace(s) { space = s; },
-    setPaused(p) { open = p ? 0 : 1; applyFocus(0.12); },
+    setPaused(p) {
+      open = p ? 0 : 1; applyFocus(0.12);
+      // Hold every world sound where it is: a horn that covers the shot must not run out behind the menu
+      if (g) for (const x of voices) if (x.scaled) x.src.playbackRate.cancelScheduledValues(0).setValueAtTime(p ? 0 : x.rate * pitch(), g.ctx.currentTime);
+    },
     setVolumes(v) { volumes = { ...v }; applyVolumes(0.03); },
     play,
     ambience(config, fadeSeconds = 2.5) {

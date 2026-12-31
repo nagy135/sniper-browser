@@ -42,6 +42,8 @@ class GameUi implements Ui {
   private blocked = false;
   private intelOpen = false;
   private subTimer = 0;
+  private subEnd = 0;
+  private subLeft = 0; // seconds a paused line still has to stay
   private fadeTimer = 0;
   private fadeDone: (() => void) | null = null;
   private loadBar: HTMLElement | null = null;
@@ -90,6 +92,8 @@ class GameUi implements Ui {
     if (screen === 'hud' && from !== 'pause') this.hudView.reset();
     if (screen !== 'hud') this.killCam(null);
     if (screen !== 'hud' && screen !== 'pause') this.clearSubtitle();
+    if (screen === 'pause' && this.subEnd) { clearTimeout(this.subTimer); this.subLeft = Math.max(0.5, this.subEnd - performance.now() / 1000); this.subEnd = 0; }
+    if (screen === 'hud' && this.subLeft) this.expireSubtitle(this.subLeft);
 
     const m = this.mission;
     let html = '';
@@ -318,9 +322,14 @@ class GameUi implements Ui {
     if (speaker) { const b = document.createElement('b'); b.textContent = speaker; p.append(b, ' '); }
     p.append(text);
     this.subs.replaceChildren(p);
-    this.subTimer = window.setTimeout(() => this.clearSubtitle(), Math.max(0.5, seconds) * 1000);
+    this.expireSubtitle(Math.max(0.5, seconds));
   }
-  private clearSubtitle(): void { clearTimeout(this.subTimer); this.subs.replaceChildren(); }
+  private expireSubtitle(seconds: number): void {
+    this.subLeft = 0;
+    this.subEnd = performance.now() / 1000 + seconds;
+    this.subTimer = window.setTimeout(() => this.clearSubtitle(), seconds * 1000);
+  }
+  private clearSubtitle(): void { clearTimeout(this.subTimer); this.subEnd = this.subLeft = 0; this.subs.replaceChildren(); }
 
   toast(text: string, tone: 'neutral' | 'good' | 'bad' = 'neutral'): void {
     const t = document.createElement('p');

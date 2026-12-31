@@ -237,6 +237,8 @@ export class Game implements UiActions {
   private teardown(): void {
     const session = this.session ?? this.building;
     if (!session) return;
+    const won = this.session?.confirmed();
+    if (won) this.record(won);
     // Collect first: modules detach their own objects when they are disposed.
     const roots = this.scene.children.filter((o) => o !== this.effects.root);
     const meshes: THREE.Mesh[] = [];
@@ -265,18 +267,20 @@ export class Game implements UiActions {
     this.mode = 'debrief';
     this.input.enabled = false;
     this.input.unlock();
-    if (result.success) {
-      const best = this.progress.completed[result.missionId];
-      const longest = Math.max(...result.shots.filter((s) => s.outcome === 'target').map((s) => s.range), 0);
-      this.progress.completed[result.missionId] = {
-        rating: Math.max(best?.rating ?? 0, result.rating), bestScore: Math.max(best?.bestScore ?? 0, result.score),
-        bestTime: Math.min(best?.bestTime ?? Infinity, result.time), longestShot: Math.max(best?.longestShot ?? 0, longest),
-      };
-      saveProgress(this.progress);
-      this.m.ui.setProgress(this.progress);
-    }
+    if (result.success) this.record(result);
     this.m.ui.killCam(null);
     this.m.ui.show('debrief', { mission: this.current ?? undefined, result, hasNext: result.success && this.next() !== undefined });
+  }
+
+  private record(result: MissionResult): void {
+    const best = this.progress.completed[result.missionId];
+    const longest = Math.max(...result.shots.filter((s) => s.outcome === 'target').map((s) => s.range), 0);
+    this.progress.completed[result.missionId] = {
+      rating: Math.max(best?.rating ?? 0, result.rating), bestScore: Math.max(best?.bestScore ?? 0, result.score),
+      bestTime: Math.min(best?.bestTime ?? Infinity, result.time), longestShot: Math.max(best?.longestShot ?? 0, longest),
+    };
+    saveProgress(this.progress);
+    this.m.ui.setProgress(this.progress);
   }
 
   /* ---------------------------------------------------------------- */

@@ -47,8 +47,7 @@ const GUESTS: Guest[] = [
   { spec: { id: 'guard', model: 'guard-security', role: 'guard', face: 180, accessories: ['earpiece'] }, from: [-7.2, -3.4], script: [play('guard-stand', 14, 170), play('look-around', 5, 200)], toast: [-7.2, -3.4] },
 ];
 
-function party(ctx: MissionContext): { update(time: number): void } {
-  let crossing = 0;
+function party(ctx: MissionContext): { update(dt: number): void } {
   const bearing = (a: P, b: P): number => (Math.atan2(b[0] - a[0], a[1] - b[1]) * 180) / Math.PI;
   const set = (id: string, steps: ActorStep[], loop: boolean): void => { const a = ctx.actors.get(id); if (a?.alive && !a.alarmed) a.setScript(steps, loop); };
   const gather = (): void => {
@@ -63,13 +62,24 @@ function party(ctx: MissionContext): { update(time: number): void } {
     ctx.onFlag(`gather-${n}`, gather); ctx.onFlag(`after-${n}`, disperse);
     ctx.onFlag(`toast-${n}`, () => {
       // One waiter walks through the line of fire in the middle of every toast
-      crossing = 1;
       set('waiter', [play('idle-1', 1.5, 90), go(-3.9, 5.6, 1.5), go(5.6, 5.9, 1.05), play('drink-idle', 4, 90), go(-9.2, 6.4), go(-9.2, 1.6)], false);
       ctx.say('Overwatch', n === 1 ? 'He is on the step. Glass in hand, standing still. This is the moment.' : 'Same step, same speech. Take him.', { delay: 0.6 });
       if (n === 1) ctx.say('Overwatch', 'Waiter coming across. Let him pass.', { delay: 5.2 });
     });
   }
-  return { update() { void crossing; } };
+  const host = ctx.actors.get('host')!, crowd = GUESTS.filter((g) => !['barman', 'g11'].includes(g.spec.id)).map((g) => ctx.actors.get(g.spec.id)!);
+  return {
+    update(dt) {
+      // Guests step aside for the host instead of walking through him
+      if (!host.alive || host.alarmed) return;
+      for (const a of crowd) {
+        const x = a.position.x - host.position.x, z = a.position.z - host.position.z, d = Math.hypot(x, z);
+        if (!a.alive || d > 0.75) continue;
+        const side = d > 0.05 ? 1 / d : 0, step = Math.min(0.75 - d, dt * 1.6);
+        a.position.x += (side ? x * side : 1) * step; a.position.z += z * side * step;
+      }
+    },
+  };
 }
 
 /** Champagne glasses in the guests' hands: kept level unless they are at the lips, and bright enough to be read from the tower */
@@ -167,13 +177,14 @@ export const mission: MissionDef = {
     ctx.onFlag('gather-1', () => { ctx.say('Overwatch', 'Guests are turning to the step. Toast in a few seconds.'); ctx.setObjective('Take the shot during the toast, or wait for a cleaner one'); });
     ctx.onFlag('after-1', () => ctx.say('Overwatch', 'He is doing another round. You will get him again.', { delay: 1 }));
     ctx.onFlag('after-3', () => ctx.say('Overwatch', 'He is heading inside. Last chance.'));
+    ctx.onFlag('after-3', () => { if (!ctx.hasFlag('alarm')) ctx.setObjective('Stop Dorn before he goes inside'); });
     ctx.onFlag('gone', () => ctx.fail('Dorn left the terrace.'));
     ctx.onFlag('locked', () => ctx.say('Overwatch', 'The door sticks. He is stuck there. Now!'));
     let alarmed = false, toasts = 0;
     for (let n = 1; n <= ROUNDS; n++) ctx.onFlag(`toast-${n}`, () => toasts++);
     return {
       targetId: 'host',
-      update(_dt, time) { update(time); glass.update(); },
+      update(dt) { update(dt); glass.update(); },
       onAlarm() { alarmed = true; glass.host(false); music.volume(0); ctx.audio.play('crowd-panic', { position: new THREE.Vector3(PARTY.x, TERRACE + 1.5, PARTY.z), volume: 0.8, delay: 0.4 }); ctx.setObjective('Stop Dorn before he gets off the roof'); ctx.say('Overwatch', 'He is running. East stair, then the lower roof.', { delay: 0.4 }); },
       debrief: () => [{ label: 'Toasts given', value: toasts ? String(toasts) : 'None' }, { label: 'Doubles', value: ctx.actors.get('double-1')?.alive !== false && ctx.actors.get('double-2')?.alive !== false ? 'Both unharmed' : 'One was shot' }, { label: 'Terrace', value: alarmed || GUESTS.some((g) => ctx.actors.get(g.spec.id)?.alive === false) ? 'Cleared in panic' : ctx.actors.get('host')?.alive === false ? 'Never saw it coming' : 'The party goes on' }],
       dispose() { music.stop(); },
