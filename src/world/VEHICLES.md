@@ -25,6 +25,21 @@ car.object.position.set(4, 0, -210); car.object.rotation.y = Math.PI / 2; ctx.ad
 Driving along a path, per frame: `object.position.addScaledVector(forward, v * dt); drive(v * dt); steer(curvature * 2.7); lean(-accel * 0.004, latAccel * 0.006)`.
 At night use `beams: 0.3–1` for visible shafts in rain or mist and `spot: true` on at most two vehicles (each is a real light).
 
+### Draw calls
+Every vehicle is batched when its model loads; the API has no switches for it.
+
+| State | Draws (without lamp glows) |
+|---|---|
+| parked, or never driven | 3: opaque, glass, plates |
+| after the first non-zero `drive`, `steer` or `lean` | 7: + 4 wheels |
+| while a door is open (`setDoor` > 0) | up to 11: + 2 doors with their glass; back to 7 or 3 when shut |
+| far version | 1 |
+| shadow maps | 1 simplified caster per map, + 1 per open door part |
+
+Each visible lamp halo adds one draw, `beams` two. The far version takes over below 220 px (1080p) for the naked eye and 130 px through a scope.
+Colours, dirt and lamps are table entries in one shader (`FINISHES`), looked up by the vertex attribute `kit`. Vehicles with the same colour, cargo colour, dirt, snow, wet and lamps share a material; changing lamps later gives that vehicle its own.
+Bullets hit separate invisible parts (`body`, `glass`, `door-left`, `wheel_FL` …) that follow doors and wheels, so hits are the same in every state. Boats are 2 draws plus wake and glows.
+
 ## Boats (waterline at y = 0, bow +Z)
 ```ts
 const launch = await createLaunch({ color: '#e6e6e0', trim: '#1f3347', lights: false });
