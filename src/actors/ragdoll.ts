@@ -16,7 +16,7 @@ const d = V(), e = V(), f = V(), g = V(), up = V(), side = V(), fw = V(), u = V(
 const STEP = 1 / 120;
 
 /**
- * Position-based ragdoll seeded from the animated pose. Only the ground height function is collided with.
+ * Position-based ragdoll seeded from the animated pose. Collides with the ground height function and with the wall planes given at the start.
  * Phases: the knees give way under a trunk that still holds itself, the body topples along the shot, and once the
  * trunk is down the joints relax towards nearly straight while the weight sinks to the floor, so it always ends lying flat.
  * Angular limits (hip, knee, spine twist) are enforced in the solver, not only as distances.
@@ -26,7 +26,7 @@ export class Ragdoll {
   private rest = new Map<string, THREE.Quaternion>(); private f0: Record<string, THREE.Quaternion> = {}; private p0: THREE.Vector3[];
   private acc = 0; private time = 0; private calm = 0; settled = false; private impacted = false; private down = -1; private flat = 0; private rested = 0; private topple = V();
   private hip0 = [0, 0]; private hipEnd = [0, 0]; private kneeEnd = [0, 0]; private elbow: THREE.Vector3[] = []; private elbowOff = [0, 0]; private elbowTurn = [0, 0];
-  constructor(private bones: BoneMap, private root: THREE.Bone, private scale: number, velocity: THREE.Vector3, impulse: THREE.Vector3, zone: BodyZone, hit: THREE.Vector3, private ground: (x: number, z: number, y: number) => number, private onImpact: () => void, private dress = false) {
+  constructor(private bones: BoneMap, private root: THREE.Bone, private scale: number, velocity: THREE.Vector3, impulse: THREE.Vector3, zone: BodyZone, hit: THREE.Vector3, private ground: (x: number, z: number, y: number) => number, private onImpact: () => void, private dress = false, private walls: THREE.Plane[] = []) {
     this.p = N.map((n) => wpos(bones[n], V()));
     const crown = V().setFromMatrixColumn(bones.Head.matrixWorld, 0).normalize(); this.p[HEA].addScaledVector(crown, HEAD_UP * scale);
     for (const [name, b] of Object.entries(bones)) this.rest.set(name, wquat(b, Q()));
@@ -90,6 +90,7 @@ export class Ragdoll {
       }
       this.joints();
       for (let i = 0; i < p.length; i++) { const y = this.floor(i); if (p[i].y < y) p[i].y = y; }
+      for (const wall of this.walls) for (let i = 0; i < p.length; i++) { const gap = wall.distanceToPoint(p[i]) - (RADIUS[i] + (i === HEA ? 0.16 : i === NEC || i === CHE ? 0.08 : 0.02)) * this.scale; if (gap < 0) p[i].addScaledVector(wall.normal, Math.min(-gap, 0.006)); } // hats and shoulders need room
     }
     if (this.down >= 0 && (t - this.down > 2.1 || p.every((x, i) => i === LTO || i === RTO || x.y - this.floor(i) < (i >= LSH && i <= RHA || i === LHI || i === RHI ? 0.22 : 0.09) * this.scale))) this.rested += STEP;
     const hold = Math.min(smoothstep(t - this.down, 1.2, 2), smoothstep(this.rested, 0.3, 1)); let move = 0; // comes to a complete rest, no creeping

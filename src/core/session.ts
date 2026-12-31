@@ -329,7 +329,7 @@ export class Session implements PlayerWorld {
       const impulse = shot.bullet.velocity.clone().multiplyScalar(LOAD.massGrams / 1000);
       const isTarget = a.id === this.runtime.targetId;
       if (lethal(hit.actor.zone) || !isTarget) {
-        a.kill(hit.actor, impulse);
+        a.kill(hit.actor, impulse, this.wallsAround(a.position));
         d.audio.play('body-fall', { position: a.position.clone(), delay: 0.5, volume: 0.6 });
       }
       d.ui.hitMarker(a.spec.role);
@@ -366,6 +366,28 @@ export class Session implements PlayerWorld {
     }
     this.shots.push(record);
     if (!this.ending && this.rifle.state.rounds === 0 && this.rifle.state.reserve === 0) this.end(false, 'Out of ammunition.', 2.5);
+  }
+
+  /** Fixed upright surfaces within reach of someone who falls here */
+  private wallsAround(at: THREE.Vector3): THREE.Plane[] {
+    const planes: THREE.Plane[] = [];
+    const from = at.clone().setY(at.y + 1.15);
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      const hit = this.collision.raycast(from, new THREE.Vector3(from.x + Math.cos(a) * 2.1, from.y, from.z + Math.sin(a) * 2.1));
+      if (!hit || Math.abs(hit.normal.y) > 0.4 || this.moves(hit.object)) continue;
+      const normal = hit.normal.clone().setY(0).normalize();
+      if (from.clone().sub(hit.point).dot(normal) < 0) normal.negate();
+      const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, hit.point);
+      if (!planes.some((p) => p.normal.dot(normal) > 0.95 && Math.abs(p.constant - plane.constant) < 0.25)) planes.push(plane);
+    }
+    return planes;
+  }
+
+  /** Boats and cars carry their passengers along, so their walls are not fixed in the world. */
+  private moves(object: THREE.Object3D): boolean {
+    for (let o: THREE.Object3D | null = object; o; o = o.parent) if (this.shadowOnlyDynamic.includes(o)) return true;
+    return false;
   }
 
   /** For the report: what stopped the round, or how far it passed from the target */

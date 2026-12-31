@@ -3,18 +3,19 @@ import * as THREE from 'three';
 import type { Actor, ActorStep, MissionDef } from '../core/types';
 import { createGrass, createTerrain, createVehicle, fbm, scatter, smooth, type ScatterModel } from '../world';
 import { canScatter, placeModels, texture, type Placement } from './m01-build';
-import { buildFarm, DRIVE, farmHeight, inYard, onDrive, onPath, PATH, ploughed, stubble } from './m05-farm';
+import { buildFarm, farmHeight, inYard, onDrive, onPath, PATH, ploughed, stubble } from './m05-farm';
 import { follow } from './m01-vehicles';
 
 const TARGET = 'general';
-const TABLE: [number, number] = [-17.6, -429.4];
-const SEAT: [number, number] = [-18.3, -430.1];
+const TABLE: [number, number] = [-12.6, -427.4];
+const SEAT: [number, number] = [-13.3, -428.1];
 const TRUCK: [number, number] = [7.5, -427];
 const TRUCK_DOOR: [number, number] = [7.4, -424.9];
 const BARN_DOOR: [number, number] = [25.4, -435];
 const SMOKE_SPOT: [number, number] = [-3, -419.5];
 const FENCE: [number, number] = [16.5, -402.2];
-const HEARING = 75;
+/** Metres: how far the patrol can make out a shape, and how close it must be for a shot to give the hide away */
+const SIGHT = 75, CLOSE = 50;
 
 export const mission: MissionDef = {
   id: 'm05', index: 5, codename: 'Long Grass', location: 'Barrow Farm, Ellmoor valley', localTime: '18:47', rangeLabel: '420 m', weatherLabel: 'Clear evening, 3 m/s from the left',
@@ -27,21 +28,21 @@ export const mission: MissionDef = {
       'They look for shapes and movement. Lie flat and keep still while they are close, then use the quiet when they reach the far end of the path.',
     ],
     target: {
-      name: 'General Osric Vane', alias: 'Mr. Barrow', description: 'About 65, upright, used to being served. Real farm workers do the work around him.',
-      tells: ['White hair, no hat', 'Grey blazer over a dark red shirt', 'Never lifts or carries anything', 'Sits alone at the garden table'],
+      name: 'General Osric Vane', alias: 'Mr. Barrow', description: 'Late fifties, upright, used to being served. Real farm workers do the work around him.',
+      tells: ['Grey beard, no hat', 'Spotless pale vest with a dark red scarf', 'Never lifts or carries anything', 'Sits alone at the garden table'],
     },
     intel: [
       { label: 'Range', value: '400 to 435 m, downhill' }, { label: 'Zero', value: '300 m. Dial about 0.7 mil up' }, { label: 'Wind', value: '3 m/s left to right, watch the grass' },
-      { label: 'Patrol', value: 'Two soldiers on the path, 20 m away' }, { label: 'Others', value: 'Farmer in a tan vest, farmhand, one gate guard' },
+      { label: 'Patrol', value: 'Two soldiers on the path, 20 m away' }, { label: 'Others', value: 'Farmer in a blue cap, farmhand, one gate guard' },
     ],
     objectives: ['Stay down and find Vane'],
     hints: ['The patrol cannot see you if you are prone and do not move.', 'Range the yard first (F), then dial the solution (G).', 'A shot while the patrol is close will bring them straight to you.'],
   },
   env: {
     hdri: 'golden_hour', hdriRotationDeg: 0, environmentIntensity: 0.9, backgroundIntensity: 1.5,
-    sun: { azimuthDeg: 263, elevationDeg: 14, color: '#ffd9ac', intensity: 9.2 },
+    sun: { azimuthDeg: 238, elevationDeg: 14, color: '#ffdcb2', intensity: 9.4 },
     fog: { color: '#a9b0b0', sunColor: '#ffdcae', density: 0.00042, heightFalloff: 0.012, baseHeight: 0, skyBlend: 0.65 },
-    exposure: 1,
+    exposure: 1.1,
     grade: { contrast: 1.04, saturation: 1, temperature: 0, shadowsTint: '#7b8087', highlightsTint: '#878078', vignette: 0.3, grain: 0.25 },
     bloom: { strength: 0.45, threshold: 1.1, radius: 0.75 }, mirage: 0.12, weather: {}, air: { temperatureC: 19, pressureHpa: 1012, humidity: 0.5 },
   },
@@ -58,10 +59,10 @@ export const mission: MissionDef = {
       size: 5200, center: [0, -500], height: farmHeight, segments: 340,
       focus: [{ x: 0, z: -2, radius: 9, resolution: 0.3 }, { x: 2, z: -424, radius: 50, resolution: 0.6 }, { x: 0, z: -40, radius: 60, resolution: 1.4 }],
       layers: [
-        { texture: texture('grass_dry'), tint: '#bcc0a0' },
-        { texture: texture('grass'), tint: '#a4b585', mask: (x, z) => (1 - stubble(x, z)) * smooth(-0.12, 0.3, fbm(x, z, 34, 4)) * 0.8 },
+        { texture: texture('grass_dry'), tint: '#d6d8b0' },
+        { texture: texture('grass'), tint: '#b6c78c', mask: (x, z) => Math.max((1 - stubble(x, z)) * smooth(-0.12, 0.3, fbm(x, z, 34, 4)) * 0.8, 1 - smooth(24, 60, Math.hypot(x, z))) },
         { texture: texture('farm_soil', 'dirt'), tint: '#a39c92', mask: (x, z) => ploughed(x, z) },
-        { texture: texture('dry_ground', 'dirt'), tint: '#aba38f', mask: (x, z) => Math.max(inYard(x, z), onDrive(x, z), onPath(x, z) * 0.9) },
+        { texture: texture('sand_gravel', 'dry_ground'), tint: '#c3c9ba', normalScale: 0.8, mask: (x, z) => Math.max(inYard(x, z), onDrive(x, z), onPath(x, z) * 0.9) },
       ],
       macro: 0.6,
     });
@@ -80,7 +81,7 @@ export const mission: MissionDef = {
 
     ctx.progress(0.45, 'Dressing the yard');
     const props: Placement[] = [
-      { model: 'round_wooden_table_01', at: TABLE, yaw: 20, scale: 0.78 }, { model: 'plastic_monobloc_chair_01', at: [SEAT[0] - 0.32, SEAT[1] - 0.32], yaw: 45 }, { model: 'plastic_monobloc_chair_01', at: [-16.6, -428.7], yaw: 200 },
+      { model: 'round_wooden_table_01', at: TABLE, yaw: 20, scale: 0.78 }, { model: 'plastic_monobloc_chair_01', at: [SEAT[0] - 0.32, SEAT[1] - 0.32], yaw: 45 }, { model: 'plastic_monobloc_chair_01', at: [-11.6, -426.7], yaw: 200 },
       { model: 'wooden_barrels_01', at: [18.9, -434.8], yaw: 10 }, { model: 'wooden_bucket_01', at: [-7.6, -412.9], yaw: 30 }, { model: 'wooden_bucket_01', at: [19.4, -433.2], yaw: 80 },
       { model: 'wooden_crate_01', at: [18.2, -432.5], yaw: 12 }, { model: 'wooden_crate_02', at: [32.3, -434.6], yaw: 95 }, { model: 'plastic_crate_01', at: [32.2, -433.4], yaw: 20 },
       { model: 'metal_jerrycan_green', at: [10.8, -429.4], yaw: 40 }, { model: 'old_tyre', at: [-48.6, -430.5], tilt: [0, 0, 0] }, { model: 'old_tyre', at: [-48.4, -430.4], y: 0.2 + ground(-48.4, -430.4), yaw: 30 },
@@ -91,9 +92,9 @@ export const mission: MissionDef = {
     ctx.addStatic(await placeModels(ground, props));
 
     ctx.progress(0.55, 'Planting trees');
-    const plant = async (keys: string[], o: Omit<Parameters<typeof scatter>[0], 'model' | 'ground'>, collide = true) => {
+    const plant = async (keys: string[], o: Omit<Parameters<typeof scatter>[0], 'model' | 'ground'>, collide = true, shadow = true) => {
       const model = keys.filter(canScatter) as ScatterModel[];
-      if (model.length) ctx.addStatic((await scatter({ ...o, model, ground })).object, { collide });
+      if (model.length) ctx.addStatic((await scatter({ ...o, model, ground })).object, { collide, shadow });
     };
     const open = (x: number, z: number) => (1 - inYard(x, z)) * (1 - onDrive(x, z)) * (1 - onPath(x, z));
     const along = (points: [number, number][], every: number, jitter: number, seed: number) => {
@@ -106,12 +107,12 @@ export const mission: MissionDef = {
     };
     await Promise.all([
       plant(['oak_a', 'oak_b'], { points: [{ x: -39, z: -456, scale: 1.05 }, { x: 58, z: -452, scale: 1.1 }, { x: -66, z: -458, scale: 1.2 }, { x: -9, z: -457, scale: 1 }, { x: 78, z: -300, scale: 1.15 }, { x: -72, z: -150, scale: 1.05 }], seed: 2 }),
-      plant(['oak_a', 'birch_a', 'oak_b', 'fir_a'], { area: { x: 0, z: -560, width: 760, depth: 130 }, count: 420, spacing: 5, scale: [0.8, 1.3], mask: (x, z) => smooth(-0.35, 0.1, fbm(x, z, 70)), seed: 3 }, false),
+      plant(['oak_a', 'birch_a', 'oak_b', 'fir_a'], { area: { x: 0, z: -560, width: 760, depth: 130 }, count: 340, spacing: 5, scale: [0.8, 1.3], mask: (x, z) => smooth(-0.35, 0.1, fbm(x, z, 70)), seed: 3 }, false, false),
       plant(['poplar_a'], { points: along([[96, -402], [150, -399], [260, -374]], 9, 1.2, 4), seed: 4 }, false),
       plant(['bush_a', 'oak_a'], { points: along([[-200, -232], [-96, -226], [-40, -221]], 7, 2.4, 7), seed: 5, scale: [0.6, 1] }, false),
       plant(['bush_a'], { points: [...along([[44, -224], [130, -236], [230, -262]], 5, 2, 9), ...along([[204, -262], [212, -372]], 5, 2, 3), ...along([[-200, -240], [-214, -400]], 6, 2.5, 5)], seed: 6, scale: [0.7, 1.3] }, false),
-      plant(['oak_b', 'birch_a', 'oak_a'], { area: { x: -330, z: -330, width: 240, depth: 460 }, count: 240, spacing: 6, scale: [0.8, 1.3], mask: (x, z) => smooth(-0.2, 0.2, fbm(x, z, 80)), seed: 7 }, false),
-      plant(['oak_b', 'birch_a', 'fir_b'], { area: { x: 380, z: -300, width: 260, depth: 480 }, count: 240, spacing: 6, scale: [0.8, 1.3], mask: (x, z) => smooth(-0.1, 0.3, fbm(x, z, 80)) * (1 - onDrive(x, z)), seed: 8 }, false),
+      plant(['oak_b', 'birch_a', 'oak_a'], { area: { x: -330, z: -330, width: 240, depth: 460 }, count: 190, spacing: 6, scale: [0.8, 1.3], mask: (x, z) => smooth(-0.2, 0.2, fbm(x, z, 80)), seed: 7 }, false, false),
+      plant(['oak_b', 'birch_a', 'fir_b'], { area: { x: 380, z: -300, width: 260, depth: 480 }, count: 190, spacing: 6, scale: [0.8, 1.3], mask: (x, z) => smooth(-0.1, 0.3, fbm(x, z, 80)) * (1 - onDrive(x, z)), seed: 8 }, false, false),
       plant(['bush_a', 'shrub_02'], { area: { x: 0, z: -110, width: 260, depth: 170 }, count: 34, scale: [0.4, 0.9], mask: (x, z) => (Math.abs(x) < 16 ? 0 : open(x, z)), seed: 9 }, false),
       plant(['weed_plant_02', 'nettle_plant', 'grass_medium_01'], { area: { x: 0, z: -424, width: 110, depth: 60 }, count: 260, scale: [0.7, 1.4], mask: (x, z) => open(x, z) * 0.8, seed: 10 }, false),
     ]);
@@ -120,17 +121,17 @@ export const mission: MissionDef = {
     /* narrow lane of flattened stems in front of the muzzle, opening towards the farm */
     const lane = (x: number, z: number) => (z < 0.6 && z > -6.5 && Math.abs(x + 0.1) < 0.3 - z * 0.12 ? 0 : 1);
     /* waist-high stems at the sides, shorter grass ahead so that the path and the farm stay in view */
-    const ahead = (x: number, z: number) => 1 - smooth(0, 1.4, Math.abs(x) - 1.5 - Math.max(0, -z) * 0.95);
+    const ahead = (x: number, z: number) => 1 - smooth(0, 1.4, Math.abs(x) - 1.5 - Math.max(0, -z) * 2);
     const nest = (x: number, z: number) => (Math.hypot(x / 0.95, (z - 0.9) / 1.6) < 1 ? 0 : 1);
     const meadow = (x: number, z: number) => smooth(-0.45, 0.05, fbm(x, z, 9, 3));
     const grass = await Promise.all([
-      createGrass({ area: { x: 0, z: -2, radius: 9 }, ground, density: 46, height: [0.05, 0.17], width: 0.006, color: '#646b38', tip: '#a89c5c', dry: '#b99c60', dryness: 0.55, softness: 0.5, seed: 20 }),
-      createGrass({ area: { x: 0, z: -2, radius: 15 }, ground, density: 18, height: [0.45, 0.95], width: 0.0065, color: '#56672f', tip: '#a3a865', dry: '#b9ab78', dryness: 0.38, seeds: 0.4, softness: 0.95, mask: (x, z) => (z > 0.5 ? 1 : 1 - ahead(x, z)) * lane(x, z) * nest(x, z) * (1 - onPath(x, z)), seed: 21 }),
-      createGrass({ area: { x: 0, z: -34, width: 150, depth: 76 }, ground, density: 5, height: [0.3, 0.68], width: 0.01, color: '#57672f', tip: '#a1a464', dry: '#b7a877', dryness: 0.4, seeds: 0.35, softness: 0.95, mask: (x, z) => (Math.hypot(x, z + 2) < 13.5 || z > -13 && ahead(x, z) > 0.5 ? 0 : 1) * lane(x, z) * (1 - onPath(x, z)) * (0.35 + 0.65 * meadow(x, z)), seed: 22 }),
-      createGrass({ area: { x: 0, z: -8, width: 36, depth: 18 }, ground, density: 15, height: [0.16, 0.42], width: 0.0065, color: '#58692f', tip: '#a0a662', dry: '#b7a975', dryness: 0.38, seeds: 0.3, softness: 0.9, mask: (x, z) => ahead(x, z) * lane(x, z) * nest(x, z) * (1 - onPath(x, z)), seed: 26 }),
+      createGrass({ area: { x: 0, z: -2, radius: 9 }, ground, density: 58, height: [0.07, 0.2], width: 0.0085, color: '#5a6b30', tip: '#98a254', dry: '#b0a062', dryness: 0.36, softness: 0.5, seed: 20 }),
+      createGrass({ area: { x: 0, z: -2, radius: 15 }, ground, density: 16, height: [0.45, 0.95], width: 0.0065, color: '#56672f', tip: '#a3a865', dry: '#b9ab78', dryness: 0.38, seeds: 0.4, softness: 0.95, mask: (x, z) => (z > 0.5 ? 1 : 1 - ahead(x, z)) * lane(x, z) * nest(x, z) * (1 - onPath(x, z)), seed: 21 }),
+      createGrass({ area: { x: 0, z: -34, width: 150, depth: 76 }, ground, density: 4.4, height: [0.24, 0.56], width: 0.014, color: '#546a2e', tip: '#9ba65c', dry: '#b7a877', dryness: 0.34, seeds: 0.35, softness: 0.95, mask: (x, z) => (Math.hypot(x, z + 2) < 13.5 || z > -13 && ahead(x, z) > 0.5 ? 0 : 1) * lane(x, z) * (1 - onPath(x, z)) * (0.35 + 0.65 * meadow(x, z)), seed: 22 }),
+      createGrass({ area: { x: 0, z: -8, width: 36, depth: 18 }, ground, density: 21, height: [0.14, 0.36], width: 0.009, color: '#526a2b', tip: '#98a658', dry: '#b7a970', dryness: 0.32, seeds: 0.3, softness: 0.9, mask: (x, z) => ahead(x, z) * lane(x, z) * nest(x, z) * (1 - onPath(x, z)), seed: 26 }),
       createGrass({ area: { x: 0, z: -150, width: 260, depth: 160 }, ground, density: 1.1, height: [0.45, 0.9], width: 0.028, color: '#5a6838', tip: '#989a63', dry: '#ada076', dryness: 0.5, softness: 0.9, mask: (x, z) => meadow(x, z), minSize: 0.002, seed: 23 }),
-      createGrass({ area: { x: 0, z: -420, width: 124, depth: 72 }, ground, density: 4.5, height: [0.1, 0.38], width: 0.012, color: '#586836', tip: '#959a62', dry: '#aca177', dryness: 0.38, mask: (x, z) => open(x, z) * (0.3 + 0.7 * meadow(x, z)), minSize: 0.0015, seed: 24 }),
-      createGrass({ area: { x: -6, z: -312, width: 96, depth: 150 }, ground, density: 1.7, height: [0.2, 0.55], width: 0.022, color: '#5b6a38', tip: '#969a63', dry: '#ada177', dryness: 0.4, mask: (x, z) => (1 - stubble(x, z)) * (1 - ploughed(x, z)) * (0.35 + 0.65 * meadow(x, z)), minSize: 0.0015, seed: 27 }),
+      createGrass({ area: { x: 0, z: -420, width: 124, depth: 72 }, ground, density: 3, height: [0.1, 0.36], width: 0.017, color: '#586836', tip: '#959a62', dry: '#aca177', dryness: 0.38, mask: (x, z) => open(x, z) * (0.3 + 0.7 * meadow(x, z)), minSize: 0.0015, seed: 24 }),
+      createGrass({ area: { x: -6, z: -312, width: 96, depth: 150 }, ground, density: 1.35, height: [0.2, 0.55], width: 0.022, color: '#5b6a38', tip: '#969a63', dry: '#ada177', dryness: 0.4, mask: (x, z) => (1 - stubble(x, z)) * (1 - ploughed(x, z)) * (0.35 + 0.65 * meadow(x, z)), minSize: 0.0015, seed: 27 }),
       createGrass({ area: { x: -100, z: -315, width: 140, depth: 150 }, ground, density: 1.3, height: [0.12, 0.24], width: 0.016, color: '#a08a50', tip: '#cdb271', dry: '#d2b878', dryness: 0.9, mask: (x, z) => stubble(x, z), minSize: 0.0015, seed: 25 }),
     ]);
     for (const g of grass) ctx.addStatic(g.object, { collide: false });
@@ -143,9 +144,9 @@ export const mission: MissionDef = {
     const routine: ActorStep[] = [
       { do: 'play', clip: 'talk-2', seconds: 13, face: 262 },
       { do: 'walk', to: [16, -424.6], speed: 1.15 }, { do: 'walk', to: [9.6, -424.4], speed: 1.15 }, { do: 'emit', event: 'at-truck' }, { do: 'play', clip: 'look-around-2', seconds: 10, face: 170 },
-      { do: 'walk', to: [-6, -424], speed: 1.15 }, { do: 'walk', to: [-15.4, -431.4], speed: 1.1 }, { do: 'walk', to: SEAT, speed: 0.9 }, { do: 'emit', event: 'seated' },
+      { do: 'walk', to: [-5, -425.5], speed: 1.15 }, { do: 'walk', to: [-10.4, -429.4], speed: 1.1 }, { do: 'walk', to: SEAT, speed: 0.9 }, { do: 'emit', event: 'seated' },
       { do: 'play', clip: 'sit-table', seconds: 34 * slow, face: 135 }, { do: 'play', clip: 'sit-look', seconds: 12, face: 135 },
-      { do: 'walk', to: [-15.4, -431.4], speed: 1 }, { do: 'walk', to: [-11.5, -425], speed: 1.15 }, { do: 'walk', to: SMOKE_SPOT, speed: 1.1 }, { do: 'emit', event: 'smoking' },
+      { do: 'walk', to: [-10.4, -429.4], speed: 1 }, { do: 'walk', to: [-7.5, -425], speed: 1.15 }, { do: 'walk', to: SMOKE_SPOT, speed: 1.1 }, { do: 'emit', event: 'smoking' },
       { do: 'play', clip: 'smoke', seconds: 32 * slow, face: 165 }, { do: 'emit', event: 'smoked' },
       { do: 'walk', to: [9, -412], speed: 1.15 }, { do: 'walk', to: FENCE, speed: 1.1 }, { do: 'play', clip: 'thoughtful', seconds: 9, face: 190 }, { do: 'play', clip: 'talk-1', seconds: 10, face: 95 },
       { do: 'walk', to: [22, -420], speed: 1.15 }, { do: 'walk', to: BARN_DOOR, speed: 1.15 }, { do: 'emit', event: 'round' },
@@ -155,9 +156,9 @@ export const mission: MissionDef = {
       const step = (to: [number, number]): ActorStep => ({ do: 'walk', to, speed: 1.42 });
       return [...line.slice(first).map(step), { do: 'play', clip: pause[0], seconds: 17, face: 40 }, ...line.slice(0, -1).reverse().map(step), { do: 'play', clip: pause[1], seconds: 14, face: 320 }, ...line.slice(1, first).map(step)];
     };
-    const [general, lead, second] = await Promise.all([
+    const [, lead, second] = await Promise.all([
       ctx.actors.spawn({
-        id: TARGET, model: 'elder-blazer', role: 'target', position: [BARN_DOOR[0], 0, BARN_DOOR[1]], face: 262, script: routine,
+        id: TARGET, model: 'farmer-vest', tint: '#8a9ab8', accessories: ['scarf-#7a1f22'], role: 'target', position: [BARN_DOOR[0], 0, BARN_DOOR[1]], face: 262, script: routine,
         escape: [
           { do: 'play', clip: 'startled', seconds: 1 }, { do: 'run', to: [-1, -423.4] }, { do: 'run', to: TRUCK_DOOR }, { do: 'emit', event: 'at-truck-door' },
           { do: 'play', clip: 'crouch', seconds: 2.4, face: 0 }, { do: 'play', clip: 'idle-nervous', seconds: 6, face: 200 }, { do: 'hide' }, { do: 'emit', event: 'fled' }, { do: 'play', clip: 'idle-1', seconds: 6 },
@@ -166,7 +167,7 @@ export const mission: MissionDef = {
       ctx.actors.spawn({ id: 'patrol-1', model: 'soldier-cap', role: 'guard', position: [-70, 0, -42.6], face: 60, prop: 'rifle', script: walkPath(0, ['guard-idle', 'look-around'], 1) }),
       ctx.actors.spawn({ id: 'patrol-2', model: 'soldier-helmet', role: 'guard', position: [-73, 0, -42.6], face: 60, prop: 'rifle', script: walkPath(1.2, ['look-around-2', 'guard-idle'], 1) }),
       ctx.actors.spawn({
-        id: 'farmer', model: 'farmer-vest', role: 'civilian', position: [22.6, 0, -435.2], face: 85,
+        id: 'farmer', model: 'man-jacket', accessories: ['cap-#2f4a78'], role: 'civilian', position: [22.6, 0, -435.2], face: 85,
         script: [{ do: 'play', clip: 'listen', seconds: 15, face: 85 }, { do: 'walk', to: [15, -431.3] }, { do: 'play', clip: 'work', seconds: 38, face: 330 }, { do: 'walk', to: [19, -417] }, { do: 'walk', to: [18.6, -402.4] }, { do: 'play', clip: 'work', seconds: 46, face: 180 }, { do: 'play', clip: 'listen', seconds: 24, face: 270 }, { do: 'walk', to: [22.6, -420] }, { do: 'walk', to: [22.6, -435.2] }, { do: 'play', clip: 'idle-waiting', seconds: 12, face: 85 }],
       }),
       ctx.actors.spawn({
@@ -182,23 +183,22 @@ export const mission: MissionDef = {
     /* patrol awareness */
     let level = 0, peak = 0, near = Infinity, stepTimer = 0, spotted = false, shotGap = -1, carTime = -1, passes = 0, wasNear = false, calmSince = 0;
     const out = new THREE.CatmullRomCurve3([[...TRUCK], [16, -424.5], [30, -417.4], [70, -408], [140, -392], [240, -372], [330, -361]].map(([x, z]) => new THREE.Vector3(x, 0, z)));
-    void DRIVE;
     const told = new Set<string>();
     const tell = (id: string, text: string, delay = 0) => { if (!told.has(id)) { told.add(id); ctx.say('Overwatch', text, { delay }); } };
     const notice = (a: Actor, dt: number): number => {
       const p = ctx.player, dx = p.eye.x - a.position.x, dz = p.eye.z - a.position.z, d = Math.hypot(dx, dz);
-      if (!a.alive || d > HEARING) return 0;
+      if (!a.alive || d > SIGHT) return 0;
       const speed = Math.hypot(a.velocity.x, a.velocity.z);
       const facing = speed > 0.2 ? (a.velocity.x * dx + a.velocity.z * dz) / (speed * d) : 0.4;
       const shape = p.stance === 'stand' ? 1.5 : p.stance === 'crouch' ? 0.62 : 0;
       const motion = p.moving * (p.stance === 'prone' ? 0.42 : 0.8);
-      const range = 1 - smooth(16, HEARING - 8, d);
+      const range = 1 - smooth(16, SIGHT - 8, d);
       return (shape + motion) * range * (facing > -0.35 ? 1 : 0.4) * dt * 0.62;
     };
     const step = new THREE.Vector3();
     ctx.say('Overwatch', 'Two men on the path, left of you, coming this way. Stay flat and do not move.', { delay: 1.5 });
     ctx.setObjective('Stay prone and still until the patrol has passed');
-    ctx.onFlag('seated', () => tell('seat', 'White hair, grey blazer, dark red shirt, alone at the table. That is Vane.', 1));
+    ctx.onFlag('seated', () => tell('seat', 'Grey beard, pale vest, red scarf, alone at the table. That is Vane.', 1));
     ctx.onFlag('smoking', () => { if (!ctx.hasFlag('alarm')) tell('smoke', 'He has stopped in the yard for a cigarette. Check the patrol, then take your time.', 0.5); });
     ctx.onFlag('at-truck-door', () => ctx.say('Overwatch', 'He is stuck at the pickup door. Last chance.'));
     ctx.onFlag('fled', () => (carTime = 0));
@@ -233,15 +233,15 @@ export const mission: MissionDef = {
           ctx.alarm(ctx.player.eye.clone());
           return;
         }
-        const isNear = near < 45;
+        const isNear = near < CLOSE;
         if (isNear !== wasNear) {
           if (isNear) {
             passes++;
             ctx.setObjective('Patrol close: stay prone, do not move, do not fire');
-            if (passes > 1) tell('back', 'Patrol is on its way back. Flat and still again.');
+            if (passes > 1) tell(`back${passes}`, 'Patrol is on its way back. Flat and still again.');
           } else {
             calmSince = time;
-            ctx.setObjective('Find Vane: white hair, grey blazer, dark red shirt');
+            ctx.setObjective('Find Vane: grey beard, pale vest, red scarf');
             tell('clear', 'They are past you. Range the yard and dial it in, you have a good minute.', 1);
           }
           wasNear = isNear;
@@ -250,7 +250,7 @@ export const mission: MissionDef = {
       },
       onShot() {
         if (shotGap < 0) shotGap = near;
-        if (near < HEARING && !ctx.hasFlag('alarm')) {
+        if (near < CLOSE && !ctx.hasFlag('alarm')) {
           spotted = true;
           ctx.alarm(ctx.player.eye.clone());
         }
@@ -264,7 +264,7 @@ export const mission: MissionDef = {
         { label: 'Closest to being seen', value: spotted ? 'Spotted' : peak < 0.02 ? 'Never noticed' : `${Math.round(peak * 100)} %` },
         { label: 'Patrol passes survived', value: String(calmSince > 0 ? passes : 0) },
       ],
-      dispose() { engine.stop(); void general; },
+      dispose() { engine.stop(); },
     };
   },
 };

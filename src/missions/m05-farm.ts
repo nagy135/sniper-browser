@@ -153,7 +153,7 @@ export async function buildFarm(ground: (x: number, z: number) => number) {
   b.cable(wire, tops[0], [-31, 5.2, -437], 0.25, 0.011, 6);
 
   /* washing line between the house and the trough */
-  b.at(-10, 0, -430, -20);
+  b.at(-5.5, 0, -437.5, -12);
   for (const x of [-2.6, 2.6]) { b.box(pole, [0.09, 2, 0.09], [x, 0, 0]); b.box(pole, [0.07, 0.07, 1], [x, 1.9, 0]); }
   b.cable(wire, [-2.6, 1.95, 0], [2.6, 1.95, 0], 0.1, 0.006, 8);
   const linen = new THREE.MeshStandardMaterial({ color: '#d6cfc0', roughness: 0.95, side: THREE.DoubleSide });

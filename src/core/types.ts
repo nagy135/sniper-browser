@@ -190,7 +190,8 @@ export interface Actor {
   zonePosition(zone: BodyZone, out: THREE.Vector3): THREE.Vector3;
   setScript(steps: ActorStep[], loop?: boolean): void;
   alarm(source: THREE.Vector3): void;
-  kill(hit: ActorHit, impulse: THREE.Vector3): void;
+  /** `walls`: upright surfaces nearby that the falling body must stay in front of */
+  kill(hit: ActorHit, impulse: THREE.Vector3, walls?: THREE.Plane[]): void;
 }
 
 export interface ActorSystem {
