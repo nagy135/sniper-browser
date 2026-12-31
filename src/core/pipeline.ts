@@ -207,6 +207,13 @@ export class Pipeline {
     const ao = new N8AOPostPass(scene, camera, innerWidth, innerHeight);
     Object.assign(ao.configuration, { aoRadius: 1.6, distanceFalloff: 1, intensity: 2.2, gammaCorrection: false, halfRes: true, depthAwareUpsampling: true });
     ao.setQualityMode('Medium');
+    // It draws the transparent objects again, twice; the shadow maps are current by then.
+    const render = ao.render.bind(ao);
+    ao.render = (renderer: THREE.WebGLRenderer, ...rest: unknown[]) => {
+      const shadow = renderer.shadowMap.autoUpdate;
+      renderer.shadowMap.autoUpdate = false;
+      try { render(renderer, ...rest); } finally { renderer.shadowMap.autoUpdate = shadow; }
+    };
     this.ao = ao;
     this.composer.addPass(ao);
     this.motionPass = new EffectPass(camera, this.motion);
