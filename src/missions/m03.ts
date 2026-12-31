@@ -107,7 +107,7 @@ export const mission: MissionDef = {
     ctx.addDynamic(suv.object);
     const route = new Route(Array.from({ length: 60 }, (_, i): [number, number] => { const x = -190 + ((SUV_STOP + 190) * i) / 59; return [x, roadZ(x)]; }));
     const CAR_START = 0.5, CAR_TIME = 18.5;
-    let travelled = 0;
+    let travelled = 0, carTime = 0, retreat = 0;
     const driveCar = (t: number): boolean => {
       const p = Math.min(1, Math.max(0, (t - CAR_START) / CAR_TIME));
       // Even speed, then a long gentle stop on ice
@@ -170,7 +170,7 @@ export const mission: MissionDef = {
     const target = await ctx.actors.spawn({
       id: 'rask', model: 'man-jacket', role: 'target', position: exit, face: 90, prop: 'briefcase', tint: jacket, accessories: ['beanie-black', 'scarf-red'],
       script: [{ do: 'hide' }, { do: 'waitFlag', flag: 'car-stopped', clip: 'idle-2' }, { do: 'show' }, { do: 'play', clip: 'idle-2', seconds: 0.8, face: 180 }, { do: 'emit', event: 'rask-out' }, { do: 'play', clip: 'look-around', seconds: 2.5, face: 170 }, { do: 'emit', event: 'routine' }, { do: 'play', clip: 'idle-2', seconds: 600, face: 100 }],
-      loop: false, escape: [{ do: 'run', to: [70, -478] }, { do: 'hide' }],
+      loop: false, escape: [{ do: 'hide' }, { do: 'waitFlag', flag: 'car-stopped' }],
     });
     const people: Parameters<typeof ctx.actors.spawn>[0][] = [
       // Same jacket and cap, no scarf, rifle on his back, slow
@@ -216,6 +216,7 @@ export const mission: MissionDef = {
     const escapeFrom = (x: number, z: number): ActorStep[] => {
       const run = (to: [number, number]): ActorStep => ({ do: 'run', to, speed: 4.3 });
       const steps: ActorStep[] = [{ do: 'show' }];
+      if (z < -485.8) steps.push(run([10.5, -485.8]));
       if (z < -484) steps.push(run([13.2, -483.5]));
       else if (x < 4) steps.push(run([2.6, -472.6]), run([6.4, -472.6]));
       steps.push(run([26.5, -476.2]), { do: 'play', clip: 'cower', seconds: 2.6, face: 200 }, run([57, -477.4]), run([83, -478.6]), { do: 'hide' });
@@ -242,10 +243,17 @@ export const mission: MissionDef = {
         if (forest.length) forest.splice(0).forEach((o) => o.traverse((m) => (m.castShadow = false)));
 
         if (!started) {
-          const parked = driveCar(time);
+          // Brake, then reverse along the approach without letting anyone out.
+          if (target.alarmed) {
+            retreat += dt;
+            carTime += dt * Math.max(-1, 1 - retreat);
+          } else carTime = time;
+          const parked = driveCar(carTime);
           engine.move(suv.object.position);
-          suv.setLights({ head: 1, tail: 0.7, brake: time - CAR_START > CAR_TIME * 0.7 ? 1 : 0 });
-          if (parked) {
+          const braking = target.alarmed ? retreat < 1 : carTime - CAR_START > CAR_TIME * 0.7;
+          suv.setLights({ head: 1, tail: 0.7, brake: braking ? 1 : 0 });
+          if (retreat > 3) ctx.fail('Rask’s driver backed away from the checkpoint.');
+          if (parked && !target.alarmed) {
             started = true;
             ctx.flag('car-stopped');
             engine.volume(0.28);
@@ -271,7 +279,7 @@ export const mission: MissionDef = {
           ctx.flag('driver-loop');
           ctx.actors.get('driver')?.setScript([{ do: 'play', clip: 'idle-2', seconds: 11, face: 110 }, { do: 'play', clip: 'smoke', seconds: 14, face: 160 }, { do: 'play', clip: 'look-around', seconds: 6, face: 200 }], true);
         }
-        if (target.alive && !target.alarmed) target.spec.escape = escapeFrom(target.position.x, target.position.z);
+        if (started && target.alive && !target.alarmed) target.spec.escape = escapeFrom(target.position.x, target.position.z);
 
         // The door follows Rask: open while he stands on the threshold
         const near = Math.hypot(target.position.x - 10.5, target.position.z + 487) < 1.9 && ran;
@@ -288,7 +296,7 @@ export const mission: MissionDef = {
           cleared = true;
           say('It is opening up. The wind drops as the snow thins. That is your window.');
         }
-        if (!lastCall && time > 265 && !ctx.hasFlag('alarm')) {
+        if (!lastCall && time >= 6 * PERIOD && !ctx.hasFlag('alarm')) {
           lastCall = true;
           say('They are about to lift the barrier. This is the last clear spell.');
           ctx.setObjective('Last chance: stop Rask before the barrier opens');
@@ -309,6 +317,11 @@ export const mission: MissionDef = {
         ctx.flag(visibility > 0.7 ? 'shot-clear' : 'shot-snow');
       },
       onAlarm() {
+        if (!started) {
+          ctx.setObjective('The SUV is turning back');
+          radio('Too early. They heard that. The SUV is turning back.', 0.4);
+          return;
+        }
         radio('They heard that. He is running for the gallery on the right. You have one more chance.', 0.6);
         ctx.setObjective('Stop Rask before he reaches the gallery');
       },

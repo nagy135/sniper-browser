@@ -52,6 +52,7 @@ export const mission: MissionDef = {
   },
   wind: { bearingDeg: 70, speed: 0.8, gust: 0.6, gustPeriod: 13 },
   shooter: { position: [0, BALCONY, -0.92], yawDeg: 342, pitchDeg: -1, stance: 'crouch', area: [[-3.9, -0.95], [3.9, -0.95], [3.9, 0.7], [-3.9, 0.7]], zeroRange: 100, magazine: 5, reserve: 5, minMagnification: 5, maxMagnification: 25 },
+  // No fixed escapeSeconds countdown: the distance to the island depends on when the alarm sounds.
   timeLimit: 230,
 
   async build(ctx) {
@@ -84,7 +85,7 @@ export const mission: MissionDef = {
     const crouched: ActorStep[] = [{ do: 'play', clip: 'cower', seconds: 60 }];
     const [target, guard, driver, angler] = await Promise.all([
       actors.spawn({ id: 'castan', model: 'elder-blazer', role: 'target', position: at(-149.6, -405.4), face: 172, script: ashore,
-        escape: [{ do: 'run', to: [-130.5, -409] }, { do: 'run', to: [-113.4, -409] }, { do: 'run', to: [-112.6, -389.3] }, { do: 'emit', event: 'board' }, { do: 'play', clip: 'crouch', seconds: 13 }] }),
+        escape: [{ do: 'run', to: [-130.5, -409] }, { do: 'run', to: [-113.4, -409] }, { do: 'run', to: [-112.6, -389.3] }, { do: 'emit', event: 'board' }, { do: 'play', clip: 'crouch', seconds: 600 }] }),
       actors.spawn({ id: 'bodyguard', model: 'suit-black', role: 'guard', position: at(-111.6, -382.4), face: 170, accessories: ['sunglasses'], script: [{ do: 'play', clip: 'guard-stand', seconds: 14 }, { do: 'play', clip: 'look-around', seconds: 6 }] }),
       actors.spawn({ id: 'driver', model: 'man-jacket', role: 'civilian', position: at(BERTH.x, BERTH.z), face: 180, accessories: ['cap'], script: [{ do: 'play', clip: 'idle-breathe', seconds: 20 }], escape: crouched }),
       actors.spawn({ id: 'angler', model: 'farmer-vest', role: 'civilian', position: [-62, 0.4, -236], face: 110, script: [{ do: 'play', clip: 'sit-idle', seconds: 22 }, { do: 'play', clip: 'sit-look', seconds: 8 }], escape: [{ do: 'play', clip: 'sit-look', seconds: 60 }] }),
@@ -138,7 +139,7 @@ export const mission: MissionDef = {
     ctx.onFlag('board', () => {
       board(boss); casting = 0; castOff = true;
       if (target.alarmed) return;
-      target.setScript(aboard, true); (target.spec as { escape?: ActorStep[] }).escape = [{ do: 'emit', event: 'flee' }, { do: 'play', clip: 'crouch', seconds: 19 }];
+      target.setScript(aboard, true); (target.spec as { escape?: ActorStep[] }).escape = [{ do: 'emit', event: 'flee' }, { do: 'play', clip: 'crouch', seconds: 600 }];
       say('Castan is aboard. Watch the stern.', 1.4);
     });
     ctx.onFlag('flee', () => { fleeing = true; });
@@ -173,7 +174,8 @@ export const mission: MissionDef = {
         // Angler sits in the drifting rowboat
         if (angler.alive) { lake.angler.deckPoint('helm', v); angler.position.copy(v); angler.object.position.copy(v); }
         if (told === 0 && state === 'slow' && s > stopAt * 0.55) { told = 1; if (!target.alarmed) say('Steady speed, steady range. This is the best of the crossing.'); }
-        if (told < 2 && s >= length - 8 && target.alive) { told = 2; ctx.fail('Aurel Castan reached the far shore.'); }
+        // The island blocks even a standing passenger at the stern by x = 174.
+        if (told < 2 && target.alive && target.position.x >= 174) { told = 2; ctx.fail('Aurel Castan disappeared behind the island.'); }
       },
       onShot() {
         const { range, across } = crossing(target); boatSpeed = `${(boss.on ? speed : 0).toFixed(1)} m/s`; lead = leadText(range, across);
@@ -183,7 +185,7 @@ export const mission: MissionDef = {
         // Run on from where he is, never back to an earlier corner of the path
         const steps = target.spec.escape, x = target.position.x;
         if (!boss.on && steps) (target.spec as { escape?: ActorStep[] }).escape = steps.slice(x > -114 ? 2 : x > -131 ? 1 : 0);
-        say(boss.on ? 'They heard it. The driver is opening up. You have a few seconds before he is behind the island.' : 'They heard it. He is running for the boat.', 0.4); audio.play('dog-bark', { position: new THREE.Vector3(-160, 2, -405), volume: 0.7, delay: 1.2 }); },
+        say(boss.on ? 'They heard it. The driver is opening up. Take the shot before he disappears behind the island.' : 'They heard it. He is running for the boat.', 0.4); audio.play('dog-bark', { position: new THREE.Vector3(-160, 2, -405), volume: 0.7, delay: 1.2 }); },
       debrief: () => [{ label: 'Moment of the shot', value: moment || 'No shot fired' }, ...(moment ? [{ label: 'Boat speed', value: boatSpeed }, { label: 'Lead needed', value: lead }] : [])],
       dispose() { engine.stop(); },
     };

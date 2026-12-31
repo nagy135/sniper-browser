@@ -214,7 +214,7 @@ export const mission: MissionDef = {
 
     const escapeFrom = (x: number, y: number, z: number): ActorStep[] => {
       const run = (lx: number, lz: number): ActorStep => ({ do: 'run', to: w(lx, lz), speed: 3.9 });
-      const car = [run(27.4, 5.0), { do: 'play', clip: 'cower', seconds: 3.4, face: 200 }, run(29.2, 5.7), { do: 'play', clip: 'idle-nervous', seconds: 1.6, face: 170 }, { do: 'hide' }, { do: 'emit', event: 'drive-off' }, { do: 'play', clip: 'idle-2', seconds: 4.5 }] as ActorStep[];
+      const car = [run(27.4, 5.0), { do: 'play', clip: 'cower', seconds: 3.4, face: 200 }, run(27.5, 10.6), run(31.7, 9.3), { do: 'play', clip: 'idle-nervous', seconds: 4, face: 170 }, { do: 'hide' }, { do: 'emit', event: 'drive-off' }, { do: 'play', clip: 'idle-2', seconds: 4.5 }] as ActorStep[];
       const down: ActorStep[] = [{ do: 'hide' }, { do: 'teleport', to: w3(0, 0, -12.5), face: 180 }, { do: 'play', clip: 'idle-2', seconds: 2.6 }, { do: 'show' }, run(0, -6.5), run(12, 6.6), ...car];
       if (y > LEVEL + 2) return z < -14 || !target.visible ? down : x > 12 ? [run(25, -17.6), ...down] : [run(0, -8.6), run(0, -12.6), ...down];
       if (!target.visible) return down;

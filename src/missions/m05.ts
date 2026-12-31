@@ -162,13 +162,9 @@ export const mission: MissionDef = {
       const step = (to: [number, number]): ActorStep => ({ do: 'walk', to, speed: 1.42 });
       return [...line.slice(first).map(step), { do: 'play', clip: pause[0], seconds: 17, face: 40 }, ...line.slice(0, -1).reverse().map(step), { do: 'play', clip: pause[1], seconds: 14, face: 320 }, ...line.slice(1, first).map(step)];
     };
-    const [, lead, second] = await Promise.all([
+    const [target, lead, second] = await Promise.all([
       ctx.actors.spawn({
         id: TARGET, model: 'farmer-vest', tint: '#8a9ab8', accessories: ['scarf-#7a1f22'], role: 'target', position: [BARN_DOOR[0], 0, BARN_DOOR[1]], face: 262, script: routine,
-        escape: [
-          { do: 'play', clip: 'startled', seconds: 1 }, { do: 'run', to: [-1, -423.4] }, { do: 'run', to: TRUCK_DOOR }, { do: 'emit', event: 'at-truck-door' },
-          { do: 'play', clip: 'crouch', seconds: 2.4, face: 0 }, { do: 'play', clip: 'idle-nervous', seconds: 6, face: 200 }, { do: 'hide' }, { do: 'emit', event: 'fled' }, { do: 'play', clip: 'idle-1', seconds: 6 },
-        ],
       }),
       ctx.actors.spawn({ id: 'patrol-1', model: 'soldier-cap', role: 'guard', position: [-70, 0, -42.6], face: 60, prop: 'rifle', script: walkPath(0, ['guard-idle', 'look-around'], 1) }),
       ctx.actors.spawn({ id: 'patrol-2', model: 'soldier-helmet', role: 'guard', position: [-73, 0, -42.6], face: 60, prop: 'rifle', script: walkPath(1.2, ['look-around-2', 'guard-idle'], 1) }),
@@ -262,6 +258,13 @@ export const mission: MissionDef = {
         }
       },
       onAlarm() {
+        const { x, z } = target.position;
+        // Round the nearer end of the pickup unless already on the door side.
+        const approach: ActorStep[] = z < TRUCK_DOOR[1] - 0.3 ? [{ do: 'run', to: [x > TRUCK[0] ? 11.6 : 3.4, -424.4] }] : [];
+        target.spec.escape = [
+          { do: 'play', clip: 'startled', seconds: 1 }, ...approach, { do: 'run', to: TRUCK_DOOR }, { do: 'emit', event: 'at-truck-door' },
+          { do: 'play', clip: 'crouch', seconds: 2.4, face: 0 }, { do: 'play', clip: 'idle-nervous', seconds: 6, face: 200 }, { do: 'hide' }, { do: 'emit', event: 'fled' }, { do: 'play', clip: 'idle-1', seconds: 6 },
+        ];
         ctx.setObjective('Vane is running for the pickup. Stop him');
         ctx.say('Overwatch', spotted ? 'They have you. Vane is making for the pickup, finish it.' : 'He heard it. He is running for the pickup, green, by the barn.', { delay: 1.4 });
       },

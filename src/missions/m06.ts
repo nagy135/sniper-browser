@@ -97,7 +97,7 @@ export const mission: MissionDef = {
         const inside = target.position.x - TOWER.x < 9.3, first = inside ? [...(target.position.z - TOWER.z < -4 ? fromOffice : fromOffice.slice(2))] : [];
         if (alarmAt < 0) { escape.length = 0; escape.push(...first, ...flight); }
         else { const q = t - alarmAt - 2.6; office.setLights(q < 0 ? 1 : q < 0.5 ? (Math.floor(q * 14) % 2 ? 0.7 : 0.12) : 0.1, 1); }
-        if (!warned && t > 210) { warned = true; ctx.say('Overwatch', 'Her car is a minute out.'); }
+        if (alarmAt < 0 && !warned && t > 210) { warned = true; ctx.say('Overwatch', 'Her car is a minute out.'); }
       },
       onAlarm() { alarmAt = time; ctx.audio.play('alarm', { volume: 0.25, delay: 1.6 }); ctx.setObjective('Stop Rehn before she reaches the lifts'); ctx.say('Overwatch', 'They are cutting the lights. Follow her right, down the stairwell.', { delay: 1.4 }); },
       debrief: () => [{ label: 'Panes broken', value: String(office.broken()) }, { label: 'Lights', value: alarmAt < 0 ? 'Still on' : 'Cut after the first shot' }, ...(target.alive ? [] : [{ label: 'Left on the clock', value: `${Math.max(0, Math.round(270 - time))} s` }])],
