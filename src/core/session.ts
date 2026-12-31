@@ -388,6 +388,7 @@ export class Session implements PlayerWorld {
 
   /** Spotter correction after a miss, in mils from the target's chest */
   private callMiss(hit: ShotHit): void {
+    if (this.ending || (this.alarm === 'alarmed' && this.radio.length > 0)) return; // something more urgent is waiting
     const target = this.actors.get(this.runtime.targetId);
     if (!target || hit.kind !== 'world' || this.difficulty === 'ghost') {
       this.say('Overwatch', 'Miss.', 0.4);
