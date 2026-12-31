@@ -13,7 +13,7 @@ npx vitest run
 npx vite build --base="/$name-files/"
 
 # Files first, page last, so the live page never points at something missing. Old scripts stay for tabs that are open.
-rsync -rc --chmod=D755,F644 --exclude=index.html --exclude=assets/weapon/dev dist/ "$host:$web/$name-files/"
+rsync -rc --exclude=index.html --exclude=assets/weapon/dev dist/ "$host:$web/$name-files/"
 scp -q dist/index.html "$host:$web/.$name.html.upload"
 ssh -o BatchMode=yes "$host" "chmod 644 $web/.$name.html.upload && mv $web/.$name.html.upload $web/$name.html"
 
