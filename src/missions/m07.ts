@@ -36,12 +36,12 @@ export const mission: MissionDef = {
       tells: ['White hair, grey blazer over a dark red shirt', 'Stands alone in the stern', 'The man in the black suit is his bodyguard, the one at the wheel is hired'],
     },
     intel: [
-      { label: 'Range', value: '375 to 410 m, level' }, { label: 'Bullet flight', value: 'About half a second' }, { label: 'Lead', value: '1.3 mil for each 1 m/s of boat speed' },
-      { label: 'Boat', value: 'About 2 m/s to the float, 7 m/s after it' }, { label: 'Wind', value: 'Under 1.5 m/s' },
+      { label: 'Range', value: '370 to 410 m on the water' }, { label: 'Bullet flight', value: 'About half a second' }, { label: 'Lead', value: 'About 1.3 mil per 1 m/s across your view' },
+      { label: 'Boat', value: '1.7 to 2.6 m/s on the crossing, then 7 m/s beyond the float' }, { label: 'Wind', value: 'Under 1.5 m/s' },
     ],
     objectives: ['Identify and eliminate Aurel Castan', 'Spare the boat driver and the people on shore'],
     hints: [
-      'The boat crosses from left to right, so hold to the right of him. At no-wake speed that is just under three mil marks.', 'Keep the rifle moving with the boat through the shot, or hold still and let him walk into the mark.', 'He stands still twice: on the pier before he steps aboard, and while the launch waits at the fuel float.',
+      'Watch the stern. It swings left as the launch leaves the pier, then tracks right across the lake.', 'Keep the rifle moving with the boat through the shot, or hold still and let him walk into the mark.', 'He stands still twice: on the pier before he steps aboard, and while the launch waits at the fuel float.',
     ],
   },
   env: {
@@ -128,17 +128,18 @@ export const mission: MissionDef = {
     const solver = new Ballistics(LOAD, AIR);
     const leadAt = (range: number, across: number) => (across * solver.solve(range, 0, 0, 100).time * 1000) / range;
     const crossing = (actor: Actor) => { const p = actor.position, r = Math.hypot(p.x, p.z) || 1; return { range: r, across: (actor.velocity.x * -p.z + actor.velocity.z * p.x) / r }; };
-    const slowLead = leadAt(375, slow).toFixed(1), fastLead = leadAt(385, 7).toFixed(0);
+    const leadText = (range: number, across: number) => Math.abs(across) < 0.15 ? 'None' : `${Math.abs(leadAt(range, across)).toFixed(1)} mil ${across > 0 ? 'right' : 'left'}`;
+    const slowLead = leadText(375, slow);
 
     say('Overwatch on net. Villa terrace, straight ahead, four hundred and thirty metres. White hair, grey blazer. That is Castan.', 1.5);
     say('He will walk down to the pier. The launch is already running.', 11.5);
-    let casting = 0, told = 0, moment = '', lead = '', boatSpeed = '';
+    let casting = 0, steady = 0, calledLead = false, told = 0, moment = '', lead = '', boatSpeed = '';
     ctx.onFlag('pier', () => say('He has stopped on the pier to take a call.'));
     ctx.onFlag('board', () => {
       board(boss); casting = 0; castOff = true;
       if (target.alarmed) return;
       target.setScript(aboard, true); (target.spec as { escape?: ActorStep[] }).escape = [{ do: 'emit', event: 'flee' }, { do: 'play', clip: 'crouch', seconds: 19 }];
-      say(`Castan is aboard, in the stern. No-wake limit is ${slow} metres a second. Hold ${slowLead} mils ahead of him, on the right.`, 1.4);
+      say('Castan is aboard. Watch the stern.', 1.4);
     });
     ctx.onFlag('flee', () => { fleeing = true; });
 
@@ -152,7 +153,7 @@ export const mission: MissionDef = {
         if (state === 'slow') {
           goal = Math.min(s < 16 ? 1.5 : slow, Math.sqrt(2 * 0.32 * Math.max(0, stopAt - s)) + 0.04);
           if (s >= stopAt - 0.05) { state = 'float'; wait = 0; speed = 0; say('He is stopped at the float. Twelve seconds, no lead. Mind the man at the pump.'); }
-        } else if (state === 'float') { wait += dt; if (wait > 12) { state = 'open'; say(`Throttle is open. At full speed you need ${fastLead} mils. After the island he is gone.`, 0.6); } }
+        } else if (state === 'float') { wait += dt; if (wait > 12) { state = 'open'; say('Throttle is open. You lose him behind the island.', 0.6); } }
         else if (state === 'open') { goal = 7; rate = 0.85; }
         if (fleeing || (target.alarmed && castOff && state !== 'berth')) { goal = 8.5; rate = 0.95; if (state !== 'open') state = 'open'; }
         if (dead) { goal = 0; rate = 0.7; }
@@ -161,13 +162,21 @@ export const mission: MissionDef = {
         launch.setSpeed(speed); lake.water.setWake(hull.position.x, hull.position.z, Math.atan2(tangent.x, -tangent.z), speed);
         engine.move(hull.position); engine.volume(0.3 + Math.min(1, speed / 8) * 0.7);
         for (const r of riders) ride(r, dt);
+        if (!calledLead && state === 'slow' && !dead && !target.alarmed) {
+          const { range, across } = crossing(target);
+          steady = across >= slow * 0.95 && leadText(range, across) === slowLead ? steady + dt : 0;
+          if (steady >= 0.25) {
+            calledLead = true;
+            say(`Crossing now. Hold ${slowLead}.`);
+          }
+        }
         // Angler sits in the drifting rowboat
         if (angler.alive) { lake.angler.deckPoint('helm', v); angler.position.copy(v); angler.object.position.copy(v); }
         if (told === 0 && state === 'slow' && s > stopAt * 0.55) { told = 1; if (!target.alarmed) say('Steady speed, steady range. This is the best of the crossing.'); }
         if (told < 2 && s >= length - 8 && target.alive) { told = 2; ctx.fail('Aurel Castan reached the far shore.'); }
       },
       onShot() {
-        const { range, across } = crossing(target); boatSpeed = `${(boss.on ? speed : 0).toFixed(1)} m/s`; lead = Math.abs(across) < 0.15 ? 'None' : `${Math.abs(leadAt(range, across)).toFixed(1)} mil ${across > 0 ? 'right' : 'left'}`;
+        const { range, across } = crossing(target); boatSpeed = `${(boss.on ? speed : 0).toFixed(1)} m/s`; lead = leadText(range, across);
         moment = !boss.on ? (target.position.x > -114 && target.position.z > -400 ? 'On the pier' : 'On shore') : state === 'berth' ? 'Stepping aboard' : state === 'slow' ? 'Under way, no-wake zone' : state === 'float' ? 'At the fuel float' : 'Under full throttle';
       },
       onAlarm() {

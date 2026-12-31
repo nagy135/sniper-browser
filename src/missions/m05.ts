@@ -1,10 +1,16 @@
 /** Long Grass: a retired general plays farmer. Two of his men walk the hillside right past the shooter. */
 import * as THREE from 'three';
+import { Ballistics, LOAD } from '../core/ballistics';
 import type { Actor, ActorStep, MissionDef } from '../core/types';
 import { createGrass, createTerrain, createVehicle, fbm, scatter, smooth, type ScatterModel } from '../world';
 import { canScatter, placeModels, texture, type Placement } from './m01-build';
 import { buildFarm, farmHeight, inYard, onDrive, onPath, PATH, ploughed, stubble } from './m05-farm';
 import { follow } from './m01-vehicles';
+
+const AIR = { temperatureC: 19, pressureHpa: 1012, humidity: 0.5 };
+const ZERO = 300;
+const solver = new Ballistics(LOAD, AIR);
+const up = (range: number) => solver.solve(range, THREE.MathUtils.degToRad(-2.4), 0, ZERO).elevationMil.toFixed(1);
 
 const TARGET = 'general';
 const TABLE: [number, number] = [-12.6, -427.4];
@@ -32,11 +38,11 @@ export const mission: MissionDef = {
       tells: ['Grey beard, no hat', 'Spotless pale vest with a dark red scarf', 'Never lifts or carries anything', 'Sits alone at the garden table'],
     },
     intel: [
-      { label: 'Range', value: '400 to 435 m, downhill' }, { label: 'Zero', value: '300 m. Dial about 0.7 mil up' }, { label: 'Wind', value: '3 m/s left to right, watch the grass' },
+      { label: 'Range', value: '400 to 435 m, downhill' }, { label: 'Zero', value: `${ZERO} m` }, { label: 'Dial up', value: `${up(400)} mil at 400 m, ${up(420)} at 420, ${up(435)} at 435` }, { label: 'Wind', value: '3 m/s left to right, watch the grass' },
       { label: 'Patrol', value: 'Two soldiers on the path, 20 m away' }, { label: 'Others', value: 'Farmer in a blue cap, farmhand, one gate guard' },
     ],
     objectives: ['Stay down and find Vane'],
-    hints: ['The patrol cannot see you if you are prone and do not move.', 'Range the yard first (F), then dial the solution (G).', 'A shot while the patrol is close will bring them straight to you.'],
+    hints: ['The patrol cannot see you if you are prone and do not move.', 'Range with F. If a solution appears, dial it with G. On Ghost, use the arrow keys.', 'A shot while the patrol is close will bring them straight to you.'],
   },
   env: {
     hdri: 'golden_hour', hdriRotationDeg: 0, environmentIntensity: 0.9, backgroundIntensity: 1.5,
@@ -44,12 +50,12 @@ export const mission: MissionDef = {
     fog: { color: '#a9b0b0', sunColor: '#ffdcae', density: 0.00042, heightFalloff: 0.012, baseHeight: 0, skyBlend: 0.65 },
     exposure: 1.1,
     grade: { contrast: 1.04, saturation: 1, temperature: 0, shadowsTint: '#7b8087', highlightsTint: '#878078', vignette: 0.3, grain: 0.25 },
-    bloom: { strength: 0.45, threshold: 1.1, radius: 0.75 }, mirage: 0.12, weather: {}, air: { temperatureC: 19, pressureHpa: 1012, humidity: 0.5 },
+    bloom: { strength: 0.45, threshold: 1.1, radius: 0.75 }, mirage: 0.12, weather: {}, air: AIR,
   },
   wind: { bearingDeg: 96, speed: 2.8, gust: 2, gustPeriod: 11 },
   shooter: {
     position: [0, 15, 0], yawDeg: 0, pitchDeg: -2.4, stance: 'prone', area: [[-2.4, -1.6], [2.6, -1.6], [3.4, 0.6], [2.4, 3], [-2.2, 3], [-3.2, 0.6]],
-    zeroRange: 300, magazine: 5, reserve: 5, minMagnification: 5, maxMagnification: 25,
+    zeroRange: ZERO, magazine: 5, reserve: 5, minMagnification: 5, maxMagnification: 25,
   },
   timeLimit: 440,
 
