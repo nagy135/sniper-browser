@@ -473,9 +473,12 @@ export class Session implements PlayerWorld {
     }
     const incline = Math.asin(clamp(dir.y, -1, 1));
     this.range = { distance: hit.distance, inclineDeg: incline / DEG, bearingDeg: vectorToBearing(dir), at: this.time, label: hit.actor ? 'Person' : undefined };
-    const end = eye.clone().addScaledVector(dir, hit.distance);
-    const near = this.actors.all().filter((a) => a.alive && a.visible).map((a) => ({ id: a.id, off: Math.hypot(a.position.x - end.x, a.position.z - end.z) })).sort((a, b) => a.off - b.off)[0];
-    this.player.state.ranged = { distance: hit.distance, actor: near && near.off < 2 ? near.id : null, time: this.time };
+    // People close to the beam count: a moving target is easily overshot by a hand's width
+    const chest = new THREE.Vector3();
+    const beam = new THREE.Line3(eye.clone(), eye.clone().addScaledVector(dir, hit.distance));
+    const near = this.actors.all().filter((a) => a.alive && a.visible)
+      .map((a) => ({ id: a.id, off: beam.closestPointToPoint(a.zonePosition('chest', chest), true, this.tmp2).distanceTo(chest) })).sort((a, b) => a.off - b.off)[0];
+    this.player.state.ranged = { distance: hit.distance, actor: near && near.off < 1.5 ? near.id : null, time: this.time };
     this.rangedAlong.copy(dir);
     this.solve(incline, dir);
   }

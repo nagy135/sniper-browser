@@ -101,7 +101,7 @@ export interface PlayerState {
   /** Sway offset currently applied to the aim, radians */
   sway: { x: number; y: number };
   rested: boolean; // rifle supported (bipod/prone/ledge)
-  /** Last rangefinder reading; `actor` is the person hit or standing within 2 m of the beam's end */
+  /** Last rangefinder reading; `actor` is the person hit or within 1.5 m of the beam */
   ranged: { distance: number; actor: string | null; time: number } | null;
   usingSpotter: boolean; // looking through the binocular/rangefinder instead of the rifle
 }
