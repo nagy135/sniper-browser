@@ -9,6 +9,8 @@ const HORN = { first: 26, every: 40, seconds: 6.4 };
 /** Lightning: time of the flash and seconds until the thunder arrives */
 const STRIKES: [number, number][] = [[9, 3.6], [47, 3], [86, 4.2], [125, 2.6], [168, 3.4], [205, 3], [247, 3.8], [287, 2.6], [326, 3.2]];
 const ROLL = 5.2;
+/** The horn plays from its true direction but close by, so that it starts with the cover window; the level stands in for the 300 m */
+const HORN_LEVEL = 0.8;
 const envelope = (t: number, length: number, attack: number, release: number) => (t < 0 || t > length ? 0 : Math.min(1, t / attack, (length - t) / release));
 const hornAt = (t: number) => (t < HORN.first ? 0 : envelope((t - HORN.first) % HORN.every, HORN.seconds, 0.35, 0.9));
 const thunderAt = (t: number) => STRIKES.reduce((m, [at, delay]) => Math.max(m, envelope(t - at - delay, ROLL, 0.3, 2.4)), 0);
@@ -131,11 +133,7 @@ export const mission: MissionDef = {
     rains.forEach((r) => { scene.add(r.object); port.wet.hide.push(r.object); });
 
     /* baked light on everything that takes it, people included */
-    const off = new URLSearchParams(location.search).get('off') ?? '';
-    if (!off.includes('f')) port.field.apply(scene);
-    if (off.includes('b')) scene.getObjectByName('beams')!.visible = towerCone.visible = false;
-    if (off.includes('r')) rains.forEach((r) => (r.object.visible = false));
-    if (off.includes('g')) scene.getObjectByName('ground')!.visible = false;
+    port.field.apply(scene);
 
     /* sound */
     audio.ambience({ rain: 0.85, wind: 0.3, water: 0.25, industrial: 0.45, music: 0.35 }, 2);
@@ -153,7 +151,7 @@ export const mission: MissionDef = {
     /* moving parts */
     const route = [[74, -349.4], [12, -349.4], [5.4, -347.2], [2.4, -341], [2.2, 60]].map(([x, z]) => new THREE.Vector3(x, 0, z));
     const curve = new THREE.CatmullRomCurve3(route, false, 'catmullrom', 0.08), length = curve.getLength();
-    let doorGoal = 0, door = 0, leaving = -1, carSpeed = 0, warned = false, cover = 'None', place = '', strike = 0, horns = 0, liftZ = -264, explained = false, clock = 0;
+    let doorGoal = 0, door = 0, leaving = -1, carSpeed = 0, warned = false, cover = 'No shot fired', place = '', strike = 0, rolls = 0, horns = 0, liftZ = -264, explained = false, clock = 0;
     const forward = new THREE.Vector3(), p = new THREE.Vector3(), q = new THREE.Vector3();
     const torches = ['guard-1', 'guard-2'].map((id) => actors.get(id)!);
 
@@ -164,12 +162,14 @@ export const mission: MissionDef = {
         clock = time; port.update(dt, time); rains.forEach((r) => r.update(ctx.camera));
         // Storm and horn
         while (strike < STRIKES.length && time >= STRIKES[strike][0]) {
-          const [, delay] = STRIKES[strike]; ctx.flash(0.95); audio.play('thunder', { delay, volume: 0.95 }); strike++;
-          if (strike === 1) say('Count from the flash. Thunder follows, and the roll covers a shot.', 1.2);
+          ctx.flash(0.95); strike++;
+          if (strike === 1 && !target.alarmed) say('Count from the flash. Thunder follows, and the roll covers a shot.', 1.2);
         }
+        // Started by the mission clock, the same one the cover window uses, so that a pause cannot separate them
+        if (rolls < STRIKES.length && time >= STRIKES[rolls][0] + STRIKES[rolls][1]) { rolls++; audio.play('thunder', { volume: 0.95 }); }
         const h = Math.floor((time - HORN.first) / HORN.every) + 1;
-        if (h > horns) { horns = h; audio.play('ship-horn', { position: shipPos, volume: 1 }); if (!explained) { explained = true; say('Ship’s horn. Six seconds of cover, every forty seconds.', 0.8); } }
-        if (!warned && time > 225) { warned = true; say('Pilot is aboard. Varga leaves with the car in about a minute.'); }
+        if (h > horns) { horns = h; audio.play('ship-horn', { position: q.copy(shipPos).sub(ctx.camera.position).setLength(12).add(ctx.camera.position).clone(), volume: HORN_LEVEL }); if (!explained && !target.alarmed) { explained = true; say('Ship’s horn. Six seconds of cover, every forty seconds.', 0.8); } }
+        if (!warned && time > 225) { warned = true; if (!target.alarmed) say('Pilot is aboard. Varga leaves with the car in about a minute.'); }
 
         // Box truck: enters behind the stacks, turns and drives down the lane under the crane
         const cycle = (time + 34) % 118, s = Math.max(0, cycle - 40) * 7.4;

@@ -115,6 +115,6 @@ export class KillCam {
       this.lens.bokeh = 2.4;
     }
     camera.updateProjectionMatrix();
-    if (this.after > 3.3) this.finished = true;
+    if (this.after > 3.8) this.finished = true;
   }
 }

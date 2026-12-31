@@ -159,7 +159,7 @@ export class ActorImpl implements Actor {
   kill(hit: ActorHit, impulse: THREE.Vector3): void {
     if (!this.alive) return; this.fresh(); this.alive = false; this.overlay = null; const v = this.velocity.clone();
     for (const m of this.meshes) m.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.6, 0), 4.5);
-    this.ragdoll = new Ragdoll(this.bones, this.rootBone, this.scale, v, impulse, hit.zone, hit.point, this.host.ground, () => this.host.emit(this, 'fell'));
+    this.ragdoll = new Ragdoll(this.bones, this.rootBone, this.scale, v, impulse, hit.zone, hit.point, this.host.ground, () => this.host.emit(this, 'fell'), this.spec.model.startsWith('party-woman'));
     for (const h of this.held) if (h.hand !== 'back') { this.object.attach(h.object); this.falling.push({ object: h.object, v: v.clone().add(_v.set((Math.random() - 0.5) * 0.8, 0.5, (Math.random() - 0.5) * 0.8)), spin: V().set(Math.random() * 3 - 1.5, Math.random() * 4 - 2, Math.random() * 3 - 1.5), flat: null, t: 0 }); }
     this.held = []; this.velocity.set(0, 0, 0); this.host.emit(this, 'killed');
   }

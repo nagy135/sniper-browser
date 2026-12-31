@@ -153,7 +153,7 @@ export async function buildLake(ctx: MissionContext, sunDirection: THREE.Vector3
   const homes: [number, number, number, number, string, number][] = [[-34, -588, 11, 9, '#cbb89a', 2], [-12, -596, 9, 8, '#b98f73', 2], [12, -590, 13, 9, '#d6cfbd', 3], [38, -600, 10, 8, '#a9a08c', 2], [66, -592, 12, 9, '#c9a789', 2], [96, -604, 9, 8, '#d3c7ac', 2]];
   await Promise.all(homes.map(async ([x, z, width, depth, tint, floors], i) => {
     const h = await createBuilding({ style: 'plaster', tint, width, depth, floors, roof: 'gable', shutters: true, door: 'front', litFraction: 0.35, lit: 'always', seed: 40 + i });
-    h.object.position.set(x, Math.max(0.6, ground(x, z + depth / 2) - 0.3), z); h.object.rotation.y = (i % 3 - 1) * 0.25; ctx.addStatic(h.object, { collide: false });
+    h.object.position.set(x, Math.max(0.4, Math.min(ground(x - width / 2, z + depth / 2), ground(x + width / 2, z + depth / 2)) - 0.35), z); h.object.rotation.y = (i % 3 - 1) * 0.25; ctx.addStatic(h.object, { collide: false });
   }));
 
   /* boats at their moorings */

@@ -1,5 +1,5 @@
 // What each post-processing step costs, measured in turns on the same page: node tools/shot.mjs … --eval "$(cat tools/passes.js)"
-(async () => {
+(async () => { if (window.PRE) window.PRE();
   const p = game.pipeline, c = p.composer, base = c.inputBuffer.samples;
   const set = {
     all: () => {}, msaa2: () => { p.multisample(2); }, msaa0: () => { p.multisample(0); }, noAO: () => { p.ao.enabled = false; }, noMotion: () => { p.motionBlur = false; },

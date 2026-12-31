@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Ballistics, LOAD } from '../core/ballistics';
 import type { Actor, ActorStep, MissionDef, MissionRuntime } from '../core/types';
-import { createLaunch } from '../world';
+import { createLaunch, smooth } from '../world';
 import { BALCONY, buildLake, FLOAT, PIER } from './m07-lake';
 
 /** Where the launch lies before it leaves: centre of the hull, bow to the south */
@@ -74,7 +74,7 @@ export const mission: MissionDef = {
 
     ctx.setGround((x, z) => {
       const dx = x - hull.position.x, dz = z - hull.position.z, c = Math.cos(hull.rotation.y), n = Math.sin(hull.rotation.y), lx = dx * c - dz * n, lz = dx * n + dz * c;
-      if (Math.abs(lx) < 1.15 && lz > -3.9 && lz < 2.4) return launch.deckPoint('stern', v).y + (lz < -3.6 ? 0.48 : Math.abs(lx) < 0.5 && lz > -3.08 && lz < -2.08 ? 0.4 : 0); // stern bench, engine box
+      if (Math.abs(lx) < 1.15 && lz > -3.9 && lz < 2.4) return launch.deckPoint('stern', v).y + 0.4 * smooth(0.62, 0.3, Math.abs(lx)) * smooth(0.62, 0.3, Math.abs(lz + 2.58)); // engine box, with sloped sides so that a falling body slides off
       return lake.floor(x, z);
     });
 
@@ -104,7 +104,7 @@ export const mission: MissionDef = {
       if (!a.alive) { // the body travels with the deck
         const doll = (a as unknown as { ragdoll?: { p?: THREE.Vector3[]; o?: THREE.Vector3[] } | null }).ragdoll;
         doll?.p?.forEach((q, i) => {
-          const o = doll.o?.[i]; q.add(delta); o?.add(delta);
+          const o = doll.o?.[i]; q.add(delta); o?.add(delta); if (o && q.y - o.y > 0.004) o.y = q.y - 0.004; // never thrown upwards
           hull.worldToLocal(v.copy(q)); const x = THREE.MathUtils.clamp(v.x, -0.94, 0.94), z = THREE.MathUtils.clamp(v.z, -3.9, 1.6);
           if (x !== v.x || z !== v.z) { hull.localToWorld(v.set(x, v.y, z)); q.x = v.x; q.z = v.z; if (o) { o.x = v.x; o.z = v.z; } } // hull sides
         });
@@ -170,7 +170,11 @@ export const mission: MissionDef = {
         const { range, across } = crossing(target); boatSpeed = `${(boss.on ? speed : 0).toFixed(1)} m/s`; lead = Math.abs(across) < 0.15 ? 'None' : `${Math.abs(leadAt(range, across)).toFixed(1)} mil ${across > 0 ? 'right' : 'left'}`;
         moment = !boss.on ? (target.position.x > -114 && target.position.z > -400 ? 'On the pier' : 'On shore') : state === 'berth' ? 'Stepping aboard' : state === 'slow' ? 'Under way, no-wake zone' : state === 'float' ? 'At the fuel float' : 'Under full throttle';
       },
-      onAlarm() { say(boss.on ? 'They heard it. The driver is opening up. You have a few seconds before he is behind the island.' : 'They heard it. He is running for the boat.', 0.4); audio.play('dog-bark', { position: new THREE.Vector3(-160, 2, -405), volume: 0.7, delay: 1.2 }); },
+      onAlarm() {
+        // Run on from where he is, never back to an earlier corner of the path
+        const steps = target.spec.escape, x = target.position.x;
+        if (!boss.on && steps) (target.spec as { escape?: ActorStep[] }).escape = steps.slice(x > -114 ? 2 : x > -131 ? 1 : 0);
+        say(boss.on ? 'They heard it. The driver is opening up. You have a few seconds before he is behind the island.' : 'They heard it. He is running for the boat.', 0.4); audio.play('dog-bark', { position: new THREE.Vector3(-160, 2, -405), volume: 0.7, delay: 1.2 }); },
       debrief: () => [{ label: 'Moment of the shot', value: moment || 'No shot fired' }, ...(moment ? [{ label: 'Boat speed', value: boatSpeed }, { label: 'Lead needed', value: lead }] : [])],
       dispose() { engine.stop(); },
     };
