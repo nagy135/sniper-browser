@@ -1,7 +1,7 @@
 /** In-mission read-outs. update() runs every frame: it compares quantised numbers and touches the DOM only on change. */
-import type { BodyZone, HudState, Stance } from '../core/types';
+import type { BodyZone, HudState, MissionDef, Stance } from '../core/types';
 import { CARTRIDGE, HEART, WIND_ARROW, stanceIcon } from './art';
-import { Cell, Flag, clock, compass, el, pick } from './util';
+import { Cell, Flag, clock, compass, el, esc, pick } from './util';
 
 const ZONES: Record<BodyZone, string> = {
   head: 'Head', neck: 'Neck', chest: 'Chest', abdomen: 'Abdomen', pelvis: 'Pelvis', arm: 'Arm', leg: 'Leg',
@@ -47,12 +47,14 @@ export class Hud {
   private promptTexts: string[] = [];
   private markerTimer = 0;
   showFps = false;
+  targetShown = false;
 
   constructor() {
     this.root = el(`<div class="hud" data-mode="hip" aria-hidden="true">
       <div class="dot"></div>
       <svg class="breath-arc" viewBox="0 0 200 200" fill="none"><path class="track" d="M8 100A92 92 0 0 1 34.900 34.900" pathLength="100"/><path class="fill" d="M8 100A92 92 0 0 1 34.900 34.900" pathLength="100"/></svg>
-      <div class="objective"><p></p></div>
+      <div class="objective"><p></p><span><kbd>H</kbd>Who to look for</span></div>
+      <div class="target-card"></div>
       <div class="status">
         <div class="time"></div>
         <div class="alarm"><span class="alarm-text suspicious-text">Someone is about to notice you</span><span class="notice-bar"><i></i></span><span class="alarm-text alarmed-text">Target alarmed</span><span class="escape"></span></div>
@@ -124,6 +126,16 @@ export class Hud {
     this.lastObjective = '';
     this.objectiveUntil = 0;
     this.marker.className = 'marker';
+    this.showTarget(null);
+  }
+
+  /** What the target looks like, small enough to read beside the scope. null puts it away. */
+  showTarget(m: MissionDef | null): void {
+    this.targetShown = m !== null;
+    this.root.classList.toggle('has-target', this.targetShown);
+    if (!m) return;
+    const t = m.brief.target;
+    pick(this.root, '.target-card').innerHTML = `<h2>${esc(t.name)}<kbd>H</kbd></h2><p>${esc(t.description)}</p><ul>${t.tells.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`;
   }
 
   recallObjective(): void { this.objectiveUntil = performance.now() + OBJECTIVE_MS; }

@@ -227,6 +227,15 @@ html { font-size: clamp(13px, min(5px + 0.7vw, 5px + 1.25vh), 34px); }
 
 .cb .objective { position: absolute; left: var(--edge); top: var(--edge); max-width: 26rem; font-size: 1.3rem; font-weight: 560; line-height: 1.32; opacity: 0; transition: opacity .6s; }
 .cb .objective.on { opacity: 1; }
+.cb .objective span { display: flex; align-items: center; gap: .55rem; margin-top: .6rem; font-size: 1.05rem; }
+.cb .target-card { display: none; position: absolute; left: var(--edge); top: var(--edge); width: 22rem; padding: .8rem 1rem .9rem; background: rgb(10 13 13 / .74); text-shadow: none; line-height: 1.36; animation: cb-in .15s; }
+.cb .has-target .target-card { display: block; }
+.cb .has-target .objective, .cb.intel-open .target-card { visibility: hidden; }
+.cb .target-card h2 { display: flex; justify-content: space-between; gap: .6rem; align-items: center; font-size: 1.25rem; font-weight: 660; line-height: 1.2; }
+.cb .target-card p { margin-top: .3rem; color: var(--bone-soft); }
+.cb .target-card li { position: relative; margin-top: .4rem; padding-left: 1.05rem; font-weight: 560; }
+.cb .target-card li::before { content: ''; position: absolute; left: 0; top: .42em; width: .5rem; height: .5rem; border: .1rem solid #e0705c; border-radius: 50%; }
+.cb [data-mode=scope] .target-card { left: calc(var(--edge) * .5); top: calc(var(--edge) * .6); width: calc(50vw - 36vh - var(--edge) * .5); max-width: 22rem; padding: .6rem .8rem .7rem; font-size: .95rem; }
 .cb .status { position: absolute; right: var(--edge); top: var(--edge); display: grid; justify-items: end; gap: .6rem; text-align: right; }
 .cb .time { display: none; font-size: 1.7rem; font-weight: 640; line-height: 1; }
 .cb .has-time .time { display: block; }
@@ -343,7 +352,8 @@ html { font-size: clamp(13px, min(5px + 0.7vw, 5px + 1.25vh), 34px); }
 .cb .has-fps .fps { display: block; }
 
 /* ---- where to aim ---- */
-.cb .aim-hint { display: inline-flex; align-items: center; gap: .7rem; margin-bottom: .9rem; padding: .6rem 1.1rem .6rem .7rem; background: var(--ink); color: var(--paper); font-weight: 600; border-radius: .15rem; }
+.cb[data-screen=hud] .aim-hint { display: none; } /* the mouse belongs to the rifle, the button is there when paused */
+.cb .aim-hint { display: inline-flex; align-items: center; gap: .7rem; margin-bottom: .9rem; padding: .6rem 1.1rem; background: var(--ink); color: var(--paper); font-weight: 600; border-radius: .15rem; }
 .cb .aim-hint:hover { background: #000; }
 .cb .aim-layer { position: absolute; inset: 0; z-index: 4; display: grid; padding: var(--edge); overflow: auto; background: rgb(9 12 12 / .985); visibility: hidden; opacity: 0; transition: opacity .18s, visibility 0s .18s; }
 .cb.aim-open .aim-layer { visibility: visible; opacity: 1; pointer-events: auto; transition: opacity .18s; }
@@ -378,7 +388,7 @@ html { font-size: clamp(13px, min(5px + 0.7vw, 5px + 1.25vh), 34px); }
 .cb.intel-open .intel-layer { visibility: visible; pointer-events: auto; transition: none; }
 .cb.intel-open .intel-layer .sheet { transform: none; }
 .cb .intel-close { position: absolute; left: var(--edge); bottom: var(--edge); display: flex; align-items: center; gap: .6rem; font-size: 1.1rem; font-weight: 560; text-shadow: var(--halo); }
-.cb.intel-open :is(.ballistics, .status, .prompts, .self, .spot) { visibility: hidden; }
+.cb.intel-open :is(.ballistics, .status, .prompts, .self, .spot, .screen-pause .title-wrap) { visibility: hidden; }
 
 .cb .subtitles { position: absolute; left: 50%; bottom: calc(var(--edge) + 4.6rem); translate: -50% 0; width: min(40rem, 44vw); text-align: center; text-wrap: balance; font-size: 1.25rem; line-height: 1.5; font-weight: 500; }
 .cb .subtitles p { display: inline; background: rgb(0 0 0 / .66); padding: .18rem .55rem; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
@@ -393,6 +403,7 @@ html { font-size: clamp(13px, min(5px + 0.7vw, 5px + 1.25vh), 34px); }
 .cb .toasts .bad { background: var(--alarm); color: #fff; }
 .cb .toasts .out { opacity: 0; }
 .cb[data-screen=hud] .hud[data-mode=scope] ~ .toasts { left: var(--edge); translate: none; justify-items: start; top: calc(var(--edge) + 6rem); max-width: max(9rem, 50vw - 40vh - var(--edge)); }
+.cb[data-screen=hud] .hud.has-target ~ .toasts { left: 50%; translate: -50% 0; justify-items: center; top: var(--edge); max-width: none; }
 
 .cb .killcam { position: absolute; inset: 0; visibility: hidden; transition: visibility 0s .5s; }
 .cb .killcam.on { visibility: visible; transition: none; }

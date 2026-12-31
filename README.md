@@ -47,7 +47,7 @@ Choose **Mouse** or **Touchpad** on any briefing or in Settings. Mouse is the de
 | G | Dial in the firing solution |
 | Arrow keys | Elevation and windage turrets, Backspace returns them to zero |
 | Tab | Briefing |
-| H | Where to aim |
+| H | Who to look for, while you keep aiming |
 | Esc | Pause |
 
 ## Missions

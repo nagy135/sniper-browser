@@ -62,6 +62,6 @@ export function aimHint(m: MissionDef, index: number, difficulty: Settings['diff
       ${why.map((t) => `<p>${t}</p>`).join('')}
       ${h.dial ? '' : '<p>This is for turrets at zero. The marks are right at every zoom.</p>'}
       ${solver}
-      <button class="secondary" data-act="close-aim"><kbd>H</kbd>Close</button></div>
+      <button class="secondary" data-act="close-aim"><kbd>Esc</kbd>Close</button></div>
   </div>`;
 }
