@@ -23,7 +23,7 @@ export class KillCam {
   finished = false;
   readonly lens = { distance: 0.5, range: 0.6, bokeh: 3 };
 
-  constructor(readonly shot: Shot, private readonly target: Actor, private readonly flightTime: number, private readonly zone: BodyZone, private readonly world: CollisionWorld, range: number) {
+  constructor(readonly shot: Shot, private readonly target: Actor, private readonly flightTime: number, private readonly zone: BodyZone, private readonly world: CollisionWorld, range: number, private readonly others: readonly Actor[] = []) {
     this.duration = clamp(2.5 + range / 420, 2.9, 5.2);
     this.side = Math.sin(range * 12.9) > 0 ? 1 : -1;
   }
@@ -58,15 +58,32 @@ export class KillCam {
     this.forward.copy(this.shot.bullet.velocity).normalize();
     this.right.set(-this.forward.z, 0, this.forward.x).normalize();
     let best = -1;
-    // Pick the side with the most clear room around the target.
+    // Free share of the line between two points
+    const clear = (a: THREE.Vector3, b: THREE.Vector3) => {
+      const hit = this.world.raycast(a, b);
+      return hit ? hit.distance / b.distanceTo(a) : 1;
+    };
+    const low = this.target.position.clone();
+    low.y += 0.35;
+    const fallen = low.clone().addScaledVector(this.right.clone().cross(new THREE.Vector3(0, -1, 0)), 0.7);
+    // Pick the angle with the most clear room, both at the wound and down where the body will lie.
     for (const s of [this.side, -this.side])
-      for (const back of [-1.5, 0.9]) {
+      for (const back of [-1.5, 0.9, -0.3, 2]) {
         const c = from.clone().addScaledVector(this.right, 2.5 * s).addScaledVector(this.forward, back).add(new THREE.Vector3(0, 0.22, 0));
-        const hit = this.world.raycast(from, c);
-        const room = hit ? hit.distance / c.distanceTo(from) : 1;
-        if (room > best + 0.05) {
-          best = room;
-          this.endCamera.copy(hit ? from.clone().lerp(c, Math.max(0.25, room * 0.85)) : c);
+        const room = clear(from, c);
+        const camera = room < 1 ? from.clone().lerp(c, Math.max(0.25, room * 0.85)) : c;
+        // Walls beside the sightline would fill the frame, people in it would hide the target
+        const across = camera.clone().sub(from).setY(0).normalize().cross(new THREE.Vector3(0, 0.75, 0));
+        const beside = clear(from.clone().add(across), camera) + clear(from.clone().sub(across), camera);
+        const crowd = this.others.filter((o) => {
+          const x = camera.x - from.x, z = camera.z - from.z, dx = o.position.x - from.x, dz = o.position.z - from.z;
+          const along = clamp((dx * x + dz * z) / (x * x + z * z), 0.12, 1.15);
+          return Math.abs(o.position.y - this.target.position.y) < 1.5 && Math.hypot(dx - x * along, dz - z * along) < 0.55;
+        }).length;
+        const score = room * 2 + clear(low, camera) + clear(fallen, camera) + beside - crowd * 1.5;
+        if (score > best + 0.1) {
+          best = score;
+          this.endCamera.copy(camera);
         }
       }
     this.endReady = true;

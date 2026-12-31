@@ -294,7 +294,7 @@ export class Session implements PlayerWorld {
       flight.shot.commit(predicted.actor, predicted.time, target.velocity, target.position);
       if (!d.settings.killCam) return;
       d.ui.subtitle('', '', 0);
-      this.killCam = new KillCam(flight.shot, target, predicted.time, predicted.actor.zone, this.collision, predicted.actor.point.distanceTo(origin));
+      this.killCam = new KillCam(flight.shot, target, predicted.time, predicted.actor.zone, this.collision, predicted.actor.point.distanceTo(origin), this.actors.all().filter((o) => o !== target && o.visible));
     }
   }
 
