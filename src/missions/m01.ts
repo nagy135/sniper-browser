@@ -44,7 +44,7 @@ export const mission: MissionDef = {
   },
   wind: { bearingDeg: 250, speed: 0.8, gust: 0.5, gustPeriod: 14 },
   shooter: {
-    position: [0, 26, 0], yawDeg: 17, pitchDeg: -4.6, stance: 'crouch', area: [[-3.2, -1.7], [3.4, -1.7], [4, 0.6], [3, 2.8], [-3, 2.8], [-3.8, 0.6]],
+    position: [0, 26, 0], yawDeg: 7, pitchDeg: -6.5, stance: 'crouch', area: [[-3.2, -1.7], [3.4, -1.7], [4, 0.6], [3, 2.8], [-3, 2.8], [-3.8, 0.6]],
     zeroRange: 220, magazine: 5, reserve: 5, minMagnification: 5, maxMagnification: 20,
   },
 
@@ -233,19 +233,9 @@ export const mission: MissionDef = {
     };
     let steadySince = -1;
     let ranged = false;
-    let fPressed = -Infinity;
     let firstZoom = 0;
     let zoomed = false;
     let settled = false;
-    const look = new THREE.Vector3(), probe = new THREE.Vector3();
-    /** Same question the rangefinder asks: does the line of sight meet a person or the ground? */
-    const reading = (): boolean => {
-      ctx.camera.getWorldDirection(look);
-      const eye = ctx.player.eye;
-      if (ctx.actors.raycast(eye, probe.copy(eye).addScaledVector(look, 900))) return true;
-      for (let d = 60; d < 900; d += 3) { probe.copy(eye).addScaledVector(look, d); if (ground(probe.x, probe.z) > probe.y) return true; }
-      return false;
-    };
     const told = new Set<string>();
     const tell = (id: string, text: string, delay = 0): boolean => {
       if (told.has(id)) return false;
@@ -253,14 +243,12 @@ export const mission: MissionDef = {
       ctx.say('Overwatch', text, { delay });
       return true;
     };
-    const onKey = (e: KeyboardEvent) => { if (e.code === 'KeyF' && !e.repeat) fPressed = performance.now(); };
-    addEventListener('keydown', onKey);
     ctx.onFlag('calling', () => { if (!ctx.hasFlag('alarm')) { tell('call', 'He is on the phone and standing still. This is your shot.'); } });
     ctx.onFlag('last-stop', () => { if (!ctx.hasFlag('alarm')) tell('last', 'He is heading for the car. Last clean look at him.'); });
     ctx.onFlag('boarded', () => { carState = 'out'; carTime = 0; });
     ctx.onFlag('fled', () => { carState = 'out'; carTime = 0; });
     ctx.onFlag('at-door', () => ctx.say('Overwatch', 'He is at the car door. One more chance, take it.'));
-    ctx.say('Overwatch', 'Car on the haul road, right side. That is our man.', { delay: 2 });
+    ctx.say('Overwatch', 'Watch the yard. Harrow’s car is coming in from the right.', { delay: 2 });
 
     return {
       targetId: TARGET,
@@ -303,19 +291,19 @@ export const mission: MissionDef = {
           ctx.setObjective('Go prone (Z)');
           if (time > 8) tell('prone', 'Get flat on the ledge. Prone is the steadiest you will ever be.');
         } else if (p.aimBlend < 0.6) {
-          ctx.setObjective(ctx.hasFlag('parked') ? 'Look through the scope (right mouse)' : 'Watch the car through the scope (right mouse)');
-          if (time > 11) tell('scope', ctx.hasFlag('parked') ? 'Now get behind the glass. Use the wheel to pull the yard closer.' : 'Get behind the glass and follow that car. The wheel changes the zoom.');
+          ctx.setObjective(ctx.hasFlag('parked') ? 'Look through the scope (right mouse)' : 'Watch the yard through the scope (right mouse)');
+          if (time > 11) tell('scope', ctx.hasFlag('parked') ? 'Now get behind the glass. Use the wheel to pull the yard closer.' : 'Watch the yard through the scope. The wheel changes the zoom.');
         } else if (!ctx.hasFlag('parked')) {
           if (!firstZoom) firstZoom = p.magnification;
           if (Math.abs(p.magnification - firstZoom) > 0.6) zoomed = true;
           if (p.holdingBreath) settled = true;
-          ctx.setObjective(!zoomed ? 'Follow the car. Change the zoom with the wheel' : !settled ? 'Hold your breath (Shift) and watch the picture settle' : 'Follow the car until it stops. Do not fire yet');
+          ctx.setObjective(!zoomed ? 'Watch the yard for the car. Use the wheel to zoom' : !settled ? 'Hold your breath (Shift) and watch the picture settle' : 'Wait for the car to stop. Do not fire yet');
         } else if (ctx.hasFlag('call-over')) {
           ctx.setObjective('Stop Harrow before he reaches his car');
         } else if (ctx.hasFlag('calling')) {
           ctx.setObjective('Take the shot while he is on the phone');
         } else {
-          if (!ranged && performance.now() - fPressed < 250) ranged = reading();
+          if (p.ranged?.actor && p.ranged.time > time - 0.2) ranged = true;
           ctx.setObjective(ranged ? 'Identify Harrow: charcoal suit, dark glasses, briefcase' : 'Find Harrow. Range him with F');
           if (ctx.hasFlag('at-crate')) tell('ident', 'Charcoal suit, dark glasses, briefcase. That is Harrow. Two hundred and twenty metres, hold dead on.');
         }
@@ -352,7 +340,6 @@ export const mission: MissionDef = {
         { label: 'Crate', value: ctx.actors.get(TARGET)?.alive ? 'Sold on before noon' : 'Recovered at 06:10' },
       ],
       dispose() {
-        removeEventListener('keydown', onKey);
         engine.stop();
         generator.stop();
         mist.dispose();
