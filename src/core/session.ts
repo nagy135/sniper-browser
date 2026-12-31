@@ -145,6 +145,9 @@ export class Session implements PlayerWorld {
       onFlag: (n, cb) => this.flagListeners.set(n, [...(this.flagListeners.get(n) ?? []), cb]),
       progress,
       fail: (reason) => this.end(false, reason, 0.8),
+      get touchpad() {
+        return d.input.touchpad;
+      },
       player: this.player.state,
       alarm: (source) => this.raiseAlarm(source ?? this.player.state.eye.clone()),
       suspicion: (level) => (this.suspicion = clamp(level, 0, 1)),
@@ -553,7 +556,7 @@ export class Session implements PlayerWorld {
       if (input.hit('KeyG') && this.solution) rifle.dial(this.solution.elevationMil - rifle.state.elevationMil, this.solution.windageMil - rifle.state.windageMil);
       if (input.hit('KeyR')) rifle.reload();
       if (input.hit('KeyF')) this.measure();
-      if (input.hit('Mouse0')) {
+      if (input.hit('Mouse0') || (player.spaceFires && input.hit('Space'))) {
         if (player.state.usingSpotter) this.measure();
         else this.fire();
       }

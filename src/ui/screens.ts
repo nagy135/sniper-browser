@@ -14,6 +14,8 @@ export const TIPS = [
   'If you miss, you have a few seconds. Work the bolt, correct, and send one more.',
 ];
 
+const POINTERS: [string, string][] = [['mouse', 'Mouse'], ['touchpad', 'Touchpad']];
+
 const menu = (items: [act: string, label: string, note?: string][]): string =>
   `<nav class="menu" aria-label="Menu">${items.map(([a, l, n], i) => `<button data-act="${a}"${i === 0 ? ' data-autofocus' : ''}><span>${esc(l)}</span>${n ? `<small>${esc(n)}</small>` : ''}</button>`).join('')}</nav>`;
 
@@ -62,11 +64,16 @@ export function dossier(m: MissionDef): string {
   </article>`;
 }
 
+/** Mouse or touchpad. Rows and notes marked for the other one are hidden by the stylesheet. */
+const aimWith = (note = true): string => `<div class="aim-with" role="radiogroup" aria-label="Aim with"><span>Aim with</span><div class="choice">${POINTERS.map(([v, t]) => `<label><input type="radio" name="pointer" value="${v}"><span>${t}</span></label>`).join('')}</div>
+      ${note ? '<p class="for-touchpad"><kbd>V</kbd> scope, <kbd>Space</kbd> fire, pinch to zoom, <kbd>Shift</kbd> hold breath</p>' : ''}</div>`;
+
 export const briefing = (m: MissionDef): string => `<div class="brief-side">
     <button class="back" data-act="back"><kbd>Esc</kbd>Missions</button>
     <div class="brief-head"><h1 class="display">${esc(m.codename)}</h1><p class="lede">${esc(m.location)}, ${esc(m.localTime)}</p>
       <dl class="facts"><div><dt>Range</dt><dd>${esc(m.rangeLabel)}</dd></div><div><dt>Weather</dt><dd>${esc(m.weatherLabel)}</dd></div></dl>
-      <button class="primary big" data-act="deploy" data-autofocus>Deploy</button></div>
+      <button class="primary big" data-act="deploy" data-autofocus>Deploy</button>
+      ${aimWith()}</div>
   </div>${dossier(m)}`;
 
 export const loading = (m: MissionDef | undefined): string => `<div class="load-body"><h1 class="display">${esc(m?.codename ?? 'Cold Bore')}</h1>
@@ -76,10 +83,12 @@ export const loading = (m: MissionDef | undefined): string => `<div class="load-
 
 /* ---- settings ---- */
 type Key = keyof Settings;
-type Row =
+type Pointer = Settings['pointer'];
+type Row = { only?: Pointer } & (
   | { k: Key; label: string; kind: 'choice'; options: [string, string][]; note?: string }
   | { k: Key; label: string; kind: 'range'; min: number; max: number; step: number; unit: 'x' | '%' | '°' }
-  | { k: Key; label: string; kind: 'switch'; note?: string };
+  | { k: Key; label: string; kind: 'switch'; note?: string }
+);
 
 const GROUPS: { name: string; rows: Row[] }[][] = [
   [
@@ -89,10 +98,12 @@ const GROUPS: { name: string; rows: Row[] }[][] = [
       { k: 'subtitles', label: 'Subtitles', kind: 'switch' },
     ] },
     { name: 'Aiming', rows: [
-      { k: 'sensitivity', label: 'Mouse sensitivity', kind: 'range', min: 0.1, max: 3, step: 0.05, unit: 'x' },
+      { k: 'pointer', label: 'Aim with', kind: 'choice', options: POINTERS },
+      { k: 'sensitivity', label: 'Mouse sensitivity', kind: 'range', min: 0.1, max: 3, step: 0.05, unit: 'x', only: 'mouse' },
+      { k: 'touchpadSensitivity', label: 'Touchpad sensitivity', kind: 'range', min: 0.1, max: 4, step: 0.05, unit: 'x', only: 'touchpad' },
       { k: 'scopedSensitivity', label: 'Sensitivity in scope', kind: 'range', min: 0.1, max: 3, step: 0.05, unit: 'x' },
       { k: 'invertY', label: 'Invert vertical aim', kind: 'switch' },
-      { k: 'holdToAim', label: 'Hold to use the scope', kind: 'switch' },
+      { k: 'holdToAim', label: 'Hold to use the scope', kind: 'switch', only: 'mouse' },
       { k: 'toggleCrouch', label: 'Toggle crouch', kind: 'switch' },
     ] },
   ],
@@ -118,30 +129,33 @@ export const settingText = (unit: string, v: number): string =>
 
 const row = (r: Row): string => {
   const id = `set-${r.k}`;
+  const cls = r.only ? `row for-${r.only}` : 'row';
   if (r.kind === 'choice') {
-    return `<div class="row" role="radiogroup" aria-labelledby="${id}"><span id="${id}">${r.label}${r.note ? `<small>${r.note}</small>` : ''}</span><div class="choice">${r.options.map(([v, t]) => `<label><input type="radio" name="${r.k}" value="${v}"><span>${t}</span></label>`).join('')}</div></div>`;
+    return `<div class="${cls}" role="radiogroup" aria-labelledby="${id}"><span id="${id}">${r.label}${r.note ? `<small>${r.note}</small>` : ''}</span><div class="choice">${r.options.map(([v, t]) => `<label><input type="radio" name="${r.k}" value="${v}"><span>${t}</span></label>`).join('')}</div></div>`;
   }
   if (r.kind === 'range') {
-    return `<label class="row"><span>${r.label}</span><span class="slider"><input type="range" name="${r.k}" min="${r.min}" max="${r.max}" step="${r.step}" data-unit="${r.unit}"><output></output></span></label>`;
+    return `<label class="${cls}"><span>${r.label}</span><span class="slider"><input type="range" name="${r.k}" min="${r.min}" max="${r.max}" step="${r.step}" data-unit="${r.unit}"><output></output></span></label>`;
   }
-  return `<label class="row"><span>${r.label}</span><input type="checkbox" role="switch" class="switch" name="${r.k}"></label>`;
+  return `<label class="${cls}"><span>${r.label}</span><input type="checkbox" role="switch" class="switch" name="${r.k}"></label>`;
 };
 
 export const settings = (): string => `${topbar('Settings')}<form class="settings">${GROUPS.map((col) => `<div>${col.map((g) => `<fieldset><legend>${g.name}</legend>${g.rows.map(row).join('')}</fieldset>`).join('')}</div>`).join('')}</form>`;
 
-const KEYS: [string, [string[], string][]][] = [
+const KEYS: [string, [keys: string[], action: string, only?: Pointer][]][] = [
   ['Rifle', [
-    [['Mouse'], 'Aim'], [['Right mouse'], 'Scope'], [['Left mouse'], 'Fire'], [['Wheel', '+', '−'], 'Zoom'], [['Shift'], 'Hold breath'], [['R'], 'Reload'],
+    [['Mouse'], 'Aim', 'mouse'], [['Right mouse'], 'Scope', 'mouse'], [['Left mouse'], 'Fire', 'mouse'], [['Wheel', '+', '−'], 'Zoom', 'mouse'],
+    [['One finger'], 'Aim', 'touchpad'], [['V', 'Two-finger click'], 'Scope in or out', 'touchpad'], [['Space', 'Press'], 'Fire through the scope', 'touchpad'], [['Pinch', '+', '−'], 'Zoom, two-finger scroll works too', 'touchpad'],
+    [['Shift'], 'Hold breath'], [['R'], 'Reload'],
   ]],
   ['Body', [
-    [['C'], 'Crouch'], [['Z', 'X'], 'Go prone'], [['Space'], 'Stand up one step'], [['W', 'A', 'S', 'D'], 'Move inside the hide'], [['Q', 'E'], 'Lean left or right'],
+    [['C'], 'Crouch', 'mouse'], [['C'], 'Crouch or stand', 'touchpad'], [['Z', 'X'], 'Go prone'], [['Space'], 'Stand up one step', 'mouse'], [['W', 'A', 'S', 'D'], 'Move inside the hide'], [['Q', 'E'], 'Lean left or right', 'mouse'], [['Q', 'E'], 'Lean, press again to return', 'touchpad'],
   ]],
   ['Range and turrets', [
     [['B'], 'Binocular rangefinder'], [['F'], 'Range the point you are aiming at'], [['G'], 'Dial in the firing solution'], [['↑', '↓'], 'Elevation turret'], [['←', '→'], 'Windage turret'], [['Backspace'], 'Zero the turrets'],
   ]],
   ['Mission', [[['Tab'], 'Briefing'], [['Esc', 'P'], 'Pause']]],
 ];
-export const controls = (): string => `${topbar('Controls')}<div class="keys" tabindex="-1">${KEYS.map(([name, rows]) => `<section><h2>${name}</h2><dl>${rows.map(([k, t]) => `<div><dt>${k.map((x) => `<kbd>${x}</kbd>`).join('')}</dt><dd>${t}</dd></div>`).join('')}</dl></section>`).join('')}</div>`;
+export const controls = (): string => `${topbar('Controls', aimWith(false))}<div class="keys" tabindex="-1">${KEYS.map(([name, rows]) => `<section><h2>${name}</h2><dl>${rows.map(([k, t, only]) => `<div${only ? ` class="for-${only}"` : ''}><dt>${k.map((x) => `<kbd>${x}</kbd>`).join('')}</dt><dd>${t}</dd></div>`).join('')}</dl></section>`).join('')}</div>`;
 
 /* ---- debrief ---- */
 const STANCE_TEXT = { stand: 'Standing', crouch: 'Crouched', prone: 'Prone' } as const;
@@ -191,5 +205,5 @@ export function debrief(r: MissionResult, m: MissionDef | undefined, hasNext: bo
 }
 
 export const unsupported = (kind: 'webgl' | 'touch'): string => `<div class="title-wrap"><h1>${WORDMARK}</h1>
-  <div class="notice" role="alert"><h2>${kind === 'webgl' ? 'This browser cannot draw the game' : 'You need a mouse and keyboard'}</h2>
-  <p>${kind === 'webgl' ? 'Cold Bore needs WebGL 2. Update your browser, or turn on hardware acceleration in its settings and reload the page.' : 'Cold Bore is aimed with a mouse. Open this page on a computer, or connect a mouse and keyboard and reload.'}</p></div></div>`;
+  <div class="notice" role="alert"><h2>${kind === 'webgl' ? 'This browser cannot draw the game' : 'You need a keyboard and a mouse or touchpad'}</h2>
+  <p>${kind === 'webgl' ? 'Cold Bore needs WebGL 2. Update your browser, or turn on hardware acceleration in its settings and reload the page.' : 'Cold Bore does not work on a touchscreen alone. Open this page on a computer, or connect a keyboard and a mouse or touchpad and reload.'}</p></div></div>`;

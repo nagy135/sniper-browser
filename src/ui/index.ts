@@ -53,6 +53,7 @@ class GameUi implements Ui {
     this.root = root; this.actions = actions; this.list = missions;
     this.settings = { ...settings }; this.progress = progress;
     root.classList.add('cb');
+    root.dataset.pointer = settings.pointer;
     const still = document.createElement('div');
     still.className = 'title-still';
     root.replaceChildren(still, this.hudView.root, this.cam.root, this.intel, this.menu, this.subs, this.toasts, this.black);
@@ -115,7 +116,7 @@ class GameUi implements Ui {
 
     if (screen === 'missions') this.setupMissions();
     if ((screen === 'briefing' || screen === 'loading') && m) this.menu.prepend(this.picture(m, 1600, 900));
-    if (screen === 'settings') this.fillSettings();
+    this.fillSettings();
     if (screen === 'loading') this.setupLoading();
     if (screen === 'pause' && from === 'hud' && !document.hasFocus()) { this.loseFocus(); return; }
     if (screen === 'debrief') this.countScore();
@@ -263,6 +264,7 @@ class GameUi implements Ui {
     if (n.type === 'range') this.paintSlider(n);
     const patch = { [n.name]: value } as Partial<Settings>;
     Object.assign(this.settings, patch);
+    this.root.dataset.pointer = this.settings.pointer;
     this.hudView.showFps = this.settings.showFps;
     this.actions.changeSettings(patch);
   }
@@ -270,7 +272,9 @@ class GameUi implements Ui {
   setSettings(settings: Settings): void {
     this.settings = { ...settings };
     this.hudView.showFps = settings.showFps;
-    if (this.current === 'settings') this.fillSettings();
+    if (!this.root) return; // the game applies its settings once before mounting
+    this.root.dataset.pointer = settings.pointer;
+    this.fillSettings();
   }
 
   setProgress(progress: Progress): void {

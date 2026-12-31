@@ -1,7 +1,7 @@
 import type { Progress, Settings } from './types';
 
 export const DEFAULT_SETTINGS: Settings = {
-  quality: 'high', difficulty: 'marksman', sensitivity: 1, scopedSensitivity: 1, invertY: false, fov: 60, masterVolume: 0.8, effectsVolume: 1,
+  quality: 'high', difficulty: 'marksman', pointer: 'mouse', sensitivity: 1, touchpadSensitivity: 1.4, scopedSensitivity: 1, invertY: false, fov: 60, masterVolume: 0.8, effectsVolume: 1,
   ambienceVolume: 0.8, radioVolume: 0.9, holdToAim: true, toggleCrouch: true, subtitles: true, motionBlur: true, filmGrain: true, killCam: true, showFps: false,
 };
 

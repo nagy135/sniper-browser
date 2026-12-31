@@ -147,6 +147,7 @@ export class Game implements UiActions {
 
   private applySettings(qualityChanged = true): void {
     const s = this.settings;
+    this.input.setTouchpad(s.pointer === 'touchpad');
     if (qualityChanged) {
       this.pipeline.setQuality(s.quality);
       this.m.weapon?.setQuality(s.quality);

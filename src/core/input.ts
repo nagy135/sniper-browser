@@ -1,4 +1,9 @@
-/** Keyboard, mouse and pointer-lock state. Edge-triggered presses are consumed once per frame. */
+/** A tap lands and lifts at once, a real press stays down longer */
+const PRESS_MS = 60;
+/** Pressing a touchpad drags the finger along: hold the aim still until the round is away */
+const PRESS_FREEZE_MS = 180;
+
+/** Keyboard, mouse, touchpad and pointer-lock state. Edge-triggered presses are consumed once per frame. */
 export class Input {
   private readonly down = new Set<string>();
   private readonly pressed = new Set<string>();
@@ -7,6 +12,9 @@ export class Input {
   wheel = 0;
   locked = false;
   enabled = false;
+  touchpad = false;
+  private pressTimer = 0;
+  private frozenUntil = 0;
   /** Automated runs have no pointer lock. */
   virtual = false;
   onLockLost: (() => void) | null = null;
@@ -26,18 +34,29 @@ export class Input {
     addEventListener('mousedown', (e) => {
       if (!this.active) return;
       this.down.add(`Mouse${e.button}`);
+      if (this.touchpad && e.button === 0) {
+        // A tap while repositioning the finger must not fire
+        this.frozenUntil = performance.now() + PRESS_FREEZE_MS;
+        clearTimeout(this.pressTimer);
+        this.pressTimer = window.setTimeout(() => this.active && this.down.has('Mouse0') && this.pressed.add('Mouse0'), PRESS_MS);
+        return;
+      }
       this.pressed.add(`Mouse${e.button}`);
     });
-    addEventListener('mouseup', (e) => this.down.delete(`Mouse${e.button}`));
+    addEventListener('mouseup', (e) => {
+      this.down.delete(`Mouse${e.button}`);
+      if (this.touchpad && e.button === 0) this.frozenUntil = Math.min(this.frozenUntil, performance.now() + 60);
+    });
     addEventListener('contextmenu', (e) => this.enabled && e.preventDefault());
     addEventListener('mousemove', (e) => {
       if (!this.active) return;
       // Chrome occasionally reports a huge spurious delta after a lock change.
       if (Math.abs(e.movementX) > 600 || Math.abs(e.movementY) > 600) return;
+      if (this.touchpad && performance.now() < this.frozenUntil) return;
       this.dx += e.movementX;
       this.dy += e.movementY;
     });
-    addEventListener('wheel', (e) => this.active && (this.wheel += Math.sign(e.deltaY)), { passive: true });
+    addEventListener('wheel', (e) => this.active && !this.touchpad && (this.wheel += Math.sign(e.deltaY)), { passive: true });
     document.addEventListener('pointerlockchange', () => {
       this.locked = document.pointerLockElement === this.element;
       if (!this.locked) {
@@ -47,6 +66,24 @@ export class Input {
     });
   }
 
+  /** Listens only in touchpad mode: a wheel listener that may cancel costs the browser its fast path. */
+  setTouchpad(on: boolean): void {
+    if (on === this.touchpad) return;
+    this.touchpad = on;
+    this.frozenUntil = 0;
+    clearTimeout(this.pressTimer);
+    if (on) addEventListener('wheel', this.onFingers, { passive: false });
+    else removeEventListener('wheel', this.onFingers);
+  }
+
+  /** Two fingers: scrolling and pinching (sent as ctrl + wheel) zoom in proportion to the movement */
+  private readonly onFingers = (e: WheelEvent): void => {
+    if (!this.active) return;
+    e.preventDefault(); // no page zoom, no swipe back
+    const pixels = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 16 : e.deltaY;
+    this.wheel += pixels * (e.ctrlKey ? 0.085 : 0.014);
+  };
+
   get active(): boolean {
     return this.enabled && (this.locked || this.virtual);
   }
@@ -54,7 +91,8 @@ export class Input {
   async lock(): Promise<void> {
     if (this.virtual || this.locked) return;
     try {
-      await (this.element.requestPointerLock({ unadjustedMovement: true }) as unknown as Promise<void>);
+      // A mouse aims best with raw counts; a touchpad needs the system's acceleration for its short strokes
+      await (this.element.requestPointerLock({ unadjustedMovement: !this.touchpad }) as unknown as Promise<void>);
     } catch {
       try {
         await (this.element.requestPointerLock() as unknown as Promise<void>);

@@ -287,21 +287,22 @@ export const mission: MissionDef = {
         /* one lesson at a time, driven by what the player actually does */
         if (ctx.hasFlag('alarm') || ctx.hasFlag('shot-fired')) return;
         const p = ctx.player;
+        const scopeKey = ctx.touchpad ? 'V' : 'right mouse';
         if (p.stance !== 'prone') {
           ctx.setObjective('Go prone (Z)');
           if (time > 8) tell('prone', 'Get flat on the ledge. Prone is the steadiest you will ever be.');
         } else if (p.aimBlend < 0.6) {
-          ctx.setObjective(ctx.hasFlag('parked') ? 'Look through the scope (right mouse)' : 'Watch the yard through the scope (right mouse)');
-          if (time > 11) tell('scope', ctx.hasFlag('parked') ? 'Now get behind the glass. Use the wheel to pull the yard closer.' : 'Watch the yard through the scope. The wheel changes the zoom.');
+          ctx.setObjective(ctx.hasFlag('parked') ? `Look through the scope (${scopeKey})` : `Watch the yard through the scope (${scopeKey})`);
+          if (time > 11) tell('scope', ctx.hasFlag('parked') ? `Now get behind the glass. ${ctx.touchpad ? 'Pinch' : 'Use the wheel'} to pull the yard closer.` : `Watch the yard through the scope. ${ctx.touchpad ? 'Pinch to change' : 'The wheel changes'} the zoom.`);
         } else if (!ctx.hasFlag('parked')) {
           if (!firstZoom) firstZoom = p.magnification;
           if (Math.abs(p.magnification - firstZoom) > 0.6) zoomed = true;
           if (p.holdingBreath) settled = true;
-          ctx.setObjective(!zoomed ? 'Watch the yard for the car. Use the wheel to zoom' : !settled ? 'Hold your breath (Shift) and watch the picture settle' : 'Wait for the car to stop. Do not fire yet');
+          ctx.setObjective(!zoomed ? `Watch the yard for the car. ${ctx.touchpad ? 'Pinch' : 'Use the wheel'} to zoom` : !settled ? 'Hold your breath (Shift) and watch the picture settle' : 'Wait for the car to stop. Do not fire yet');
         } else if (ctx.hasFlag('call-over')) {
           ctx.setObjective('Stop Harrow before he reaches his car');
         } else if (ctx.hasFlag('calling')) {
-          ctx.setObjective('Take the shot while he is on the phone');
+          ctx.setObjective(`Take the shot while he is on the phone${ctx.touchpad ? ' (Space)' : ''}`);
         } else {
           if (p.ranged?.actor && p.ranged.time > time - 0.2) ranged = true;
           ctx.setObjective(ranged ? 'Identify Harrow: charcoal suit, dark glasses, briefcase' : 'Find Harrow. Range him with F');

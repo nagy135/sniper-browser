@@ -15,7 +15,10 @@ export type Stance = 'stand' | 'crouch' | 'prone';
 export interface Settings {
   quality: Quality;
   difficulty: Difficulty;
-  sensitivity: number; // 0.1 – 3, 1 = default
+  /** Touchpad: scope and lean toggle, Space fires, two fingers zoom. Mouse handling does not change. */
+  pointer: 'mouse' | 'touchpad';
+  sensitivity: number; // mouse, 0.1 – 3, 1 = default
+  touchpadSensitivity: number;
   scopedSensitivity: number; // multiplier while scoped
   invertY: boolean;
   fov: number; // unscoped vertical FOV in degrees
@@ -315,6 +318,8 @@ export interface MissionContext {
   progress(fraction: number, label: string): void;
   /** End the mission from script (e.g. target left). */
   fail(reason: string): void;
+  /** The player aims with a touchpad: name its gestures in instructions */
+  readonly touchpad: boolean;
   /** Live player state (read only): stance, movement, eye position. For patrols that may notice the player. */
   readonly player: Readonly<PlayerState>;
   /** Everyone reacts, the target runs its escape */

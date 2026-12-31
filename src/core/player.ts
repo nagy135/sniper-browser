@@ -34,6 +34,8 @@ export class Player {
   private stepDistance = 0;
   private clock = 0;
   private zoomGoal = 6;
+  private zoomTravel = 0;
+  private leaning = 0;
   private breathWasIn = false;
   /** Stance to return to when hold-to-crouch is released */
   private beforeCrouch: Stance | null = null;
@@ -54,7 +56,7 @@ export class Player {
     s.stanceBlend = BLEND[config.stance];
     this.eyeHeight = EYE[config.stance];
     s.velocity.set(0, 0, 0);
-    s.lean = s.moving = s.aimBlend = 0;
+    s.lean = s.moving = s.aimBlend = this.leaning = 0;
     s.ranged = null;
     s.aiming = s.holdingBreath = s.winded = s.usingSpotter = false;
     s.breath = 1;
@@ -100,6 +102,11 @@ export class Player {
     this.state.heartRate = Math.min(155, this.state.heartRate + amount);
   }
 
+  /** With a touchpad Space is the trigger while looking through glass, so that the aiming finger stays still */
+  get spaceFires(): boolean {
+    return this.input.touchpad && this.input.active && this.state.aimBlend > 0.5;
+  }
+
   get spotterFov(): number {
     return 2 * Math.atan(Math.tan((this.baseFov * DEG) / 2) / SPOTTER_MAGNIFICATION);
   }
@@ -130,14 +137,17 @@ export class Player {
       }
       if (i.hit('KeyZ', 'KeyX', 'Space')) this.beforeCrouch = null;
       if (i.hit('KeyZ', 'KeyX')) this.setStance(s.stance === 'prone' ? 'crouch' : 'prone');
-      if (i.hit('Space')) this.setStance(s.stance === 'prone' ? 'crouch' : 'stand');
+      // Never with a touchpad: pressing the trigger early, while the bolt cycles, must not make the player stand up
+      if (i.hit('Space') && !i.touchpad) this.setStance(s.stance === 'prone' ? 'crouch' : 'stand');
       if (i.hit('KeyB')) {
         s.usingSpotter = !s.usingSpotter;
         s.aiming = false;
         this.audio.play('cloth', { volume: 0.35 });
       }
       const wasAiming = s.aiming;
-      if (settings.holdToAim) s.aiming = i.held('Mouse2');
+      if (i.touchpad) {
+        if (i.hit('Mouse2', 'KeyV')) s.aiming = !s.aiming;
+      } else if (settings.holdToAim) s.aiming = i.held('Mouse2');
       else if (i.hit('Mouse2')) s.aiming = !s.aiming;
       if (s.aiming && s.usingSpotter) s.usingSpotter = false;
       if (s.aiming !== wasAiming) this.audio.play(s.aiming ? 'scope-in' : 'scope-out', { volume: 0.5 });
@@ -154,7 +164,12 @@ export class Player {
       const steps = -i.wheel + (i.hit('Equal', 'NumpadAdd') ? 1 : 0) - (i.hit('Minus', 'NumpadSubtract') ? 1 : 0);
       if (steps) {
         this.zoomGoal = clamp(this.zoomGoal * Math.pow(1.13, clamp(steps, -3, 3)), this.config.minMagnification, this.config.maxMagnification);
-        this.audio.play('zoom', { volume: 0.25 });
+        // One click per mouse notch; two fingers send many small steps
+        this.zoomTravel += Math.abs(steps);
+        if (this.zoomTravel >= 1) {
+          this.zoomTravel = 0;
+          this.audio.play('zoom', { volume: 0.25 });
+        }
       }
     }
     s.magnification = damp(s.magnification, this.zoomGoal, 14, dt);
@@ -164,7 +179,9 @@ export class Player {
     if (controllable) {
       const scoped = s.aimBlend > 0.5;
       const scale = scoped ? ((s.usingSpotter ? this.spotterFov : s.scopedFov) / (this.baseFov * DEG)) * settings.scopedSensitivity * 1.25 : 1;
-      const k = 0.0021 * settings.sensitivity * scale;
+      // Holding the breath also calms the touchpad for the last correction
+      const sensitivity = i.touchpad ? settings.touchpadSensitivity * (s.holdingBreath ? 0.6 : 1) : settings.sensitivity;
+      const k = 0.0021 * sensitivity * scale;
       s.yaw -= i.dx * k;
       s.pitch = clamp(s.pitch - i.dy * k * (settings.invertY ? -1 : 1), -1.35, 1.35);
     }
@@ -202,7 +219,13 @@ export class Player {
     }
 
     /* lean */
-    const lean = controllable ? (i.held('KeyE') ? 1 : 0) - (i.held('KeyQ') ? 1 : 0) : 0;
+    let lean = controllable ? (i.held('KeyE') ? 1 : 0) - (i.held('KeyQ') ? 1 : 0) : 0;
+    if (i.touchpad) {
+      // Many laptops ignore the touchpad while a letter key is held, so one press leans and the next returns
+      if (controllable && i.hit('KeyE')) this.leaning = this.leaning === 1 ? 0 : 1;
+      if (controllable && i.hit('KeyQ')) this.leaning = this.leaning === -1 ? 0 : -1;
+      lean = this.leaning;
+    } else this.leaning = 0;
     s.lean = damp(s.lean, lean, 7, dt);
 
     /* rest */

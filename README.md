@@ -12,24 +12,31 @@ npm run dev        # http://localhost:5199
 
 For the optimised version run `npm run build`, then `npm run preview` (http://localhost:5198).
 
-You need a desktop browser with WebGL2, a mouse and a keyboard. Headphones help. It is developed and tested in Chrome on
+You need a desktop browser with WebGL2, a keyboard and a mouse or touchpad. Headphones help. It is developed and tested in Chrome on
 an Apple Silicon Mac.
 
 ## Controls
 
-| Input | Action |
+Choose **Mouse** or **Touchpad** on any briefing or in Settings. Mouse is the default.
+
+| Mouse | Touchpad | Action |
+|---|---|---|
+| Mouse | One finger | Aim |
+| Right button | V or two-finger click, once to open and once to close | Scope |
+| Left button | Space (in the scope) or a firm press; a light tap does nothing | Fire |
+| Wheel | Pinch, or slide two fingers | Zoom |
+| Q, E (hold) | Q, E (press again to return) | Lean |
+| Space | C or Z | Stand up one step |
+
+| Key | Action |
 |---|---|
-| Mouse | Aim |
-| Right mouse | Scope |
-| Left mouse | Fire |
-| Wheel | Zoom |
 | Shift | Hold breath |
 | C, Z | Crouch, lie prone |
 | W A S D | Move inside the hide |
-| Q, E | Lean |
 | R | Reload |
 | B | Binoculars |
 | F | Measure the range |
+| G | Dial in the firing solution |
 | Arrow keys | Elevation and windage turrets, Backspace returns them to zero |
 | Tab | Briefing |
 | Esc | Pause |
@@ -53,6 +60,8 @@ an Apple Silicon Mac.
 npm test           # ballistics and shot resolution
 npm run typecheck
 node tools/playtest.mjs m01      # loads a mission in Chrome, checks shots and frame cost
+node tools/journey.mjs           # plays mission 1 with a mouse
+node tools/touchpad.mjs          # plays mission 1 with a touchpad
 node tools/stills.mjs            # renders the mission pictures from the game
 ```
 
