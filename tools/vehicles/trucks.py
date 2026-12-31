@@ -31,7 +31,7 @@ def box_cab(kind):
             for q in o: q['door'] = k; c['det'].append(q)
             for i in range(3 if heavy else 1): c['det'].append(rbox((s * (W - .07), y0 - .10 + i * .30 + (.02 if heavy else 0), axf + (.72 if heavy else -.70)), (.12, .035, .36), .01, 'black'))
         B.wipers(c, belt + .0, belt + .035, ((W - .25, .10), (.0, -W + .35))); 
-        if heavy: c['det'].append(rbox((0, H - .24, zf + .02), (2.05, .03, .26), .012, 'gloss', (.35, 0, 0))); [c['det'].append(cyl((s * .85, H + .06, zf - .75), .07, .13, 'y', 'lampTurnL', 16, r2=.05)) for s in (1, -1)]
+        if heavy: c['det'].append(rbox((0, H - .24, zf - .02), (1.72, .03, .24), .012, 'gloss', (.35, 0, 0))); [c['det'].append(cyl((s * .85, H + .06, zf - .75), .07, .13, 'y', 'lampTurnL', 16, r2=.05)) for s in (1, -1)]
         for s in (1, -1): c['det'].append(rbox((s * .32, H - (.0 if heavy else .005), zf - .55), (.10, .03, .05), .01, 'lampDrl'))
     S['details'] = details
     def intr(S):

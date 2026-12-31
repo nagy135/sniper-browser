@@ -88,6 +88,7 @@ export class Session implements PlayerWorld {
   private suspicion = 0;
   private readonly windVector = new THREE.Vector3();
   private readonly tmp = new THREE.Vector3();
+  private readonly tmp2 = new THREE.Vector3();
   private readonly aim = new THREE.Quaternion();
   private readonly euler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly focusPoint = new THREE.Vector3();
@@ -291,7 +292,9 @@ export class Session implements PlayerWorld {
     const predicted: ShotHit = make().predict({ id: target.id, velocity: target.velocity.clone() });
     if (predicted.kind === 'actor' && predicted.actor.actorId === target.id && lethal(predicted.actor.zone)) {
       flight.shot.commit(predicted.actor, predicted.time, target.velocity, target.position);
-      if (d.settings.killCam) this.killCam = new KillCam(flight.shot, target, predicted.time, predicted.actor.zone, this.collision, predicted.actor.point.distanceTo(origin));
+      if (!d.settings.killCam) return;
+      d.ui.subtitle('', '', 0);
+      this.killCam = new KillCam(flight.shot, target, predicted.time, predicted.actor.zone, this.collision, predicted.actor.point.distanceTo(origin));
     }
   }
 
@@ -453,7 +456,9 @@ export class Session implements PlayerWorld {
       return;
     }
     const right = new THREE.Vector3(-dir.z, 0, dir.x).normalize();
-    const w = this.windAt(this.player.state.eye, this.time, this.tmp).dot(right);
+    // The wind along the whole path counts, not only what blows at the muzzle.
+    let w = 0;
+    for (let i = 0; i < 5; i++) w += this.windAt(this.tmp2.copy(this.player.state.eye).addScaledVector(dir, this.range.distance * (0.1 + i * 0.2)), this.time, this.tmp).dot(right) / 5;
     const s = this.ballistics.solve(Math.max(20, this.range.distance), incline, w, this.rifle.state.zeroRange);
     this.solution = { elevationMil: s.elevationMil, windageMil: s.windageMil };
   }

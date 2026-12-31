@@ -84,7 +84,7 @@ def interior(S, x=.37, zs=.10, y=.42, rear=None, dash=.78, wheelz=.42, console=T
     for s in (1, -1): o.append(rbox((s * (w / 2 - .12), top - .07, dash - .20), (.13, .07, .02), .008, 'black'))
     if console: o += [rbox((0, y - .02, zs + .15), (.20, .26, .95), .04, 'interior'), rbox((0, y + .13, zs - .10), (.17, .07, .34), .025, 'seat'), cyl((0, y + .16, zs + .32), .022, .10, 'y', 'interior', 12)]
     o += steering(x, top - .06, wheelz + .02); t = roofline(S); zq = next(z for z in np.linspace(S['zf'], S['zc'], 300) if t(z, 0) > S['ws']['y1']) - .10; o.append(rbox((0, t(zq, .13), zq + .02), (.23, .062, .025), .012, 'interior', (.15, 0, 0)))
-    for s in (1, -1): o.append(rbox((s * .37, t(zq - .04, .075), zq - .04), (.40, .012, .15), .005, 'headliner', (.25, 0, 0)))
+    for s in (1, -1): o.append(rbox((s * .37, t(zq - .04, .075), zq - .04), (.40, .012, .15), .005, 'interior', (.25, 0, 0)))
     return o
 def under(S):
     zf, zr = S['zf'], S['zr']; bt = curve(S['bottom'], .1); o = [tube([(.42, float(bt(zr + .6)) + .03, S['axles'][1] - .2), (.45, float(bt(zr + .35)) - .005, zr + .35), (.45, float(bt(zr + .12)) - .02, zr + .07)], .030, 'steel', 14)]

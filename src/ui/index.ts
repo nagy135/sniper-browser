@@ -312,6 +312,7 @@ class GameUi implements Ui {
 
   subtitle(speaker: string, text: string, seconds: number): void {
     if (!this.settings.subtitles) return;
+    if (!text) { this.clearSubtitle(); return; }
     clearTimeout(this.subTimer);
     const p = document.createElement('p');
     if (speaker) { const b = document.createElement('b'); b.textContent = speaker; p.append(b, ' '); }

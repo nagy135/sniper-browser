@@ -202,7 +202,7 @@ export class Pipeline {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.info.autoReset = false;
-    this.composer = new EffectComposer(this.renderer, { frameBufferType: THREE.HalfFloatType, multisampling: 4 });
+    this.composer = new EffectComposer(this.renderer, { frameBufferType: THREE.HalfFloatType, multisampling: 0 });
     this.composer.addPass(new RenderPass(scene, camera));
     const ao = new N8AOPostPass(scene, camera, innerWidth, innerHeight);
     Object.assign(ao.configuration, { aoRadius: 1.6, distanceFalloff: 1, intensity: 2.2, gammaCorrection: false, halfRes: true, depthAwareUpsampling: true });
@@ -232,11 +232,22 @@ export class Pipeline {
     this.viewmodel.weapon = w;
   }
 
+  /**
+   * Only one of the two buffers is multisampled: the scene and the rifle are drawn into it, while every other
+   * full-screen pass that lands in the plain one skips a costly resolve. `render` keeps the rifle on the right one.
+   */
+  private multisample(samples: number): void {
+    const { inputBuffer } = this.composer;
+    if (inputBuffer.samples === samples) return;
+    inputBuffer.samples = samples;
+    inputBuffer.dispose();
+  }
+
   setQuality(q: Quality): void {
     this.quality = q;
     this.ao.enabled = q !== 'low';
     this.ao.setQualityMode(q === 'ultra' ? 'High' : q === 'high' ? 'Medium' : 'Performance');
-    this.composer.multisampling = q === 'low' ? 0 : q === 'medium' ? 2 : 4;
+    this.multisample(q === 'low' ? 0 : q === 'medium' ? 2 : 4);
     this.dynamicScale = 1;
     this.resize();
   }
@@ -292,7 +303,8 @@ export class Pipeline {
     this.viewmodel.visible = input.showWeapon;
     this.optics.overlay = input.overlay;
     this.optics.args = input.overlay ? input : null;
-    this.motionPass.enabled = this.motionBlur && input.blur > 0 && this.quality !== 'low';
+    const blur = this.motionBlur ? input.blur : 0;
+    this.motionPass.enabled = (blur > 0 || input.showWeapon) && this.quality !== 'low'; // its swap puts the rifle on the multisampled buffer
     this.dofPass.enabled = input.lens !== null && this.quality !== 'low';
     if (input.lens) {
       this.dof.cocMaterial.focusDistance = input.lens.distance;
@@ -300,7 +312,7 @@ export class Pipeline {
       this.dof.bokehScale = input.lens.bokeh;
     }
     this.camera.updateMatrixWorld();
-    this.motion.track(this.camera, input.blur * Math.min(1, 1 / 60 / Math.max(dt, 1 / 240)), input.blurClear);
+    this.motion.track(this.camera, blur * Math.min(1, 1 / 60 / Math.max(dt, 1 / 240)), input.blurClear);
     this.grade.uniforms.get('seed')!.value = (input.time * 7.13) % 1;
     this.grade.uniforms.get('grainAmount')!.value = this.filmGrain ? this.grainBase : 0;
     this.composer.render(dt);
