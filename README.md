@@ -3,7 +3,9 @@
 **COLD BORE** is a realistic sniper game that runs in the browser. Eight missions, one target each. You watch, identify,
 read the wind, hold your breath and take the shot. Hitting anyone else fails the mission.
 
-[![First Light, the quarry mission at dawn, seen over the rifle](docs/screenshot.jpg)](https://html.infiniter.tech/sniper-browser)
+| First Light | Last Toast |
+|---|---|
+| [![First Light, the quarry mission at dawn, seen over the rifle](docs/screenshot.jpg)](https://html.infiniter.tech/sniper-browser) | [![Last Toast, a city at dusk, seen from the rooftop hide](docs/screenshot-last-toast.jpg)](https://html.infiniter.tech/sniper-browser) |
 
 ## Play
 
