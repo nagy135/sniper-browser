@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Blood } from './blood';
 import type { SurfaceKind } from './types';
 
 const MAX = 512;
@@ -57,6 +58,7 @@ export class Effects {
   readonly bullet: THREE.Group;
   private readonly trail: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   light = new THREE.Color(1, 1, 1);
+  readonly blood = new Blood((p) => this.emit(p));
 
   constructor() {
     const quad = new THREE.PlaneGeometry(1, 1);
@@ -111,7 +113,7 @@ export class Effects {
     this.mesh.renderOrder = 1100;
     this.mesh.userData.noCollide = true;
     g.instanceCount = 0;
-    this.root.add(this.mesh);
+    this.root.add(this.mesh, this.blood.beads);
 
     this.decalMaterial = new THREE.MeshStandardMaterial({ map: holeTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, roughness: 0.95 });
 
@@ -182,6 +184,7 @@ export class Effects {
   }
 
   update(dt: number, wind: THREE.Vector3): void {
+    this.blood.update(dt);
     let n = 0;
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
@@ -215,6 +218,7 @@ export class Effects {
 
   clear(): void {
     this.particles.length = 0;
+    this.blood.clear();
     for (const d of this.decals) {
       d.removeFromParent();
       d.geometry.dispose();

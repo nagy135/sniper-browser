@@ -72,7 +72,7 @@ const missions: MissionDef[] = ROWS.map(([codename, place, localTime, rangeLabel
 
 const settings: Settings = {
   quality: 'high', difficulty: 'marksman', pointer: q.has('touchpad') ? 'touchpad' : 'mouse', sensitivity: 1, touchpadSensitivity: 1.4, scopedSensitivity: 0.8, invertY: false, fov: 60, masterVolume: 0.8, effectsVolume: 1,
-  ambienceVolume: 0.7, radioVolume: 0.9, holdToAim: false, toggleCrouch: true, subtitles: true, motionBlur: true, filmGrain: true, killCam: true, showFps: q.has('busy'),
+  ambienceVolume: 0.7, radioVolume: 0.9, holdToAim: false, toggleCrouch: true, subtitles: true, motionBlur: true, filmGrain: true, killCam: true, blood: true, showFps: q.has('busy'),
 };
 const progress: Progress = q.has('new') ? { completed: {}, unlocked: ['m01'] } : {
   completed: { m01: { rating: 3, bestScore: 4850, bestTime: 94, longestShot: 221 }, m02: { rating: 2, bestScore: 3920, bestTime: 201, longestShot: 312 } },

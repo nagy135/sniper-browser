@@ -10,7 +10,7 @@ a small hide and never clears rooms. Shooting anyone except the target fails the
 1. **Looks real.** PBR scans, HDRI light, soft shadows, height fog, real scope optics, natural colour grade. No stylised or low-poly look, no neon.
 2. **One shot matters.** Bullet drop, wind drift, flight time. A miss alarms the target, who escapes unless a hurried second shot lands.
 3. **Know who you shoot.** Several missions hide the target among other people. The briefing lists "tells" that the player must observe.
-4. **Restraint.** No gore: a small dust/fabric puff and a believable fall. Fictional places, people and organisations only.
+4. **Weight.** A hit bleeds: spray, spatter on what is behind, stains on the clothes and a pool under the body. No dismemberment. The Blood setting turns it off. A believable fall. Fictional places, people and organisations only.
 
 ## Controls
 Mouse aim · RMB scope · LMB fire · Wheel zoom · Shift hold breath · C crouch · Z prone (X = prone too) · WASD move inside the hide ·

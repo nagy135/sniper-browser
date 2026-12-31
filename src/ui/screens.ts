@@ -95,6 +95,7 @@ const GROUPS: { name: string; rows: Row[] }[][] = [
     { name: 'Game', rows: [
       { k: 'difficulty', label: 'Difficulty', kind: 'choice', options: [['recruit', 'Recruit'], ['marksman', 'Marksman'], ['ghost', 'Ghost']], note: 'Ghost gives you no firing solution.' },
       { k: 'killCam', label: 'Kill cam', kind: 'switch' },
+      { k: 'blood', label: 'Blood', kind: 'switch' },
       { k: 'subtitles', label: 'Subtitles', kind: 'switch' },
     ] },
     { name: 'Aiming', rows: [

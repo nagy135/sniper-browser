@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Ballistics, LOAD } from './ballistics';
+import type { Cast } from './blood';
 import { CollisionWorld } from './collision';
 import type { Effects } from './effects';
 import type { Environment } from './environment';
@@ -11,7 +12,7 @@ import { Rifle } from './rifle';
 import { lethal, score } from './score';
 import { Shot, type ShotHit } from './shot';
 import type {
-  Actor, ActorSystem, AudioSystem, BodyZone, Difficulty, HudState, MissionContext, MissionDef, MissionResult, MissionRuntime, RangeReading, Settings, ShotRecord, Ui, WeaponView,
+  Actor, ActorHit, ActorSystem, AudioSystem, BodyZone, Difficulty, HudState, MissionContext, MissionDef, MissionResult, MissionRuntime, RangeReading, Settings, ShotRecord, Ui, WeaponView,
 } from './types';
 
 export interface SessionDeps {
@@ -335,6 +336,7 @@ export class Session implements PlayerWorld {
       d.effects.impact(hit.actor.point, hit.actor.normal, 'fabric', 1);
       const impulse = shot.bullet.velocity.clone().multiplyScalar(LOAD.massGrams / 1000);
       const isTarget = a.id === this.runtime.targetId;
+      if (d.settings.blood) this.bleed(a, hit.actor, shot.bullet.velocity.clone().normalize(), lethal(hit.actor.zone) || !isTarget);
       if (lethal(hit.actor.zone) || !isTarget) {
         a.kill(hit.actor, impulse, this.wallsAround(a.position));
         d.audio.play('body-fall', { position: a.position.clone(), delay: 0.5, volume: 0.6 });
@@ -373,6 +375,20 @@ export class Session implements PlayerWorld {
     }
     this.shots.push(record);
     if (!this.ending && this.rifle.state.rounds === 0 && this.rifle.state.reserve === 0) this.end(false, 'Out of ammunition.', 2.5);
+  }
+
+  private bleed(a: Actor, hit: ActorHit, direction: THREE.Vector3, dies: boolean): void {
+    const { blood } = this.d.effects;
+    const cast: Cast = (from, to) => {
+      const w = this.collision.raycast(from, to);
+      return w && { point: w.point, normal: w.normal, surface: w.surface, parent: this.moves(w.object) ? w.object : this.d.scene };
+    };
+    // Look back from behind the body to find where the round came out
+    const out = this.actors.raycast(hit.point.clone().addScaledVector(direction, 0.7), hit.point);
+    const exit = out?.actorId === a.id ? out.point : hit.point.clone().addScaledVector(direction, 0.2);
+    a.bleed(hit.point, exit, hit.zone);
+    blood.spray(hit.point, exit, direction, hit.zone === 'head', cast);
+    if (dies) blood.pool((p) => a.zonePosition(hit.zone, p), cast);
   }
 
   /** Fixed upright surfaces within reach of someone who falls here */

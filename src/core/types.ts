@@ -32,6 +32,7 @@ export interface Settings {
   motionBlur: boolean;
   filmGrain: boolean;
   killCam: boolean;
+  blood: boolean;
   showFps: boolean;
 }
 
@@ -195,6 +196,8 @@ export interface Actor {
   zonePosition(zone: BodyZone, out: THREE.Vector3): THREE.Vector3;
   setScript(steps: ActorStep[], loop?: boolean): void;
   alarm(source: THREE.Vector3): void;
+  /** Stains the clothes and skin where a round went in and came out. Call before `kill`. */
+  bleed(entry: THREE.Vector3, exit: THREE.Vector3, zone: BodyZone): void;
   /** `walls`: upright surfaces nearby that the falling body must stay in front of */
   kill(hit: ActorHit, impulse: THREE.Vector3, walls?: THREE.Plane[]): void;
 }

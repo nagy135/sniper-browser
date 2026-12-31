@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { Actor, ActorHit, ActorSpec, ActorStep, BodyZone } from '../core/types';
-import { tinted, underHat, type ClipMeta, type ModelAsset } from './assets';
+import { underHat, type ClipMeta, type ModelAsset } from './assets';
 import { CATALOGUE } from './catalogue';
 import { accessory, buildProp, sling, type PropKind } from './props';
 import { Ragdoll } from './ragdoll';
+import { Bleeding, tinted } from './wounds';
 import { basis, makeCapsules, rotateWorld, setWorldQuat, twoBone, updateCapsules, wpos, wquat, type BoneMap, type Capsule } from './rig';
 
 /** Clips built on another clip plus a procedural upper-body pose. */
@@ -54,7 +55,7 @@ export class ActorImpl implements Actor {
   private held: Held[] = []; private grips!: Record<'L' | 'R', THREE.Group>; private gripLocal!: Record<'L' | 'R', THREE.Quaternion>; private curlAxis = new Map<THREE.Bone, { axis: THREE.Vector3; thumb: boolean; hand: 'L' | 'R'; q: THREE.Quaternion }>();
   private raw = new Map<THREE.Bone, THREE.Quaternion>(); private rawPos = V(); private hasRaw = false;
   private alarmT = 0; private alarmDelay = 0; private alarmStage: 'none' | 'wait' | 'startled' | 'act' = 'none'; private source = V(); private reaction: 'cower' | 'run' | 'aim' | 'escape' = 'cower';
-  private headYaw = 0; private headPitch = 0; private seed = Math.random() * 100; private time = 0; private ragdoll: Ragdoll | null = null; private falling: { object: THREE.Object3D; v: THREE.Vector3; spin: THREE.Vector3; flat: THREE.Quaternion | null; t: number }[] = [];
+  private headYaw = 0; private headPitch = 0; private seed = Math.random() * 100; private time = 0; private ragdoll: Ragdoll | null = null; private bleeding: Bleeding | null = null; private falling: { object: THREE.Object3D; v: THREE.Vector3; spin: THREE.Vector3; flat: THREE.Quaternion | null; t: number }[] = [];
   private female: boolean; private rifleAnchor = new THREE.Group();
   private lids: { bone: THREE.Bone; rest: number }[] = [];
   readonly entry; private defaultIdle: string;
@@ -156,6 +157,10 @@ export class ActorImpl implements Actor {
     if (!this.alive || this.alarmed) return; this.alarmed = true; this.source.copy(source); this.alarmStage = 'wait'; this.alarmT = 0;
     const { role } = this.spec; this.alarmDelay = role === 'target' ? 0.12 + Math.random() * 0.1 : role === 'guard' ? 0.25 + Math.random() * 0.6 : 0.2 + Math.random() * 1.0;
   }
+  bleed(entry: THREE.Vector3, exit: THREE.Vector3, zone: BodyZone): void {
+    this.fresh(); this.bleeding ??= new Bleeding(this.meshes); const k = zone === 'head' || zone === 'neck' ? 0.7 : zone === 'arm' || zone === 'leg' ? 0.6 : 1;
+    this.bleeding.hit([{ at: entry, from: 0.028 * k, to: 0.085 * k }, { at: exit, from: 0.05 * k, to: 0.15 * k }]);
+  }
   kill(hit: ActorHit, impulse: THREE.Vector3, walls: THREE.Plane[] = []): void {
     if (!this.alive) return; this.fresh(); this.alive = false; this.overlay = null; const v = this.velocity.clone();
     for (const m of this.meshes) m.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.6, 0), 4.5);
@@ -168,6 +173,7 @@ export class ActorImpl implements Actor {
   /* ------------------------------------------------------------ update */
   /** Script, movement and behaviour. Runs every frame for every actor. */
   think(dt: number): void {
+    this.bleeding?.update(dt);
     this.time += dt; this.lag += dt; if (!this.alive) return;
     let guard = 0; if (this.alarmStage === 'none') while (!this.done && guard++ < 8 && this.runStep(dt)); else this.react(dt);
     // Turning
@@ -359,7 +365,7 @@ export class ActorImpl implements Actor {
     }
   }
   dispose(): void { this.mixer.stopAllAction(); this.mixer.uncacheRoot(this.mixer.getRoot()); this.object.removeFromParent();
-    disposeProp(this.object);
+    disposeProp(this.object); this.bleeding?.dispose();
     for (const m of this.meshes) { m.skeleton.dispose(); if (this.spec.tint) (m.material as THREE.Material).dispose(); }
   }
 }

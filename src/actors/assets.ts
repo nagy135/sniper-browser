@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { CATALOGUE } from './catalogue';
+import { stainable } from './wounds';
 
 export type ClipMeta = { duration: number; speed?: number; once?: boolean };
 /** Head measurements relative to the head bone, used to fit hats. */
@@ -88,7 +89,7 @@ export class ActorAssets {
     else if (hair) { mat.side = THREE.DoubleSide; mat.specularIntensity = 0.25; mat.roughness = 0.75; mat.envMapIntensity = 0.8; mat.transparent = true; mat.alphaTest = 0.12; mat.depthWrite = true; mesh.renderOrder = 1; mat.shadowSide = THREE.DoubleSide; }
     else if (!hard) { mat.specularIntensity = 0.4; }
     for (const t of [mat.map, mat.normalMap]) if (t) t.anisotropy = this.anisotropy;
-    mesh.material = mat;
+    mesh.material = stainable(mat);
     mesh.castShadow = true; mesh.receiveShadow = !hair;
     // Cloth mask: 0 on hands and neck so tints never colour the skin.
     const g = mesh.geometry, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, cloth = new Float32Array(si.count);
@@ -131,17 +132,4 @@ export function underHat(mesh: THREE.SkinnedMesh, fit: HeadFit): THREE.BufferGeo
     v.toArray(out, i * 3);
   }
   g.setAttribute('position', new THREE.BufferAttribute(out, 3)); flattened.set(src, g); return g;
-}
-
-/** Multiply the clothing (not skin) with a colour. */
-export function tinted(src: THREE.MeshPhysicalMaterial, tint: string): THREE.MeshPhysicalMaterial {
-  const m = src.clone(); const color = new THREE.Color(tint); const luma = Math.max(0.02, color.r * 0.21 + color.g * 0.72 + color.b * 0.07);
-  color.multiplyScalar(Math.min(4, luma ** -0.6)); // shift the hue without darkening as much as a plain multiply
-  m.onBeforeCompile = (s) => {
-    s.uniforms.uTint = { value: color };
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aCloth; varying float vCloth;').replace('#include <uv_vertex>', '#include <uv_vertex>\nvCloth = aCloth;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uTint; varying float vCloth;').replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb *= mix(vec3(1.0), uTint, smoothstep(0.35, 0.65, vCloth));');
-  };
-  m.customProgramCacheKey = () => 'actor-tint';
-  return m;
 }
