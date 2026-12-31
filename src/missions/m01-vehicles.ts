@@ -12,9 +12,9 @@ export function follow(car: VehiclePart, curve: THREE.CatmullRomCurve3, t: numbe
   curve.getTangentAt(t, dir);
   curve.getTangentAt(Math.min(1, t + 0.03), ahead);
   const o = car.object, moved = Math.hypot(at.x - o.position.x, at.z - o.position.z);
-  const front = ground(at.x + dir.x * 1.4, at.z + dir.z * 1.4), back = ground(at.x - dir.x * 1.4, at.z - dir.z * 1.4);
-  o.position.set(at.x, (front + back) / 2, at.z);
-  o.rotation.set(-Math.atan2(front - back, 2.8), Math.atan2(dir.x, dir.z), 0, 'YXZ');
+  o.position.set(at.x, ground(at.x, at.z), at.z);
+  o.rotation.set(0, Math.atan2(dir.x, dir.z), 0);
+  car.settle(ground);
   if (moved < 20) car.drive(moved);
   car.steer(THREE.MathUtils.clamp((dir.z * ahead.x - dir.x * ahead.z) * 2, -0.5, 0.5));
 }

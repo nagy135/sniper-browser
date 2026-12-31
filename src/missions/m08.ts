@@ -106,16 +106,17 @@ export const mission: MissionDef = {
     ownCar.object.rotation.y = Math.PI / 2 + 0.35;
     ctx.addDynamic(ownCar.object);
     ctx.addDynamic(buyerCar.object);
-    const approach = new Route([...TRACK].reverse().slice(3).map(([x, , z]) => [x, z] as [number, number]).concat([w(19.5, 0.6)]));
+    const approach = new Route([...TRACK].reverse().slice(3).map(([x, z]) => [x, z] as [number, number]).concat([w(19.5, 0.6)]));
     const ARRIVE = 33;
     let rolled = 0;
     const driveBuyer = (t: number): boolean => {
       const p = Math.min(1, Math.max(0, t / ARRIVE));
       const s = approach.length * (p < 0.8 ? p * 1.111 : 1 - 0.1112 * ((1 - p) / 0.2) ** 2);
       const a = approach.sample(s), b = approach.sample(s + 3), c = approach.sample(s - 3);
-      const y = floorAt(a.x, a.z), slope = (floorAt(b.x, b.z) - floorAt(c.x, c.z)) / Math.max(1, Math.hypot(b.x - c.x, b.z - c.z));
+      const y = floorAt(a.x, a.z);
       buyerCar.object.position.set(a.x, y, a.z);
-      buyerCar.object.rotation.set(-Math.atan(slope), Math.atan2(b.x - c.x, b.z - c.z), 0, 'YXZ');
+      buyerCar.object.rotation.set(0, Math.atan2(b.x - c.x, b.z - c.z), 0);
+      buyerCar.settle(floorAt);
       buyerCar.drive(s - rolled);
       rolled = s;
       return p >= 1;
@@ -265,7 +266,8 @@ export const mission: MissionDef = {
           driven += v * dt;
           const a = homeRun.sample(driven), b = homeRun.sample(driven + 2.5), c = homeRun.sample(driven - 2.5);
           ownCar.object.position.set(a.x, floorAt(a.x, a.z), a.z);
-          ownCar.object.rotation.y = Math.atan2(b.x - c.x, b.z - c.z);
+          ownCar.object.rotation.set(0, Math.atan2(b.x - c.x, b.z - c.z), 0);
+          ownCar.settle(floorAt);
           ownCar.drive(v * dt);
           plume.position.set(a.x, ownCar.object.position.y + 0.3, a.z);
           plume.rate = 16;

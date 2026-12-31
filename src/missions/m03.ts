@@ -114,7 +114,8 @@ export const mission: MissionDef = {
       const s = route.length * (p < 0.72 ? p * 1.163 : 1 - 0.1627 * ((1 - p) / 0.28) ** 2);
       const a = route.sample(s), b = route.sample(s + 1.6), c = route.sample(s - 1.6);
       suv.object.position.set(a.x, height(a.x, a.z), a.z);
-      suv.object.rotation.y = Math.atan2(b.x - c.x, b.z - c.z);
+      suv.object.rotation.set(0, Math.atan2(b.x - c.x, b.z - c.z), 0);
+      suv.settle(height);
       suv.drive(s - travelled);
       travelled = s;
       suv.lean(p > 0.72 && p < 1 ? 0.012 : 0, 0);
