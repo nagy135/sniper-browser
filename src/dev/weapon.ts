@@ -44,7 +44,7 @@ const player: PlayerState = {
   eye: new THREE.Vector3(), velocity: new THREE.Vector3(), yaw: (num('yaw', 0) * Math.PI) / 180, pitch: (num('pitch', 0) * Math.PI) / 180,
   stance: (q.get('stance') as Stance) ?? 'stand', stanceBlend: 0, lean: num('lean', 0), moving: num('moving', 0), aiming: false, aimBlend: num('aim', 0),
   magnification: num('mag', 10), scopedFov: 0.1, breath: 1, holdingBreath: false, winded: false, heartRate: 68, heartPhase: 0, breathPhase: 0,
-  sway: { x: 0, y: 0 }, rested: q.get('rested') === '1', usingSpotter: q.get('spotter') === '1',
+  sway: { x: 0, y: 0 }, rested: q.get('rested') === '1', ranged: null, usingSpotter: q.get('spotter') === '1',
 };
 const stances = { stand: 0, crouch: 1, prone: 2 };
 player.stanceBlend = stances[player.stance];

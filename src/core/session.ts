@@ -76,6 +76,9 @@ export class Session implements PlayerWorld {
   private objective = '';
   private range: RangeReading | null = null;
   private solution: HudState['solution'] = null;
+  private readonly rangedAlong = new THREE.Vector3();
+  private stale = false;
+  private staleCheck = 0;
   private rangeCooldown = 0;
   private alarm: HudState['alarm'] = 'none';
   private alarmAt = Infinity;
@@ -332,7 +335,7 @@ export class Session implements PlayerWorld {
         a.kill(hit.actor, impulse, this.wallsAround(a.position));
         d.audio.play('body-fall', { position: a.position.clone(), delay: 0.5, volume: 0.6 });
       }
-      d.ui.hitMarker(a.spec.role);
+      d.ui.hitMarker(isTarget && !lethal(hit.actor.zone) ? 'wounded' : a.spec.role);
       if (isTarget && lethal(hit.actor.zone)) {
         const others = this.actors.all().filter((o) => o.alive);
         others.forEach((o) => o.alarm(hit.actor.point));
@@ -344,8 +347,8 @@ export class Session implements PlayerWorld {
         this.end(true, 'Target down.', this.killCam ? 3.4 : 3.2);
       } else if (isTarget) {
         this.killCam = null;
+        this.raiseAlarm(origin); // empties the radio queue
         this.say('Overwatch', 'Hit, but not down. Send another.', 0.3);
-        this.raiseAlarm(origin);
       } else {
         this.killCam = null;
         this.end(false, a.spec.role === 'civilian' ? 'You shot a bystander.' : 'Wrong person. That was a guard.', 1.8, true);
@@ -464,13 +467,28 @@ export class Session implements PlayerWorld {
     const hit = this.cast(eye, dir, 3000);
     this.d.audio.play('range-beep', { volume: 0.4 });
     if (!hit) {
-      this.range = this.solution = null; // an old reading must not be dialled by mistake
+      this.range = this.solution = this.player.state.ranged = null; // an old reading must not be dialled by mistake
       this.d.ui.toast('No return');
       return;
     }
     const incline = Math.asin(clamp(dir.y, -1, 1));
     this.range = { distance: hit.distance, inclineDeg: incline / DEG, bearingDeg: vectorToBearing(dir), at: this.time, label: hit.actor ? 'Person' : undefined };
+    const end = eye.clone().addScaledVector(dir, hit.distance);
+    const near = this.actors.all().filter((a) => a.alive && a.visible).map((a) => ({ id: a.id, off: Math.hypot(a.position.x - end.x, a.position.z - end.z) })).sort((a, b) => a.off - b.off)[0];
+    this.player.state.ranged = { distance: hit.distance, actor: near && near.off < 2 ? near.id : null, time: this.time };
+    this.rangedAlong.copy(dir);
     this.solve(incline, dir);
+  }
+
+  /** A solution goes stale when the wind would now push the round more than a hand's width elsewhere. */
+  private checkWind(dt: number): void {
+    if (!this.range || !this.solution) this.stale = false;
+    else if ((this.staleCheck -= dt) <= 0) {
+      this.staleCheck = 0.4;
+      const now = this.windageFor(this.range.distance, Math.asin(clamp(this.rangedAlong.y, -1, 1)), this.rangedAlong);
+      const off = Math.abs(now.windageMil - this.solution.windageMil) * 0.001 * this.range.distance;
+      this.stale = off > (this.stale ? 0.09 : 0.15);
+    }
   }
 
   private solve(incline: number, dir: THREE.Vector3): void {
@@ -478,12 +496,17 @@ export class Session implements PlayerWorld {
       this.solution = null;
       return;
     }
+    const s = this.windageFor(this.range.distance, incline, dir);
+    this.solution = { elevationMil: s.elevationMil, windageMil: s.windageMil };
+    this.stale = false;
+  }
+
+  private windageFor(distance: number, incline: number, dir: THREE.Vector3): { elevationMil: number; windageMil: number } {
     const right = new THREE.Vector3(-dir.z, 0, dir.x).normalize();
     // The wind along the whole path counts, not only what blows at the muzzle.
     let w = 0;
-    for (let i = 0; i < 5; i++) w += this.windAt(this.tmp2.copy(this.player.state.eye).addScaledVector(dir, this.range.distance * (0.1 + i * 0.2)), this.time, this.tmp).dot(right) / 5;
-    const s = this.ballistics.solve(Math.max(20, this.range.distance), incline, w, this.rifle.state.zeroRange);
-    this.solution = { elevationMil: s.elevationMil, windageMil: s.windageMil };
+    for (let i = 0; i < 5; i++) w += this.windAt(this.tmp2.copy(this.player.state.eye).addScaledVector(dir, distance * (0.1 + i * 0.2)), this.time, this.tmp).dot(right) / 5;
+    return this.ballistics.solve(Math.max(20, distance), incline, w, this.rifle.state.zeroRange);
   }
 
   private cast(from: THREE.Vector3, dir: THREE.Vector3, max: number): { distance: number; actor: boolean } | null {
@@ -520,6 +543,7 @@ export class Session implements PlayerWorld {
         else this.fire();
       }
     }
+    this.checkWind(dt);
     player.baseFov = d.settings.fov;
     player.update(dt, d.settings, this, inControl, rifle.allowsAim);
     rifle.update(dt);
@@ -654,7 +678,7 @@ export class Session implements PlayerWorld {
       range: this.range, objective: this.objective, timeLeft: this.mission.timeLimit ? Math.max(0, this.mission.timeLimit - this.time) : null,
       alarm: this.alarm === 'none' && this.suspicion > 0.02 ? 'suspicious' : this.alarm, suspicion: this.suspicion,
       escapeLeft: this.alarm === 'alarmed' && this.mission.escapeSeconds ? Math.max(0, this.mission.escapeSeconds - (this.time - this.alarmAt)) : null,
-      solution: this.solution, prompts, fps, noiseMask: this.noise,
+      solution: this.solution, stale: this.stale, prompts, fps, noiseMask: this.noise,
     };
   }
 

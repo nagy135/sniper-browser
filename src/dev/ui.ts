@@ -112,13 +112,13 @@ const state: HudState = {
   player: {
     eye: new THREE.Vector3(), velocity: new THREE.Vector3(), yaw: 0, pitch: 0, stance: (q.get('stance') ?? 'crouch') as 'crouch', stanceBlend: 1, lean: 0, moving: 0,
     aiming: screen === 'scope', aimBlend: screen === 'scope' ? 1 : 0, magnification: 8, scopedFov: 0.05, breath: busy ? 0.55 : 1, holdingBreath: busy, winded: false,
-    heartRate: 74, heartPhase: 0.1, breathPhase: 0, sway: { x: 0, y: 0 }, rested: true, usingSpotter: screen === 'spotter',
+    heartRate: 74, heartPhase: 0.1, breathPhase: 0, sway: { x: 0, y: 0 }, rested: true, ranged: null, usingSpotter: screen === 'spotter',
   },
   rifle: { phase: 'ready', phaseT: 0, phaseDuration: 0, rounds: 4, magazineSize: 5, chambered: true, reserve: 5, elevationMil: 1.2, windageMil: 0, zeroRange: 200, shotsFired: 1, sinceShot: 10 },
   wind: { speed: 2.4, relativeDeg: 70 },
   range: q.has('norange') ? null : { distance: 312, inclineDeg: -4, bearingDeg: 47, at: 0 },
   objective: 'Find the host among the guests', timeLeft: busy ? 173 : null, alarm, suspicion: alarm === 'suspicious' ? 0.6 : 0, escapeLeft: alarm === 'alarmed' ? 8.4 : null,
-  solution: q.has('ghost') ? null : { elevationMil: 1.4, windageMil: -0.3 },
+  solution: q.has('ghost') ? null : { elevationMil: 1.4, windageMil: -0.3 }, stale: q.has('stale'),
   prompts: busy ? [{ key: 'F', text: 'Range' }, { key: 'Shift', text: 'Hold breath' }] : [], fps: 60, noiseMask: q.has('masked') ? 1 : 0,
 };
 

@@ -101,6 +101,8 @@ export interface PlayerState {
   /** Sway offset currently applied to the aim, radians */
   sway: { x: number; y: number };
   rested: boolean; // rifle supported (bipod/prone/ledge)
+  /** Last rangefinder reading; `actor` is the person hit or standing within 2 m of the beam's end */
+  ranged: { distance: number; actor: string | null; time: number } | null;
   usingSpotter: boolean; // looking through the binocular/rangefinder instead of the rifle
 }
 
@@ -466,6 +468,8 @@ export interface HudState {
   escapeLeft: number | null;
   /** Ballistic solution for the last range reading, only on 'recruit' and 'marksman' */
   solution: { elevationMil: number; windageMil: number } | null;
+  /** The wind has changed so much since the reading that the solution would miss */
+  stale: boolean;
   prompts: { key: string; text: string }[];
   fps: number;
   noiseMask: number;
@@ -495,7 +499,7 @@ export interface Ui {
   hud(state: HudState): void;
   subtitle(speaker: string, text: string, seconds: number): void;
   toast(text: string, tone?: 'neutral' | 'good' | 'bad'): void;
-  hitMarker(kind: 'target' | 'civilian' | 'guard' | 'miss'): void;
+  hitMarker(kind: 'target' | 'wounded' | 'civilian' | 'guard' | 'miss'): void;
   /** Kill-cam letterbox and data read-out; null hides it */
   killCam(data: { range: number; speed: number; elapsed: number; zone?: BodyZone } | null): void;
   fade(to: number, seconds: number): Promise<void>;

@@ -29,7 +29,7 @@ export class Hud {
   private readonly marker: HTMLElement;
   private readonly rangeLabel: HTMLElement;
   private readonly c: Record<'reserve' | 'wind' | 'heart' | 'range' | 'incline' | 'elev' | 'wdg' | 'solElev' | 'solWdg' | 'zoom' | 'time' | 'escape' | 'fps' | 'spotRange' | 'spotIncline' | 'spotBearing', Cell>;
-  private readonly f: Record<'breath' | 'breathLow' | 'range' | 'dial' | 'solution' | 'solOk' | 'time' | 'timeLow' | 'suspicious' | 'alarmed' | 'escape' | 'masked' | 'fps' | 'spotEmpty' | 'reserve' | 'objective' | 'rested', Flag>;
+  private readonly f: Record<'breath' | 'breathLow' | 'range' | 'dial' | 'solution' | 'solOk' | 'stale' | 'time' | 'timeLow' | 'suspicious' | 'alarmed' | 'escape' | 'masked' | 'fps' | 'spotEmpty' | 'reserve' | 'objective' | 'rested', Flag>;
 
   private mode = '';
   private lastStance = '';
@@ -71,8 +71,9 @@ export class Hud {
           <div class="dial-row"><small>Elevation</small><b class="elev"></b><span class="set sol-elev"></span></div>
           <div class="dial-row"><small>Windage</small><b class="wdg"></b><span class="set sol-wdg"></span></div>
           <p class="dial-hint"><kbd>G</kbd>Dial it in</p>
+          <p class="stale-hint"><kbd>F</kbd>Wind has changed</p>
         </div>
-        <div class="zoom"><b></b></div>
+        <div class="zoom"><b></b><span class="cycle"></span></div>
       </div>
       <div class="spot">
         <div class="spot-read"><b class="spot-range"></b><span class="spot-incline"></span><span class="spot-bearing"></span></div>
@@ -110,7 +111,7 @@ export class Hud {
     const r = this.root;
     this.f = {
       breath: new Flag(r, 'has-breath'), breathLow: new Flag(r, 'low-breath'), range: new Flag(r, 'has-range'),
-      dial: new Flag(r, 'has-dial'), solution: new Flag(r, 'has-solution'), solOk: new Flag(r, 'is-dialled'),
+      dial: new Flag(r, 'has-dial'), solution: new Flag(r, 'has-solution'), solOk: new Flag(r, 'is-dialled'), stale: new Flag(r, 'is-stale'),
       time: new Flag(r, 'has-time'), timeLow: new Flag(r, 'low-time'), suspicious: new Flag(r, 'is-suspicious'),
       alarmed: new Flag(r, 'is-alarmed'), escape: new Flag(r, 'has-escape'), masked: new Flag(r, 'is-masked'),
       fps: new Flag(r, 'has-fps'), spotEmpty: new Flag(r, 'no-reading'), reserve: new Flag(r, 'has-reserve'),
@@ -152,7 +153,7 @@ export class Hud {
     if (r.phase !== this.lastPhase) {
       this.lastPhase = r.phase;
       this.root.dataset.phase = r.phase;
-      pick(this.root, '.phase').textContent = r.phase === 'reload' ? 'Reloading' : r.phase === 'bolt' || (r.phase === 'recoil' && r.rounds > 0) ? 'Working the bolt' : r.phase === 'empty' ? 'Empty' : '';
+      pick(this.root, '.phase').textContent = pick(this.root, '.cycle').textContent = r.phase === 'reload' ? 'Reloading' : r.phase === 'bolt' || (r.phase === 'recoil' && r.rounds > 0) ? 'Working the bolt' : r.phase === 'empty' ? 'Empty' : '';
     }
     f.reserve.set(r.reserve > 0);
     c.reserve.set(r.reserve);
@@ -189,7 +190,7 @@ export class Hud {
     const e = Math.round(r.elevationMil * 10); const w = Math.round(r.windageMil * 10);
     c.elev.set(e); c.wdg.set(w);
     f.dial.set(e !== 0 || w !== 0 || s.solution !== null);
-    f.solution.set(s.solution !== null);
+    f.solution.set(s.solution !== null); f.stale.set(s.stale);
     if (s.solution) {
       const se = Math.round(s.solution.elevationMil * 10); const sw = Math.round(s.solution.windageMil * 10);
       c.solElev.set(se); c.solWdg.set(sw);
@@ -234,8 +235,8 @@ export class Hud {
     }));
   }
 
-  hit(kind: 'target' | 'civilian' | 'guard' | 'miss'): void {
-    const text = { target: '', civilian: 'You hit a civilian', guard: 'You hit a guard', miss: 'Miss' }[kind];
+  hit(kind: 'target' | 'wounded' | 'civilian' | 'guard' | 'miss'): void {
+    const text = { target: '', wounded: 'Hit, still moving', civilian: 'You hit a civilian', guard: 'You hit a guard', miss: 'Miss' }[kind];
     pick(this.marker, 'p').textContent = text;
     this.marker.className = 'marker';
     void this.marker.offsetWidth; // restart the animation; happens once per shot

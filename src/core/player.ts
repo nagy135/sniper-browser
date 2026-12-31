@@ -22,7 +22,7 @@ export class Player {
   readonly state: PlayerState = {
     eye: new THREE.Vector3(), velocity: new THREE.Vector3(), yaw: 0, pitch: 0, stance: 'stand', stanceBlend: 0, lean: 0, moving: 0,
     aiming: false, aimBlend: 0, magnification: 6, scopedFov: 0.1, breath: 1, holdingBreath: false, winded: false, heartRate: 68, heartPhase: 0,
-    breathPhase: 0, sway: { x: 0, y: 0 }, rested: false, usingSpotter: false,
+    breathPhase: 0, sway: { x: 0, y: 0 }, rested: false, ranged: null, usingSpotter: false,
   };
   readonly feet = new THREE.Vector3();
   private config!: ShooterConfig;
@@ -55,6 +55,7 @@ export class Player {
     this.eyeHeight = EYE[config.stance];
     s.velocity.set(0, 0, 0);
     s.lean = s.moving = s.aimBlend = 0;
+    s.ranged = null;
     s.aiming = s.holdingBreath = s.winded = s.usingSpotter = false;
     s.breath = 1;
     s.heartRate = 72;
@@ -157,7 +158,7 @@ export class Player {
       }
     }
     s.magnification = damp(s.magnification, this.zoomGoal, 14, dt);
-    s.scopedFov = 2 * Math.atan(Math.tan((this.baseFov * DEG) / 2) / s.magnification);
+    s.scopedFov = s.usingSpotter ? this.spotterFov : 2 * Math.atan(Math.tan((this.baseFov * DEG) / 2) / s.magnification);
 
     /* look */
     if (controllable) {
