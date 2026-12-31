@@ -222,7 +222,7 @@ export const mission: MissionDef = {
       return [...(x < 0 ? [run(-6, 7)] : []), ...(x < 12 ? [run(12, 6.8)] : []), ...car];
     };
 
-    let parked = false, driven = 0, looped = false, last = false, buyerSet = false;
+    let parked = false, driven = 0, lapping = false, last = false, buyerSet = false;
     const wind = new THREE.Vector3(), probe = new THREE.Vector3(0, LEVEL + 3, FORT_Z);
     const homeRun = new Route([w(...wait), w(36, 3), w(41, -2.4), [84, -1139], [150, -1112], [212, -1060]]);
     return {
@@ -254,9 +254,8 @@ export const mission: MissionDef = {
           ], true);
         }
         // The first lap starts after a delay; later laps skip it
-        if (!looped && ctx.hasFlag('terrace')) looped = true;
-        if (looped && target.alive && !target.alarmed && target.position.y > LEVEL + 3 && !target.visible && target.position.z < FORT_Z - 12 && Math.abs(target.position.x) < 1) {
-          looped = false;
+        if (!lapping && ctx.hasFlag('terrace') && target.alive && !target.alarmed && target.position.y > LEVEL + 3 && !target.visible && target.position.z < FORT_Z - 12 && Math.abs(target.position.x) < 1) {
+          lapping = true;
           target.setScript([{ do: 'play', clip: 'idle-2', seconds: 4 }, ...routine], true);
         }
         if (target.alive && !target.alarmed) target.spec.escape = escapeFrom(target.position.x, target.position.y, target.position.z - FORT_Z);
