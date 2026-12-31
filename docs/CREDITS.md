@@ -33,7 +33,7 @@ All recordings are CC0 1.0 (public domain dedication); the licence was read on e
 | [100 CC0 SFX](https://opengameart.org/content/100-cc0-sfx), [100 CC0 SFX #2](https://opengameart.org/content/100-cc0-sfx-2), [75 CC0 breaking / falling / hit sfx](https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx) | rubberduck | impacts, glass, wood and wet steps, clangs, splashes, thunder, plant hum |
 
 ## Characters
-- Avatars and motion clips: **Microsoft Rocketbox Avatar Library**, Copyright (c) Microsoft Corporation, MIT licence, https://github.com/microsoft/Microsoft-Rocketbox. Converted to GLB by `tools/characters`. National flags, unit patches and agency lettering were removed from the uniforms.
+- Avatars and motion clips: **Microsoft Rocketbox Avatar Library**, Copyright (c) Microsoft Corporation, MIT licence, https://github.com/microsoft/Microsoft-Rocketbox, licence text in `public/assets/characters/LICENSE.md`. Converted to GLB by `tools/characters`. National flags, unit patches and agency lettering were removed from the uniforms.
 - Accessories, hand props, procedural poses and falls: made for this project (`src/actors`).
 
 ## Weapon

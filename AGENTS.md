@@ -1,0 +1,31 @@
+# COLD BORE: agent guide
+
+Realistic sniper game for the browser: eight missions, one target each. Vite, TypeScript and three.js, no backend.
+Read [docs/DESIGN.md](docs/DESIGN.md) for the design and code contracts and [docs/MISSIONS.md](docs/MISSIONS.md) for the missions.
+
+## Deploy at the end of every turn
+
+Public copy: https://html.infiniter.tech/sniper-browser
+
+- End every turn that changed the game with `npm run deploy`, without being asked. It type checks, tests, builds, uploads and
+  checks the live page. Skip it only when nothing that ships has changed.
+- Run it from the up-to-date default branch: `git fetch` first, so an old checkout does not replace a newer version.
+- If a check or the upload fails, the turn is not finished: fix it, or report the exact error. Never deploy a broken build.
+- Give the link in the reply and say whether the deploy succeeded.
+- Only the user-facing agent deploys. Subagents report back instead.
+
+The page is `sniper-browser.html` and all other files are in `sniper-browser-files` on the share host, so asset URLs must go
+through `import.meta.env.BASE_URL`. A path that starts with `/assets` works locally and breaks there.
+
+## Checks
+
+- `npm run typecheck` and `npm test` must pass.
+- With `npm run dev` running: `node tools/journey.mjs` plays mission 1 with a mouse, `node tools/touchpad.mjs` with a touchpad,
+  and `node tools/playtest.mjs m03` checks the shots and frame times of a mission. Stop the server afterwards.
+- `node tools/shot.mjs --url '/?mission=range' --ready window.__ready --eval "$(cat tools/regress.js)" --out shots/regress.png`
+  checks the session rules.
+- Changes to touchpad controls must leave mouse handling as it is.
+
+## Assets
+
+CC0, MIT or similarly permissive only. Record source, author and licence in [docs/CREDITS.md](docs/CREDITS.md).

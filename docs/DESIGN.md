@@ -1,6 +1,6 @@
 # COLD BORE: one target, one round
 
-Working title of the repository: `sniper-browser-elite`. In-game title: **COLD BORE** (the first shot from a cold barrel).
+Repository: `sniper-browser`. In-game title: **COLD BORE** (the first shot from a cold barrel).
 
 A hyper-realistic browser sniper game. Each mission is one contract, one target, and usually one shot. The tension is
 in observation, identification, stance, breathing, range and wind. It is not a run-and-gun shooter: the player stays in

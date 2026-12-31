@@ -1,9 +1,13 @@
-# sniper-browser-elite
+# sniper-browser
 
 **COLD BORE** is a realistic sniper game that runs in the browser. Eight missions, one target each. You watch, identify,
 read the wind, hold your breath and take the shot. Hitting anyone else fails the mission.
 
 ## Play
+
+In the browser: https://html.infiniter.tech/sniper-browser
+
+On your own machine:
 
 ```sh
 npm install

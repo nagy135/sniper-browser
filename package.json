@@ -1,5 +1,5 @@
 {
-  "name": "sniper-browser-elite",
+  "name": "sniper-browser",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --port 5198 --strictPort",
     "typecheck": "tsc --noEmit",
+    "deploy": "sh tools/deploy.sh",
     "test": "vitest run",
     "shot": "node tools/shot.mjs"
   },
