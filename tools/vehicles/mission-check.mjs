@@ -17,7 +17,7 @@ const list = await page.evaluate((s) => {
   g.scene.traverse((o) => {
     if (!/^(vehicle|boat):|^(reach-stacker|forklift|gantry-crane)$/.test(o.name)) return;
     const e = o.matrixWorld.elements, gaps = []; let shown = true; for (let p = o; p; p = p.parent) shown &&= p.visible;
-    o.traverse((w) => { if (/^wheel_..$/.test(w.name)) { const m = w.matrixWorld.elements, r = w.parent.position.y; gaps.push(+(m[13] - r - g.session.ground(m[12], m[14], m[13])).toFixed(3)); } });
+    o.traverse((w) => { if (/^wheel_..$/.test(w.name)) { const m = w.matrixWorld.elements, r = w.parent.parent.position.y; gaps.push(+(m[13] - r - g.session.ground(m[12], m[14], m[13])).toFixed(3)); } });
     out.push({ name: o.name, shown, at: [e[12], e[13], e[14]].map((v) => +v.toFixed(2)), fwd: [+e[8].toFixed(2), +e[10].toFixed(2)], wheelGap: gaps });
   }); return out;
 }, skip);

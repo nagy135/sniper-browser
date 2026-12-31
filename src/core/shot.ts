@@ -96,14 +96,27 @@ export class Shot {
   }
 
   private person(from: THREE.Vector3, to: THREE.Vector3, lead: { id: string; velocity: THREE.Vector3 } | null): ActorHit | null {
-    if (!lead) return this.actors.raycast(from, to);
+    if (!lead) return this.through(this.actors.raycast(from, to));
     // Prediction: move the segment into the target's frame, everyone else is tested where they stand.
     this.shiftedA.copy(from).addScaledVector(lead.velocity, -this.bullet.time);
     this.shiftedB.copy(to).addScaledVector(lead.velocity, -this.bullet.time);
     const t = this.actors.raycast(this.shiftedA, this.shiftedB);
-    if (t?.actorId === lead.id) return t;
+    if (t?.actorId === lead.id) return this.through(t);
     const other = this.actors.raycast(from, to);
     return other && other.actorId !== lead.id ? other : null;
+  }
+
+  /** A round this heavy does not stop at an arm: when the path behind the limb leads into the body, the body is hit. */
+  private through(hit: ActorHit | null): ActorHit | null {
+    if (!hit || (hit.zone !== 'arm' && hit.zone !== 'leg')) return hit;
+    const dir = this.bullet.velocity.clone().normalize();
+    const end = hit.point.clone().addScaledVector(dir, 0.55);
+    for (let d = 0.06; d < 0.5; d += 0.06) {
+      const next = this.actors.raycast(hit.point.clone().addScaledVector(dir, d), end);
+      if (!next || next.actorId !== hit.actorId) return hit;
+      if (next.zone !== 'arm' && next.zone !== 'leg') return { ...hit, zone: next.zone };
+    }
+    return hit;
   }
 
   private solid(a: THREE.Vector3, b: THREE.Vector3): WorldHit | null {
