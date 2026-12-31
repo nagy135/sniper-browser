@@ -33,7 +33,7 @@ const STAFF: Extra[] = [
   { id: 'analyst-1', model: 'waiter', ...seat(11.6, -5.2, 0, U), script: typing(1) }, { id: 'analyst-2', model: 'business-woman-charcoal', ...seat(16.4, -5.2, 0, U), script: typing(3) }, { id: 'analyst-3', model: 'suit-navy', ...seat(14, -8, 180, U), script: typing(2) },
   { id: 'analyst-4', model: 'man-sweater', ...seat(27.4, -8, 180, U), script: typing(4) }, { id: 'assistant', model: 'business-woman-navy', at: [19.2, -3, U], face: 90, script: [play('clipboard', 14, 95), play('talk-1', 6), go(24.4, -3.1), play('clipboard-write', 9, 20), go(17.2, -2.7), play('phone-text', 8, 180), go(19.2, -3)] },
   { id: 'runner', model: 'suit-violet-tie', at: [28.4, -2.7, U], face: 270, prop: 'clipboard', script: [go(10.4, -3.1, 1.2), play('talk-2', 8, 20), go(23.2, -2.9, 1.3), play('look-around', 6, 170), go(28.4, -2.7), play('listen', 9, 0)] },
-  { id: 'board-1', model: 'suit-charcoal', at: [35.2, -7.05, U], face: 180, script: sit([['sit-talk', 9], ['sit-table', 12]]) }, { id: 'board-2', model: 'business-woman-burgundy', at: [36.4, -7.4, U], face: 180, script: sit([['sit-table', 14], ['sit-look', 6]]) },
+  { id: 'board-1', model: 'suit-charcoal', at: [35.2, -7.05, U], face: 180, script: sit([['sit-talk', 9], ['sit-table', 12]]) }, { id: 'board-2', model: 'business-woman-charcoal', at: [36.4, -7.4, U], face: 180, script: sit([['sit-table', 14], ['sit-look', 6]]) },
   { id: 'board-3', model: 'suit-black', at: [37.6, -7.05, U], face: 180, script: sit([['sit-idle', 10], ['sit-talk', 7]]) }, { id: 'board-4', model: 'woman-cardigan', at: [36.9, -2.8, U], face: 0, script: sit([['sit-table', 13], ['sit-idle', 6]]) },
   { id: 'low-1', model: 'man-sweater', ...seat(6.8, -5.4, 180, L), script: typing(5) }, { id: 'low-2', model: 'business-woman-navy', ...seat(16, -5.4, 180, L), script: typing(2) }, { id: 'low-3', model: 'suit-charcoal', ...seat(33.8, -5.4, 180, L), script: typing(1) },
   { id: 'low-4', model: 'woman-cardigan', at: [13.4, -2.8, L], face: 90, prop: 'cup', script: [go(20.2, -3), play('drink', 6, 170), play('look-around', 6, 180), go(6.4, -3.2), play('talk-1', 8, 10), go(13.4, -2.8)] }, { id: 'low-5', model: 'guard-security', at: [22.2, -4.7, L], face: 180, script: [play('guard-stand', 16, 180), play('look-around', 5, 180)] },
@@ -41,17 +41,17 @@ const STAFF: Extra[] = [
 
 export const mission: MissionDef = {
   id: 'm06', index: 6, codename: 'Glasshouse', location: 'Harrow Quay, Sund', localTime: '17:18', rangeLabel: '540 m', weatherLabel: 'Overcast, light rain, 3–6 m/s',
-  pitch: 'One man, two lit floors, thirty panes of glass between you.', twist: 'Shoot through glass at a man who is only visible for seconds.',
+  pitch: 'One target, two lit floors, thirty panes of glass between you.', twist: 'Shoot through glass at a target who is only visible for seconds.',
   brief: {
     situation: [
-      'Leopold Rehn runs a fund that buys hospitals, empties them and sells the land. The insurance fires came afterwards: eleven dead, no charges.',
-      'He is on the twelfth floor of Harrow Quay 9 until his driver calls. The staff around him know nothing about the fires.',
+      'Leonora Rehn runs a fund that buys hospitals, empties them and sells the land. The insurance fires came afterwards: eleven dead, no charges.',
+      'She is on the twelfth floor of Harrow Quay 9 until her driver calls. The staff around her know nothing about the fires.',
       'You have an unfinished floor across the river. No one works on the site after four.',
     ],
-    target: { name: 'Leopold Rehn', alias: 'The Landlord', description: 'Sixty-five, white hair, slim.', tells: ['White hair, the only one on the floor.', 'Grey blazer over an open dark red shirt. Everyone else wears a tie, a suit or knitwear.', 'Takes his calls at the window of the corner office, far left.', 'Walks between corner office, coffee point and meeting room along the glass.'] },
-    intel: [{ label: 'Range', value: '540 m, 14 m below you' }, { label: 'Wind', value: 'Left to right between the towers, gusting' }, { label: 'Glass', value: 'One pane. It breaks and nudges the bullet slightly' }, { label: 'Way out', value: 'Stairwell far right, then the lifts one floor down' }, { label: 'Time', value: 'His car comes in four and a half minutes' }],
-    objectives: ['Find Rehn on the upper lit floor', 'Shoot him through the glass, no one else'],
-    hints: ['Glass bends the bullet a little. Aim for the chest, not the head.', 'Columns and blinds hide him while he walks. Wait where he stops.', 'If you miss, someone will cut the lights upstairs. Follow him down the stairwell to the lifts.', 'The block stack steadies you. The open edge on the right works lying down.'],
+    target: { name: 'Leonora Rehn', alias: 'The Landlady', description: 'Mid-forties, blonde bob, glasses.', tells: ['Burgundy jacket, the only red one on either floor.', 'Blonde hair cut at the jaw. The other women there have darker hair, tied back.', 'Takes her calls at the window of the corner office, far left.', 'Walks between corner office, coffee point and meeting room along the glass.'] },
+    intel: [{ label: 'Range', value: '540 m, 14 m below you' }, { label: 'Wind', value: 'Left to right between the towers, gusting' }, { label: 'Glass', value: 'One pane. It breaks and nudges the bullet slightly' }, { label: 'Way out', value: 'Stairwell far right, then the lifts one floor down' }, { label: 'Time', value: 'Her car comes in four and a half minutes' }],
+    objectives: ['Find Rehn on the upper lit floor', 'Shoot her through the glass, no one else'],
+    hints: ['Glass bends the bullet a little. Aim for the chest, not the head.', 'Columns and blinds hide her while she walks. Wait where she stops.', 'If you miss, someone will cut the lights upstairs. Follow her down the stairwell to the lifts.', 'The block stack steadies you. The open edge on the right works lying down.'],
   },
   env: {
     hdri: 'overcast', hdriRotationDeg: 0, environmentIntensity: 0.27, backgroundIntensity: 0.26, sun: { azimuthDeg: 236, elevationDeg: 23, color: '#a9bcd8', intensity: 0.4 },
@@ -78,16 +78,16 @@ export const mission: MissionDef = {
     ctx.progress(0.7, 'Filling the office');
     const escape: ActorStep[] = [...flight];
     const [target] = await Promise.all([
-      ctx.actors.spawn({ id: 'rehn', model: 'elder-blazer', role: 'target', position: pos(4.2, -5.2, U), face: 180, script: round, escape }),
+      ctx.actors.spawn({ id: 'rehn', model: 'business-woman-burgundy', role: 'target', position: pos(4.2, -5.2, U), face: 180, script: round, escape }),
       ...STAFF.map(({ at, ...s }) => ctx.actors.spawn({ ...s, role: s.id === 'low-5' ? 'guard' : 'civilian', position: pos(...at) })),
     ]);
     ctx.audio.ambience({ wind: 0.55, rain: 0.28, city: 0.5, music: 0.12 }, 2);
-    ctx.say('Overwatch', 'Two lit floors, dead ahead. He is on the upper one. White hair, grey blazer.', { delay: 1.5 });
-    ctx.onFlag('window', () => ctx.say('Overwatch', 'Corner office, far left. He is at the glass with his phone.'));
+    ctx.say('Overwatch', 'Two lit floors, dead ahead. She is on the upper one. Blonde, burgundy jacket.', { delay: 1.5 });
+    ctx.onFlag('window', () => ctx.say('Overwatch', 'Corner office, far left. She is at the glass with her phone.'));
     ctx.onFlag('coffee', () => ctx.say('Overwatch', 'Stopped at the coffee point. Staff on both sides.'));
-    ctx.onFlag('meeting', () => ctx.say('Overwatch', 'Meeting room. He stays on his feet when he talks.'));
-    ctx.onFlag('back', () => ctx.say('Overwatch', 'Back at his window. He will walk the same round again.'));
-    ctx.onFlag('lift', () => ctx.say('Overwatch', 'He is waiting for the lift. Last chance.'));
+    ctx.onFlag('meeting', () => ctx.say('Overwatch', 'Meeting room. She stays on her feet when she talks.'));
+    ctx.onFlag('back', () => ctx.say('Overwatch', 'Back at her window. She will walk the same round again.'));
+    ctx.onFlag('lift', () => ctx.say('Overwatch', 'She is waiting for the lift. Last chance.'));
     let alarmAt = -1, time = 0, warned = false;
     return {
       targetId: 'rehn',
@@ -97,10 +97,10 @@ export const mission: MissionDef = {
         const inside = target.position.x - TOWER.x < 9.3, first = inside ? [...(target.position.z - TOWER.z < -4 ? fromOffice : fromOffice.slice(2))] : [];
         if (alarmAt < 0) { escape.length = 0; escape.push(...first, ...flight); }
         else { const q = t - alarmAt - 2.6; office.setLights(q < 0 ? 1 : q < 0.5 ? (Math.floor(q * 14) % 2 ? 0.7 : 0.12) : 0.1, 1); }
-        if (!warned && t > 210) { warned = true; ctx.say('Overwatch', 'His car is a minute out.'); }
+        if (!warned && t > 210) { warned = true; ctx.say('Overwatch', 'Her car is a minute out.'); }
       },
-      onAlarm() { alarmAt = time; ctx.audio.play('alarm', { volume: 0.25, delay: 1.6 }); ctx.setObjective('Stop Rehn before he reaches the lifts'); ctx.say('Overwatch', 'They are cutting the lights. Follow him right, down the stairwell.', { delay: 1.4 }); },
-      debrief: () => [{ label: 'Panes broken', value: String(office.broken()) }, { label: 'Lights', value: alarmAt < 0 ? 'Still on' : 'Cut after the first shot' }, { label: 'Left on the clock', value: `${Math.max(0, Math.round(270 - time))} s` }],
+      onAlarm() { alarmAt = time; ctx.audio.play('alarm', { volume: 0.25, delay: 1.6 }); ctx.setObjective('Stop Rehn before she reaches the lifts'); ctx.say('Overwatch', 'They are cutting the lights. Follow her right, down the stairwell.', { delay: 1.4 }); },
+      debrief: () => [{ label: 'Panes broken', value: String(office.broken()) }, { label: 'Lights', value: alarmAt < 0 ? 'Still on' : 'Cut after the first shot' }, ...(target.alive ? [] : [{ label: 'Left on the clock', value: `${Math.max(0, Math.round(270 - time))} s` }])],
     };
   },
 };

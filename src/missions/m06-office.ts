@@ -16,13 +16,18 @@ export const STAIRS = { x0: 42.4, x1: 45.5, a: -2.2, b: -3.7 };
 /** 1 = lights on. Shared by reference with the interior shaders. */
 const level = { upper: { value: 1 }, lower: { value: 1 } };
 const indoorCode = /* glsl */ `{ float on=kPos.y>${(TOWER.upper - 0.9).toFixed(2)}?uUpper:uLower; float gy=kPos.y-(kPos.y>${(TOWER.upper - 0.9).toFixed(2)}?${TOWER.upper.toFixed(2)}:${TOWER.lower.toFixed(2)});
-  float up=0.62+0.38*kN.y, pool=0.82+0.3*sin(kPos.x*2.05)*sin(kPos.z*1.4); float ao=smoothstep(-0.25,0.7,gy)*0.35+0.65;
-  reflectedLight.indirectDiffuse+=diffuseColor.rgb*vec3(1.0,0.87,0.70)*(0.06+0.46*on)*up*pool*ao; }`;
+  // Pools under the ceiling panels, scallops on the walls, darker corners
+  vec2 g=vec2(kPos.x-(${(TOWER.x + 1.5).toFixed(2)}),kPos.z-(${(TOWER.z - 1.6).toFixed(2)})); g=(fract(g/vec2(3.07,2.7)+0.5)-0.5)*vec2(3.07,2.7); float level=abs(kN.y);
+  float pool=mix(0.42+0.5*exp(-g.x*g.x*0.75)*smoothstep(0.1,2.7,gy),0.5+0.62*exp(-dot(g,g)*0.62),level); float up=0.66+0.34*kN.y, ao=smoothstep(-0.3,0.55,gy)*0.4+0.6;
+  bool top=kPos.y>${(TOWER.upper - 0.9).toFixed(2)}; vec3 tone=top?vec3(1.18,0.95,0.68):vec3(0.95,0.97,0.94);
+  reflectedLight.indirectDiffuse+=diffuseColor.rgb*tone*(0.05+0.72*on)*up*pool*ao; }`;
 
 function indoor(color: string, o: { roughness?: number; metalness?: number; macro?: number }, surface: string): THREE.MeshStandardMaterial {
   const m = paint(color, { roughness: 0.7, macro: 0.12, ...o, wet: false, snow: false, uniforms: { uUpper: level.upper, uLower: level.lower }, fragmentPars: 'uniform float uUpper,uLower;', lightCode: indoorCode, key: `in${o.macro ?? 0}` });
   m.vertexColors = true; m.userData.surface = surface; return m;
 }
+/** Thin layers on a wall (panel, frame, canvas) lie closer together than the depth buffer can tell apart at 540 m, so each level is drawn a little nearer. */
+function raised<T extends THREE.Material>(m: T, level: number): T { m.polygonOffset = true; m.polygonOffsetFactor = 0; m.polygonOffsetUnits = -2.3 * level; return m; }
 function screenMaterial(): THREE.MeshStandardMaterial {
   return Object.assign(paint('#050607', { roughness: 0.2, macro: 0, wet: false, snow: false, key: 'scr', vertexPars: 'varying vec2 vS;', vertexEnd: 'vS=uv;', fragmentPars: 'varying vec2 vS;',
     emissiveCode: /* glsl */ `{ float id=floor(dot(floor(kPos*0.8),vec3(3.0,17.0,29.0))); float k=kHash(vec2(id,2.0)); vec3 bg=mix(vec3(0.75,0.80,0.84),vec3(0.05,0.08,0.13),step(0.4,k)); vec2 q=vec2(vS.x*2.0,vS.y*16.0); float row=floor(q.y); float ink=step(0.25,fract(q.y))*step(fract(q.y),0.72)*step(vS.x,0.25+0.65*kHash(vec2(row,id)))*step(0.06,vS.x);
@@ -30,8 +35,8 @@ function screenMaterial(): THREE.MeshStandardMaterial {
 }
 
 const plane = new THREE.PlaneGeometry(1, 1);
-const screen = (b: Batch, x: number, y: number, z: number, w: number, h: number, yaw = 0): void => b.add('screen', plane, new THREE.Matrix4().makeRotationY((yaw * Math.PI) / 180).scale(new THREE.Vector3(w, h, 1)).setPosition(x, y, z));
-const dark: RGB = [0.035, 0.037, 0.04], steel: RGB = [0.42, 0.43, 0.44], walnut: RGB = [0.2, 0.115, 0.06], white: RGB = [0.62, 0.61, 0.58];
+const screen = (b: Batch, x: number, y: number, z: number, w: number, h: number, yaw = 0, key = 'screen'): void => b.add(key, plane, new THREE.Matrix4().makeRotationY((yaw * Math.PI) / 180).scale(new THREE.Vector3(w, h, 1)).setPosition(x, y, z));
+const dark: RGB = [0.035, 0.037, 0.04], steel: RGB = [0.42, 0.43, 0.44], walnut: RGB = [0.2, 0.115, 0.06], /** Cool panels behind the places where Rehn stops, so that her burgundy jacket stands out */ slate: RGB = [0.27, 0.34, 0.35], white: RGB = [0.46, 0.45, 0.42];
 
 function chair(b: Batch, x: number, z: number, yaw: number, col: RGB = [0.06, 0.065, 0.075]): void {
   b.with(x, 0, z, yaw, () => {
@@ -68,7 +73,10 @@ function partition(b: Batch, x: number, z0: number, z1: number, gap: [number, nu
 }
 function shell(b: Batch, upper: boolean): void {
   const w = TOWER.w, panel = upper ? 'panelU' : 'panelL';
-  b.box('iFloor', w / 2, -0.12, CORE / 2, w, 0.12, -CORE, upper ? [0.2, 0.21, 0.23] : [0.24, 0.21, 0.18], 'b'); b.box('iWall', w / 2, H, CORE / 2, w, 0.1, -CORE, [0.7, 0.7, 0.68], 't'); b.box('iWall', w / 2, 0, CORE - 0.1, w, H, 0.2, upper ? [0.55, 0.52, 0.47] : [0.5, 0.52, 0.52], 'tb');
+  b.box('iFloor', w / 2, -0.12, CORE / 2, w, 0.12, -CORE, upper ? [0.15, 0.13, 0.12] : [0.17, 0.18, 0.19], 'b'); b.box('iWall', w / 2, H, CORE / 2, w, 0.1, -CORE, [0.7, 0.7, 0.68], 't'); b.box('iWall', w / 2, 0, CORE - 0.1, w, H, 0.2, upper ? [0.34, 0.31, 0.27] : [0.36, 0.4, 0.4], 'tb');
+  // Core wall: panelling, doors, pictures upstairs; lockers, noticeboards and a colour band downstairs
+  for (let i = 0; i < 10; i++) { const x = 10.9 + i * 2.05; if (x > 30.4) break; if (upper) { if (i % 3 === 1) { b.box('iWood1', x, 0, CORE + 0.05, 1.0, 2.25, 0.08, [0.07, 0.045, 0.03], 'b'); b.box('iMetal', x + 0.38, 1.02, CORE + 0.12, 0.05, 0.22, 0.05, steel, ''); } else { b.box('iWall1', x, 0, CORE + 0.03, 1.96, H, 0.05, mul(slate, 0.75 + (i % 2) * 0.25), 'tb'); if (i % 3 === 0) { b.box('iMetal2', x, 1.15, CORE + 0.08, 1.2, 0.95, 0.04, dark, ''); b.box('iFabric3', x, 1.21, CORE + 0.1, 1.08, 0.83, 0.03, ([[0.45, 0.3, 0.1], [0.1, 0.2, 0.26], [0.4, 0.12, 0.08]] as RGB[])[i % 4 % 3], ''); } } } else if (x < 21 && i % 2) { b.box('iMetal', x, 0, CORE + 0.24, 1.7, 1.95, 0.46, i % 4 === 1 ? [0.1, 0.2, 0.22] : [0.3, 0.31, 0.32], 'b'); for (const k of [-0.42, 0, 0.42]) b.box('iMetal', x + k, 0.05, CORE + 0.475, 0.01, 1.85, 0.01, dark, ''); } }
+  if (!upper) b.box('iWall1', 20, 2.3, CORE + 0.01, 40, 0.5, 0.03, [0.07, 0.17, 0.2], '');
   for (let x = 1.5; x < 41; x += 3.07) for (const z of [-1.6, -4.3, -7, -9.7]) { b.box(panel, x, H - 0.02, z, 1.2, 0.02, 0.3, WHITE, 't'); b.box('iMetal', x, H - 0.012, z, 1.3, 0.02, 0.4, white, 't'); }
   for (let x = 3; x < 41; x += 6.1) { b.lathe('iMetal', x, H - 0.05, -3, [[0.1, 0], [0.1, 0.05]], 12, white); b.box('iMetal', x, H - 0.03, -5.6, 0.6, 0.035, 0.6, [0.5, 0.5, 0.5], 't'); }
   for (const x of COLUMNS) { b.box('iWall', x, 0, -0.85, 0.66, H, 0.66, [0.52, 0.51, 0.49], 'tb'); b.box('iMetal', x, 0, -0.85, 0.7, 0.1, 0.7, dark, 'b'); }
@@ -82,7 +90,7 @@ function blind(b: Batch, i: number, drop: number): void { const x = (i + 0.5) * 
 function upperFloor(b: Batch): void {
   shell(b, true);
   // Corner office
-  desk(b, 4.2, -4.7, 180, 7); lamp(b, 3.5, 0.746, -4.75); shelf(b, 2.6, CORE + 0.05, 3.6, 2.5, 1); b.box('iWood', 6.9, 0, CORE + 0.03, 4.2, H, 0.05, walnut, 'b'); b.box('iMetal', 7, 1.2, CORE + 0.09, 1.7, 1.15, 0.05, [0.5, 0.4, 0.2], ''); b.box('iFabric', 7, 1.27, CORE + 0.12, 1.56, 1.01, 0.03, [0.16, 0.2, 0.24], ''); b.box('iFabric', 7.3, 1.45, CORE + 0.14, 0.7, 0.5, 0.02, [0.5, 0.22, 0.1], '');
+  desk(b, 4.2, -4.7, 180, 7); lamp(b, 3.5, 0.746, -4.75); shelf(b, 2.6, CORE + 0.05, 3.6, 2.5, 1); b.box('iWall1', 6.9, 0, CORE + 0.03, 4.2, H, 0.05, slate, 'b'); b.box('iMetal2', 7, 1.2, CORE + 0.09, 1.7, 1.15, 0.05, [0.5, 0.4, 0.2], ''); b.box('iFabric3', 7, 1.27, CORE + 0.12, 1.56, 1.01, 0.03, [0.16, 0.2, 0.24], ''); b.box('iFabric4', 7.3, 1.45, CORE + 0.14, 0.7, 0.5, 0.02, [0.5, 0.22, 0.1], '');
   b.box('iFabric', 4.3, 0.002, -4.9, 5, 0.014, 4.6, [0.22, 0.09, 0.07], 'b'); b.box('iFabric', 6.9, 0.12, -9.4, 2.3, 0.3, 0.85, [0.1, 0.075, 0.055], ''); b.box('iFabric', 6.9, 0.4, -9.75, 2.3, 0.45, 0.2, [0.1, 0.075, 0.055], ''); for (const s of [-1, 1]) b.box('iFabric', 6.9 + s * 1.1, 0.12, -9.4, 0.2, 0.5, 0.85, [0.1, 0.075, 0.055], '');
   b.lathe('iMetal', 8.5, 0, -6.4, [[0.15, 0], [0.15, 0.02], [0.012, 0.03], [0.012, 1.55]], 12, [0.4, 0.3, 0.12]); b.lathe('warm', 8.5, 1.45, -6.4, [[0.22, 0], [0.15, 0.3]], 18, [0.75, 0.42, 0.17], true); plant(b, 0.8, -1.2, 1.7, 1); plant(b, 8.6, -9.9, 1.9, 2);
   partition(b, 9.3, -0.3, CORE, [-1.4, -2.8]); for (const [i, d] of [[0, 0.75], [1, 0.5], [2, 0.34], [5, 0.62]]) blind(b, i, d);
@@ -93,7 +101,7 @@ function upperFloor(b: Batch): void {
   b.box('iWall', 18.2, 0, -9.9, 0.8, 1.15, 0.7, [0.6, 0.6, 0.6], 'b'); b.box('iFabric', 18.2, 1.15, -9.9, 0.7, 0.12, 0.6, [0.1, 0.1, 0.11], 'b');
   // Meeting room
   partition(b, 31.4, -0.3, -8.4, [-1.4, -2.8]); b.box('iWood', 36.2, 0, -8.4, 9.6, H, 0.12, walnut, 'tb'); for (let i = 0; i < 24; i++) b.box('iWood', 31.6 + i * 0.4, 0, -8.32, 0.04, H, 0.04, mul(walnut, 0.6), 'tb');
-  b.box('iMetal', 36.4, 1.05, -8.28, 3, 1.72, 0.06, dark, ''); screen(b, 36.4, 1.91, -8.24, 2.9, 1.62); b.lathe('iWood', 36.4, 0.7, -5, [[2.35, 0], [2.4, 0.02], [2.4, 0.05], [0, 0.05]], 40, [0.4, 0.26, 0.15]); for (const x of [35.1, 37.7]) b.box('iMetal', x, 0, -5, 0.5, 0.7, 0.5, dark, 'tb');
+  b.box('iMetal1', 36.4, 1.05, -8.28, 3, 1.72, 0.06, dark, ''); screen(b, 36.4, 1.91, -8.24, 2.9, 1.62, 0, 'screen3'); b.lathe('iWood', 36.4, 0.7, -5, [[2.35, 0], [2.4, 0.02], [2.4, 0.05], [0, 0.05]], 40, [0.4, 0.26, 0.15]); for (const x of [35.1, 37.7]) b.box('iMetal', x, 0, -5, 0.5, 0.7, 0.5, dark, 'tb');
   for (const [x, z, yaw] of [[35.2, -7.5, 180], [36.4, -7.85, 180], [37.6, -7.5, 180], [39.3, -5.2, 90], [36.9, -2.35, 0], [38.2, -2.9, 30]]) chair(b, x, z, yaw as number, [0.14, 0.13, 0.12]);
   for (const [x, z] of [[35.4, -6.4], [36.4, -6.6], [37.5, -6.4], [36.9, -3.4]]) { b.box('iFabric', x, 0.755, z, 0.32, 0.015, 0.22, dark, ''); b.lathe('iGlass', x + 0.3, 0.755, z, [[0.03, 0], [0.034, 0.12]], 10, [0.5, 0.52, 0.52]); b.box('iWall', x - 0.32, 0.755, z, 0.21, 0.01, 0.29, [0.8, 0.8, 0.77], ''); }
   for (const x of [35, 36.4, 37.8]) { b.bar('iMetal', [x, H, -5], [x, 2.3, -5], 0.012, dark, 3); b.lathe('warm', x, 2.1, -5, [[0.17, 0], [0.13, 0.16], [0.02, 0.2]], 18, [0.75, 0.5, 0.26]); } plant(b, 40.2, -7.6, 1.8, 5); blind(b, 25, 0.3); blind(b, 26, 0.42);
@@ -102,7 +110,7 @@ function upperFloor(b: Batch): void {
 function lowerFloor(b: Batch): void {
   shell(b, false); let s = 40; for (const z of [-5.4, -8.2]) for (const x of [2, 4.4, 6.8, 13.6, 16, 18.4, 31.4, 33.8, 36.2, 38.6]) desk(b, x, z, (s + Math.round(x)) % 3 ? 180 : 0, s++);
   // Lift lobby
-  b.box('iWall', 25.2, 0, -8.4, 7.6, H, 5.6, [0.4, 0.38, 0.36], 'tb'); for (const x of [23.4, 25.2, 27]) { b.box('iMetal', x, 0, -5.56, 1.24, 2.3, 0.05, [0.3, 0.3, 0.31], 'b'); for (const k of [-1, 1]) b.box('iMetal', x + k * 0.27, 0.02, -5.52, 0.53, 2.18, 0.03, [0.62, 0.62, 0.63], ''); b.box('warm', x, 2.42, -5.56, 0.3, 0.1, 0.03, x === 25.2 ? [0.9, 0.5, 0.1] : [0.35, 0.1, 0.05], ''); }
+  b.box('iWall', 25.2, 0, -8.4, 7.6, H, 5.6, [0.4, 0.38, 0.36], 'tb'); for (const x of [23.4, 25.2, 27]) { b.box('iMetal1', x, 0, -5.56, 1.24, 2.3, 0.05, [0.3, 0.3, 0.31], 'b'); for (const k of [-1, 1]) b.box('iMetal2', x + k * 0.27, 0.02, -5.52, 0.53, 2.18, 0.03, [0.62, 0.62, 0.63], ''); b.box('warm', x, 2.42, -5.56, 0.3, 0.1, 0.03, x === 25.2 ? [0.9, 0.5, 0.1] : [0.35, 0.1, 0.05], ''); }
   plant(b, 21, -4.8, 1.9, 8); plant(b, 29.4, -4.8, 1.9, 9); plant(b, 0.8, -1.2, 1.6, 10); plant(b, 40, -1.3, 1.5, 11);
   for (const x of [8.2, 10.6]) { b.box('iFabric', x, 0.14, -2.6, 0.8, 0.3, 0.8, [0.34, 0.17, 0.07], ''); b.box('iFabric', x, 0.4, -2.95, 0.8, 0.4, 0.14, [0.34, 0.17, 0.07], ''); } b.lathe('iWood', 9.4, 0, -2.5, [[0.18, 0], [0.03, 0.02], [0.03, 0.42], [0.38, 0.43], [0.38, 0.46], [0, 0.46]], 24, [0.5, 0.36, 0.22]);
   for (const [i, d] of [[3, 0.4], [8, 0.55], [9, 0.55], [17, 0.3], [23, 0.45]]) blind(b, i, d); b.box('iWall', 10, 0, -9.8, 3, 1.3, 0.5, [0.55, 0.55, 0.53], 'b');
@@ -125,7 +133,9 @@ export async function buildOffice(ctx: MissionContext, kit: Kit06): Promise<Offi
   level.upper.value = level.lower.value = 1;
   const panelU = glowMaterial(2.6), panelL = glowMaterial(2.3), frost = new THREE.MeshStandardMaterial({ color: '#cfd6d6', transparent: true, opacity: 0.35, roughness: 0.6, depthWrite: false, vertexColors: true }); frost.userData.bulletproof = false; frost.userData.noShadow = true;
   const cloth = indoor('#ffffff', { roughness: 0.95 }, 'fabric'); cloth.userData.bulletproof = false; cloth.side = THREE.DoubleSide; const leaf = indoor('#ffffff', { roughness: 0.6 }, 'foliage'); leaf.userData.bulletproof = false; leaf.side = THREE.DoubleSide;
-  const materials: Record<string, THREE.Material> = { ...kit.materials, iWall: indoor('#ffffff', { roughness: 0.85 }, 'plaster'), iFloor: indoor('#ffffff', { roughness: 0.5, macro: 0.25 }, 'fabric'), iWood: indoor('#ffffff', { roughness: 0.45, macro: 0.3 }, 'wood'), iMetal: indoor('#ffffff', { roughness: 0.35, metalness: 0.35 }, 'metal'), iFabric: indoor('#ffffff', { roughness: 0.9 }, 'fabric'), iGlass: indoor('#ffffff', { roughness: 0.05 }, 'glass'), iLeaf: leaf, iBlind: cloth, iFrost: frost, screen: screenMaterial(), warm: glowMaterial(3.2), green: glowMaterial(2), panelU, panelL };
+  const materials: Record<string, THREE.Material> = { ...kit.materials, iWall: indoor('#ffffff', { roughness: 0.85 }, 'plaster'), iFloor: indoor('#ffffff', { roughness: 0.5, macro: 0.25 }, 'fabric'), iWood: indoor('#ffffff', { roughness: 0.45, macro: 0.3 }, 'wood'), iMetal: indoor('#ffffff', { roughness: 0.35, metalness: 0.35 }, 'metal'), iFabric: indoor('#ffffff', { roughness: 0.9 }, 'fabric'), iGlass: indoor('#ffffff', { roughness: 0.05 }, 'glass'), iLeaf: leaf, iBlind: cloth, iFrost: frost, screen: screenMaterial(), warm: glowMaterial(3.2), crown: raised(glowMaterial(1.5), 2), green: glowMaterial(2), panelU, panelL,
+    iWall1: raised(indoor('#ffffff', { roughness: 0.85 }, 'plaster'), 1), iWood1: raised(indoor('#ffffff', { roughness: 0.45, macro: 0.3 }, 'wood'), 1), iMetal1: raised(indoor('#ffffff', { roughness: 0.35, metalness: 0.35 }, 'metal'), 1), iMetal2: raised(indoor('#ffffff', { roughness: 0.35, metalness: 0.35 }, 'metal'), 2),
+    iFabric3: raised(indoor('#ffffff', { roughness: 0.9 }, 'fabric'), 3), iFabric4: raised(indoor('#ffffff', { roughness: 0.9 }, 'fabric'), 4), screen3: raised(screenMaterial(), 1.7) };
   /* exterior */
   const o = new Batch(), T = TOWER, top = T.upper + T.storey * 13, frame: RGB = [0.24, 0.25, 0.27];
   o.with(T.x, 0, T.z, 0, () => {
@@ -135,6 +145,9 @@ export async function buildOffice(ctx: MissionContext, kit: Kit06): Promise<Offi
     o.box('panels', T.w / 2, 0, -T.d / 2, T.w + 2, 6.2, T.d + 2, [0.8, 0.8, 0.8], 'b'); o.box('panels', T.w / 2, top, -T.d / 2, T.w + 0.6, 1.2, T.d + 0.6, [0.5, 0.5, 0.52], ''); o.box('panels', T.w * 0.45, top + 1.2, -T.d / 2, 22, 4.5, 12, [0.5, 0.5, 0.52], 'b');
     for (let i = 0; i <= PANES; i += 1) { const x = i * PANE, major = i % 6 === 0; o.box('iron', x, 6.2, major ? 0.17 : 0.06, major ? 0.16 : 0.055, top - 6.2, major ? 0.34 : 0.12, frame, 'tb'); }
     for (let y = T.lower - T.storey * 9; y < top; y += T.storey) { o.box('panels', T.w / 2, y - 0.9, 0.04, T.w, 0.95, 0.1, [0.42, 0.43, 0.45], ''); o.box('iron', T.w / 2, y - 0.92, 0.16, T.w, 0.06, 0.32, frame, ''); }
+    // Lit crown: the landmark that tells the player which tower to look at
+    for (let i = 0; i < PANES; i++) o.box('crown', (i + 0.5) * PANE, top - 3.1, 0.03, PANE - 0.12, 2.1, 0.03, [1, 0.8, 0.52], '');
+    for (const x of [0, T.w]) o.box('crown', x, T.upper + 8, 0.36, 0.14, top - T.upper - 8, 0.1, [0.5, 0.72, 1], '');
     // Lobby glass and canopy
     for (let i = 0; i < 9; i++) o.box('dots', 3.6 + i * 4.85, 0.6, 1.02, 4.2, 4.4, 0.02, [0.62, 0.5, 0.34], ''); o.box('iron', T.w / 2, 5.1, 2.6, 26, 0.24, 4, frame, '');
   });
@@ -149,23 +162,39 @@ export async function buildOffice(ctx: MissionContext, kit: Kit06): Promise<Offi
   for (const y of [T.upper, T.lower]) {
     const h = H + 0.02, geo = new THREE.BoxGeometry(PANE - 0.05, h, 0.024), panes = new THREE.InstancedMesh(geo, glass, PANES), mt = new THREE.Matrix4(); panes.name = 'pane'; for (let i = 0; i < PANES; i++) panes.setMatrixAt(i, mt.makeTranslation(T.x + (i + 0.5) * PANE, y + h / 2, T.z - 0.03));
     panes.userData.surface = 'glass'; panes.userData.breakable = true; panes.castShadow = false; panes.renderOrder = 8; panes.computeBoundingSphere();
-    panes.userData.onBreak = (point: THREE.Vector3) => { const i = Math.floor((point.x - T.x) / PANE); if (i < 0 || i >= PANES) return; count++; panes.setMatrixAt(i, mt.makeTranslation(T.x, -500, T.z)); panes.instanceMatrix.needsUpdate = true; shatter(ctx, T.x + (i + 0.5) * PANE, y + 0.02, T.z - 0.03, PANE - 0.05, h, point, glass); };
+    panes.userData.onBreak = (point: THREE.Vector3) => { const i = Math.floor((point.x - T.x) / PANE); if (i < 0 || i >= PANES) return; count++; panes.setMatrixAt(i, mt.makeTranslation(T.x, -500, T.z)); panes.instanceMatrix.needsUpdate = true; shatter(ctx, T.x + (i + 0.5) * PANE, y + 0.02, T.z - 0.03, PANE - 0.05, h, point); };
     ctx.addStatic(panes, { shadow: false });
   }
-  /* light that reaches the people */
-  const lamps: { l: THREE.PointLight; upper: boolean; power: number }[] = []; const add = (x: number, y: number, z: number, power: number, upper: boolean, range = 13): void => { const l = new THREE.PointLight('#ffe9cc', power, range, 1.6); l.position.set(T.x + x, y, T.z + z); ctx.scene.add(l); lamps.push({ l, upper, power }); };
-  add(5.2, T.upper + 2.9, -1.2, 15, true); add(15.5, T.upper + 2.9, -1.4, 14, true); add(24.5, T.upper + 2.9, -1.4, 14, true); add(35, T.upper + 2.9, -1.6, 17, true); add(9, T.lower + 2.9, -1.6, 13, false, 15); add(26, T.lower + 2.9, -2, 16, false, 14); add(39.5, T.lower + 3, -2, 14, false, 13);
-  return { broken: () => count, setLights(u, l) { level.upper.value = u; level.lower.value = l; panelU.color.setScalar(0.05 + 2.55 * u); panelL.color.setScalar(0.05 + 2.25 * l); for (const q of lamps) q.l.intensity = q.power * (0.05 + 0.95 * (q.upper ? u : l)); } };
+  /* Light that reaches the people. Every lamp costs time on every pixel of the city, so there are only four:
+     when the upper floor goes dark, two of its lamps move down to light the way to the lifts. */
+  const lamps: { l: THREE.PointLight; upper: boolean; power: number; below?: number }[] = [];
+  const add = (x: number, y: number, z: number, power: number, upper: boolean, range: number, below?: number): void => { const l = new THREE.PointLight('#ffe9cc', power, range, 1.6); l.position.set(T.x + x, y, T.z + z); ctx.scene.add(l); lamps.push({ l, upper, power, below }); };
+  add(5.6, T.upper + 2.9, -1.3, 17, true, 14, 10); add(19.8, T.upper + 2.9, -1.4, 21, true, 17); add(34.4, T.upper + 2.9, -1.6, 18, true, 15, 39.5); add(25.6, T.lower + 2.9, -2, 17, false, 16);
+  const home = lamps.map((q) => q.l.position.clone());
+  return {
+    broken: () => count,
+    setLights(u, l) {
+      level.upper.value = u; level.lower.value = l; panelU.color.setScalar(0.05 + 2.55 * u); panelL.color.setScalar(0.05 + 2.25 * l);
+      lamps.forEach((q, i) => {
+        const moved = q.below !== undefined && u <= 0.1;
+        q.l.position.copy(home[i]); if (moved) q.l.position.set(T.x + q.below!, T.lower + 2.9, T.z - 2);
+        q.l.intensity = q.power * (0.05 + 0.95 * (q.upper && !moved ? u : l));
+      });
+    },
+  };
 }
 
 /** Triangular shards fall out of the frame, a ragged rim stays */
-function shatter(ctx: MissionContext, x: number, y: number, z: number, w: number, h: number, hit: THREE.Vector3, material: THREE.Material): void {
+function shatter(ctx: MissionContext, x: number, y: number, z: number, w: number, h: number, hit: THREE.Vector3): void {
   const r = rng(Math.round(hit.x * 100 + hit.y * 37)), cx = hit.x - x, cy = hit.y - y, rays = 15, rings = [0.0, 0.16, 0.42, 0.85, 1.7, 9], pos: number[] = [], seeds: number[] = [], centre: number[] = [], clampP = (px: number, py: number): [number, number] => [Math.max(-w / 2, Math.min(w / 2, px)), Math.max(0, Math.min(h, py))];
   const jitter = Array.from({ length: rays + 1 }, () => r() * 0.3); jitter[rays] = jitter[0];
   const at = (i: number, k: number): [number, number] => { const a = ((i + jitter[i]) / rays) * 6.283, d = rings[k] * (0.8 + 0.4 * jitter[(i * 3 + k) % rays]); return clampP(cx + Math.cos(a) * d, cy + Math.sin(a) * d); };
   const tri = (a: [number, number], b: [number, number], c: [number, number]): void => { const area = Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])); if (area < 1e-4) return; const mx = (a[0] + b[0] + c[0]) / 3, my = (a[1] + b[1] + c[1]) / 3, edge = Math.min(w / 2 - Math.abs(mx), my, h - my), s = edge < 0.09 && r() < 0.75 ? -1 : r(); for (const q of [a, b, c]) { pos.push(q[0], q[1], 0); seeds.push(s); centre.push(mx, my, 0); } };
   for (let i = 0; i < rays; i++) for (let k = 0; k + 1 < rings.length; k++) { const a = at(i, k), b = at(i, k + 1), c = at(i + 1 > rays ? 0 : i + 1, k + 1), d = at(i + 1, k); tri(a, b, c); if (k > 0) tri(a, c, d); }
-  const g = new THREE.BufferGeometry(), P = new THREE.BufferAttribute(new Float32Array(pos), 3), base = Float32Array.from(pos), mat = (material as THREE.MeshPhysicalMaterial).clone(); mat.side = THREE.DoubleSide; mat.opacity = 0.34; g.setAttribute('position', P); g.computeVertexNormals();
+  const g = new THREE.BufferGeometry(), P = new THREE.BufferAttribute(new Float32Array(pos), 3), base = Float32Array.from(pos), tone = new Float32Array(seeds.length * 4);
+  // Every splinter catches the room light at its own angle: most are faint, some flash white. The edges of the cracks stay bright.
+  for (let i = 0; i < seeds.length; i += 3) { const k = Math.abs(Math.sin(i * 12.9898 + 4.1) * 43758.5453) % 1, near = Math.hypot(centre[i * 3] - cx, centre[i * 3 + 1] - cy), l = 0.35 + 0.65 * k * k, al = near < 0.5 ? 0.62 + 0.3 * k : 0.16 + 0.5 * k * k; for (let v = 0; v < 3; v++) { const f = v === 0 ? 1 : 0.62; tone.set([0.86 * l * f, 0.95 * l * f, l * f, al * (v === 0 ? 1 : 0.55)], (i + v) * 4); } }
+  const mat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide }); g.setAttribute('position', P); g.setAttribute('color', new THREE.BufferAttribute(tone, 4));
   const mesh = new THREE.Mesh(g, mat); mesh.position.set(x, y, z); mesh.frustumCulled = false; mesh.renderOrder = 9; mesh.userData.noCollide = true; ctx.scene.add(mesh); let t = 0;
   ticker(mesh, (dt) => { if (t > 6) return; t += dt; for (let i = 0; i < seeds.length; i++) { const s = seeds[i]; if (s < 0) continue; const j = i * 3, mx = centre[j], my = centre[j + 1], near = Math.hypot(mx - cx, my - cy), q = Math.max(0, t - near * 0.12 - s * 0.35), a = q * (3 + s * 6) * (s > 0.5 ? 1 : -1), dx = base[j] - mx, dy = base[j + 1] - my, out = near < 0.5 ? -1.4 : 0.35 * (s - 0.3); P.setXYZ(i, mx + dx * Math.cos(a) + q * (s - 0.5) * 0.5, my + dy - 4.9 * q * q, dx * Math.sin(a) + out * q); } P.needsUpdate = true; }, () => { g.dispose(); mat.dispose(); });
 }
