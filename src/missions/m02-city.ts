@@ -106,7 +106,7 @@ const hill = (x: number, z: number): number => {
 };
 
 export function buildCity(ctx: MissionContext, m: CityMaterials): { lamps: [number, number][] } {
-  const cells = new Cells(180), pools: Parameters<typeof lightPools>[0] = [];
+  const cells = new Cells(52), pools: Parameters<typeof lightPools>[0] = [];
   /* streets */
   const ground = cells.at(5, -5, 'ground');
   ground.quad('cobble', [-420, 0, 260], [420, 0, 260], [420, 0, -760], [-420, 0, -760], [0.5, 0.48, 0.46]);

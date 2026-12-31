@@ -1,5 +1,6 @@
 /** Geometry batching, materials and window shading shared by the city missions (m02, m06). */
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { loadMaterial, loadModel, paint, patchSurface, register, rng, type MaterialOptions, type ModelAsset, type ModelKey, type TextureKey } from '../world';
 import { MODEL_INFO, TEXTURE_INFO } from '../world/manifest';
 import type { MissionContext, SurfaceKind } from '../core/types';
@@ -15,7 +16,7 @@ interface Instances { m: number[]; c: number[]; w: number[] }
 
 /** Collects geometry in local metres under a transform stack and turns it into one mesh per material. */
 export class Batch {
-  readonly buffers = new Map<string, Buffer>();
+  constructor(readonly buffers = new Map<string, Buffer>()) {}
   readonly instances = new Map<string, Instances>();
   private readonly stack: THREE.Matrix4[] = [];
   m = new THREE.Matrix4();
@@ -183,7 +184,7 @@ export class Batch {
   }
 }
 
-export interface Template { geometry: THREE.BufferGeometry; material: THREE.Material; extra?: boolean; tinted?: boolean; shadow?: boolean; collide?: boolean; surface?: SurfaceKind }
+export interface Template { geometry: THREE.BufferGeometry; distant?: THREE.BufferGeometry; material: THREE.Material; extra?: boolean; tinted?: boolean; shadow?: boolean; collide?: boolean; surface?: SurfaceKind }
 
 /** Texture set with a fallback while an asset is not available. */
 export function texture(keys: string[], options: MaterialOptions & { surface?: SurfaceKind } = {}): Promise<THREE.MeshStandardMaterial> {
@@ -289,22 +290,38 @@ function template(fn: (b: Batch) => void): THREE.BufferGeometry {
 const sash = (b: Batch, bars: number, c: RGB): void => {
   b.box('t', -0.46, 0, 0.045, 0.08, 1, 0.05, c, 'nb'); b.box('t', 0.46, 0, 0.045, 0.08, 1, 0.05, c, 'nb'); b.box('t', 0, 0.955, 0.045, 0.9, 0.045, 0.05, c, 'n'); b.box('t', 0, 0, 0.045, 0.9, 0.05, 0.05, c, 'n');
   b.box('t', 0, 0, 0.045, 0.07, 1, 0.06, c, 'nb');
-  for (let i = 1; i <= bars; i++) b.box('t', 0, (i / (bars + 1)) * 0.98, 0.045, 0.9, i === bars ? 0.04 : 0.018, 0.045, c, 'n');
+  for (let i = 1; i <= bars; i++) b.box('t', 0, (i / (bars + 1)) * 0.98, 0.045, 0.9, i === bars ? 0.04 : 0.018, 0.045, c, 'newb');
 };
 export function windowTemplates(trim: THREE.Material, glass: THREE.Material): Record<string, Template> {
   const S: RGB = [1, 1, 1], F: RGB = [0.92, 0.9, 0.86], pane = new THREE.PlaneGeometry(0.94, 1).translate(0, 0.5, 0.022);
   const surround = (b: Batch, w: number, d: number): void => { b.box('t', -0.5 - w / 2, -0.02, d / 2, w, 1.06, d, S, 'nb'); b.box('t', 0.5 + w / 2, -0.02, d / 2, w, 1.06, d, S, 'nb'); b.box('t', 0, 1, d / 2, 1 + w * 2, 0.075, d, S, 'n'); };
   const sill = (b: Batch, w: number): void => { b.box('t', 0, -0.06, 0.1, w, 0.055, 0.2, S, 'n'); };
-  const t = (fn: (b: Batch) => void): Template => ({ geometry: template(fn), material: trim, tinted: true, shadow: true });
+  const t = (fn: (b: Batch) => void): Template => {
+    const geometry = template(fn), distant = geometry.clone(), indices = geometry.index!;
+    // Keep the front profile of every moulding and the tops of deep sills.
+    // The shallow reveals become subpixel before the window itself does.
+    const faces: number[] = [];
+    for (let i = 0; i < indices.count; i += 3) {
+      const a = indices.getX(i), b = indices.getX(i + 1), c = indices.getX(i + 2);
+      const { normal, position } = geometry.attributes;
+      if (normal.getZ(a) > 0 || (normal.getY(a) > 0 && Math.max(position.getZ(a), position.getZ(b), position.getZ(c)) > 0.1)) faces.push(a, b, c);
+    }
+    distant.setIndex(faces);
+    return { geometry, distant, material: trim, tinted: true };
+  };
   return {
     glass: { geometry: pane, material: glass, extra: true, surface: 'glass' },
     classic: t((b) => { sash(b, 2, F); surround(b, 0.14, 0.09); sill(b, 1.36); b.box('t', 0, 1.07, 0.09, 1.34, 0.05, 0.18, S, 'n'); b.box('t', 0, 1.12, 0.14, 1.46, 0.035, 0.28, S, 'n'); }),
     pediment: t((b) => { sash(b, 2, F); surround(b, 0.15, 0.1); sill(b, 1.4); b.box('t', 0, 1.075, 0.12, 1.5, 0.04, 0.24, S, 'n');
       b.quad('t', [-0.75, 1.115, 0.22], [0.75, 1.115, 0.22], [0, 1.27, 0.22], [0, 1.27, 0.22], S); b.quad('t', [0.76, 1.115, 0.26], [0.76, 1.115, 0], [0, 1.29, 0], [0, 1.29, 0.26], S); b.quad('t', [-0.76, 1.115, 0], [-0.76, 1.115, 0.26], [0, 1.29, 0.26], [0, 1.29, 0], S); }),
     simple: t((b) => { sash(b, 2, F); surround(b, 0.08, 0.05); sill(b, 1.24); }),
-    shutter: t((b) => { sash(b, 2, F); sill(b, 1.2); const g: RGB = [0.16, 0.24, 0.19]; for (const s of [-1, 1]) { b.box('t', s * 0.79, 0, 0.04, 0.5, 1, 0.05, g, 'n'); for (let i = 0; i < 12; i++) b.box('t', s * 0.79, 0.04 + i * 0.078, 0.07, 0.42, 0.045, 0.03, [0.21, 0.31, 0.24], 'n'); } }),
+    shutter: t((b) => { sash(b, 2, F); sill(b, 1.2); const g: RGB = [0.16, 0.24, 0.19]; for (const s of [-1, 1]) { b.box('t', s * 0.79, 0, 0.04, 0.5, 1, 0.05, g, 'n'); for (let i = 0; i < 12; i++) b.box('t', s * 0.79, 0.04 + i * 0.078, 0.07, 0.42, 0.045, 0.03, [0.21, 0.31, 0.24], 'newb'); } }),
+    // Medium distance: only the faces that point outwards
+    plain: t((b) => { sash(b, 1, F); for (const x of [-0.56, 0.56]) b.box('t', x, 0, 0.045, 0.12, 1, 0.09, S, 'newb'); b.box('t', 0, 1, 0.07, 1.34, 0.1, 0.14, S, 'new'); b.box('t', 0, -0.06, 0.1, 1.3, 0.055, 0.2, S, 'newb'); }),
+    plainShutter: t((b) => { sash(b, 1, F); b.box('t', 0, -0.06, 0.1, 1.2, 0.055, 0.2, S, 'newb'); for (const s of [-1, 1]) b.box('t', s * 0.79, 0, 0.04, 0.5, 1, 0.05, [0.17, 0.26, 0.2], 'newb'); }),
     baluster: { geometry: template((b) => b.lathe('t', 0, 0, 0, [[0.085, 0], [0.085, 0.07], [0.05, 0.1], [0.09, 0.28], [0.085, 0.4], [0.04, 0.68], [0.045, 0.8], [0.08, 0.88], [0.08, 1]], 9, S)), material: trim, tinted: true, shadow: true },
-    pot: { geometry: template((b) => b.lathe('t', 0, 0, 0, [[0.14, 0], [0.12, 0.1], [0.11, 0.5], [0.15, 0.55], [0.15, 0.62], [0.08, 0.62]], 8, [0.75, 0.4, 0.26])), material: trim, tinted: true, shadow: true },
+    pot: { distant: template((b) => b.lathe('t', 0, 0, 0, [[0.12, 0], [0.14, 0.62], [0.08, 0.62]], 5, [0.75, 0.4, 0.26])),
+      geometry: template((b) => b.lathe('t', 0, 0, 0, [[0.14, 0], [0.12, 0.1], [0.11, 0.5], [0.15, 0.55], [0.15, 0.62], [0.08, 0.62]], 8, [0.75, 0.4, 0.26])), material: trim, tinted: true, shadow: false },
   };
 }
 
@@ -356,12 +373,12 @@ export function house(b: Batch, o: HouseOptions): void {
             b.put('glass', x, 0.55, z + 0.06, sw, 2.7, 1, WHITE, [seed, on2, sw, 2.7]);
             if (detail > 0) { b.box('wood', x, 3.25, z + 0.13, sw + 0.3, 0.55, 0.16, [[0.35, 0.12, 0.1], [0.12, 0.2, 0.16], [0.14, 0.16, 0.24], [0.4, 0.3, 0.16]][seed % 4] as RGB, 'n'); for (const s of [-1, 1]) b.box('wood', x + s * (sw / 2 + 0.06), 0.1, z + 0.1, 0.14, 3.2, 0.12, [0.5, 0.42, 0.35], 'n'); }
             if (detail > 1 && seed % 3 === 0) b.quad('fabric', [x - sw / 2 - 0.1, 2.75, z + 1.5], [x + sw / 2 + 0.1, 2.75, z + 1.5], [x + sw / 2 + 0.1, 3.3, z + 0.2], [x - sw / 2 - 0.1, 3.3, z + 0.2], [[0.6, 0.16, 0.12], [0.75, 0.7, 0.6], [0.16, 0.28, 0.22]][seed % 9 % 3] as RGB);
-          } else { b.put('glass', x, 1.3, z + 0.05, winW, 2, 1, WHITE, [seed, on, winW, 2]); if (detail > 0) b.put('simple', x, 1.3, z + 0.05, winW, 2, 1, trim); }
+          } else { b.put('glass', x, 1.3, z + 0.05, winW, 2, 1, WHITE, [seed, on, winW, 2]); if (detail > 0) b.put(detail === 1 ? 'plain' : 'simple', x, 1.3, z + 0.05, winW, 2, 1, trim); }
           continue;
         }
         const top = f === o.floors - 1, h = top ? winH * 0.86 : f === 1 ? winH * 1.08 : winH, y = 4.3 + (f - 1) * fh + 0.85;
         b.put('glass', x, y, z, winW, h, 1, WHITE, [seed, on, winW, h]);
-        if (detail > 0) b.put(top && kind === 'pediment' ? 'classic' : kind, x, y, z, winW, h, 1, trim);
+        if (detail > 0) b.put(detail === 1 ? (kind === 'shutter' ? 'plainShutter' : 'plain') : top && kind === 'pediment' ? 'classic' : kind, x, y, z, winW, h, 1, trim);
         if (detail > 1 && front && f === 1 && (i + Math.floor(o.seed)) % 3 === 0) balcony(b, x, y - 0.12, z, winW + 1.1, trim);
       }
     });
@@ -469,18 +486,141 @@ export function stringLights(b: Batch, a: V3, c: V3, sag: number, spacing = 0.62
 /* ------------------------------------------------------------------ */
 /* Finishing                                                            */
 /* ------------------------------------------------------------------ */
-/** Splits the city into cells so that a scoped view only draws what it sees. */
+/** Window glass, trim and pots never collide or cast shadows. Pack visible
+ * cells into one draw per template, reusing the GPU buffers until the set
+ * changes. Cells and instance matrices are already in world space. */
+function cityInstances(name: string, cells: Instances[], template: Template, camera: THREE.Camera, distant = false): THREE.InstancedMesh {
+  const count = cells.reduce((n, c) => n + c.m.length / 16, 0);
+  const geometry = template.extra ? template.geometry.clone() : template.geometry;
+  const mesh = new THREE.InstancedMesh(distant ? template.distant! : geometry, template.material, count);
+  mesh.name = name;
+  mesh.receiveShadow = true;
+  mesh.userData.noCollide = true;
+  const color = template.tinted ? new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3) : null;
+  const win = template.extra ? new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4) : null;
+  mesh.instanceColor = color;
+  if (win) geometry.setAttribute('aWin', win);
+  geometry.computeBoundingBox();
+  const matrix = new THREE.Matrix4(), box = new THREE.Box3();
+  const ranges = cells.map(({ m, c, w }) => {
+    const bounds = new THREE.Box3();
+    for (let i = 0; i < m.length; i += 16) bounds.union(box.copy(geometry.boundingBox!).applyMatrix4(matrix.fromArray(m, i)));
+    return { bounds, visible: false, matrices: new Float32Array(m), colors: color && new Float32Array(c), windows: win && new Float32Array(w) };
+  });
+  mesh.boundingBox = new THREE.Box3();
+  for (const range of ranges) mesh.boundingBox.union(range.bounds);
+  mesh.boundingSphere = mesh.boundingBox.getBoundingSphere(new THREE.Sphere());
+  const attributes = [mesh.instanceMatrix, color, win].filter((a) => a !== null);
+  for (const attr of attributes) attr.setUsage(THREE.DynamicDrawUsage);
+  mesh.count = 0;
+  mesh.intersectsFrustum = (frustum) => {
+    let n = 0, changedAt = -1;
+    // At 1440p a 10 cm reveal is one pixel wide at this distance.
+    const threshold = 72 * camera.projectionMatrix.elements[5];
+    for (const r of ranges) {
+      const visible = frustum.intersectsBox(r.bounds) &&
+        (!template.distant || (r.bounds.distanceToPoint(camera.position) > threshold) === distant);
+      if (r.visible !== visible && changedAt < 0) changedAt = n;
+      r.visible = visible;
+      if (!visible) continue;
+      if (changedAt >= 0) {
+        mesh.instanceMatrix.array.set(r.matrices, n * 16);
+        if (color && r.colors) color.array.set(r.colors, n * 3);
+        if (win && r.windows) win.array.set(r.windows, n * 4);
+      }
+      n += r.matrices.length / 16;
+    }
+    mesh.count = n;
+    if (changedAt >= 0 && n > changedAt) for (const attr of attributes) {
+      attr.addUpdateRange(changedAt * attr.itemSize, (n - changedAt) * attr.itemSize);
+      attr.needsUpdate = true;
+    }
+    return n > 0;
+  };
+  return mesh;
+}
+
+const shadowMaterial = new THREE.MeshBasicMaterial();
+
+/** Opaque city surfaces without cutouts all use the same depth shader.
+ * Keep two-sided roofs separate so their shadow winding stays intact. */
+function batchShadows(group: THREE.Group): void {
+  const sources = (group.children as THREE.Mesh<THREE.BufferGeometry, THREE.Material>[]).filter(({ castShadow, material: m }) =>
+    castShadow && m.side === THREE.FrontSide && m.shadowSide === null && !m.transparent && !m.alphaTest);
+  if (sources.length < 3) return;
+  const geometry = mergeGeometries(sources.map((mesh) => {
+    mesh.castShadow = false;
+    return new THREE.BufferGeometry().setAttribute('position', mesh.geometry.attributes.position).setIndex(mesh.geometry.index);
+  }));
+  const caster = new THREE.Mesh(geometry, shadowMaterial);
+  caster.name = 'city-shadow';
+  caster.castShadow = true;
+  caster.userData.noCollide = true;
+  // Same shadow-only draw convention as the vehicle kit.
+  const hide = () => geometry.setDrawRange(1e9, 0);
+  hide();
+  caster.onBeforeShadow = () => geometry.setDrawRange(0, Infinity);
+  caster.onAfterShadow = hide;
+  group.add(caster);
+}
+
+/** Both hides look down -Z from the origin. Merge masonry in broad strips
+ * around the sight line, but cull the much denser windows in small cells.
+ * Every vertex is already in world space, so no draw-time transforms are needed. */
 export class Cells {
-  readonly map = new Map<string, Batch>();
-  constructor(readonly size = 170) {}
+  private readonly strips = new Map<string, Batch>();
+  private readonly cells = new Map<string, Batch>();
+  constructor(readonly size: number) {}
   at(x: number, z: number, layer = ''): Batch {
-    const key = `${Math.floor(x / this.size)},${Math.floor(z / this.size)},${layer}`;
-    let b = this.map.get(key);
-    if (!b) this.map.set(key, (b = new Batch()));
+    const column = THREE.MathUtils.clamp(Math.round(x / (3 * this.size)), -1, 1);
+    const strip = layer || (z > -35 ? 'rear' : String(column));
+    let masonry = this.strips.get(strip);
+    if (!masonry) this.strips.set(strip, (masonry = new Batch()));
+    const key = `${Math.floor(x / this.size)},${Math.floor(z / this.size)},${strip}`;
+    let b = this.cells.get(key);
+    if (!b) this.cells.set(key, (b = new Batch(masonry.buffers)));
     return b;
   }
   finish(ctx: MissionContext, materials: Record<string, THREE.Material>, templates: Record<string, Template>): void {
-    for (const b of this.map.values()) ctx.addStatic(b.build(materials, templates));
+    const root = new THREE.Group(), instances = new Map<string, Instances[]>();
+    for (const b of this.cells.values()) {
+      for (const [name, data] of b.instances) {
+        if (!instances.has(name)) instances.set(name, []);
+        instances.get(name)!.push(data);
+      }
+    }
+    for (const [strip, b] of this.strips) {
+      const group = b.build(materials, templates);
+      batchShadows(group);
+      for (const child of group.children) {
+        const mesh = child as THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
+        // A sphere around a long street reaches behind the camera and into
+        // neighbouring streets. The static world-space box is much tighter.
+        mesh.geometry.computeBoundingBox();
+        const bounds = mesh.geometry.boundingBox!;
+        mesh.intersectsFrustum = (frustum) => frustum.intersectsBox(bounds);
+        if (!mesh.material.transparent) {
+          if (strip === 'tower' || strip === 'site') mesh.renderOrder = -2;
+          else if (mesh.name === 'tiles' || mesh.name === 'slate') mesh.renderOrder = -1;
+          else if (strip === 'ground' || strip === 'land') mesh.renderOrder = 2;
+        }
+      }
+      root.add(group);
+    }
+    for (const [name, cells] of instances) {
+      const t = templates[name];
+      if (t.shadow || t.collide) {
+        for (const data of cells) {
+          const b = new Batch();
+          b.instances.set(name, data);
+          root.add(b.build(materials, templates));
+        }
+        continue;
+      }
+      root.add(cityInstances(name, cells, t, ctx.camera));
+      if (t.distant) root.add(cityInstances(name, cells, t, ctx.camera, true));
+    }
+    ctx.addStatic(root);
   }
 }
 

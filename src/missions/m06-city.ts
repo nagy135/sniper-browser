@@ -51,9 +51,11 @@ function facadeMaterial(o: FacadeOptions): THREE.MeshStandardMaterial {
 export interface Kit06 { materials: Record<string, THREE.Material>; templates: Record<string, Template> }
 export async function materials06(): Promise<Kit06> {
   const glow = streetGlow(0.3, 0, 5, [1, 0.66, 0.38]), wet = { lightCode: glow, key: 'gw' };
+  // The work lamp behind the player, without a real light
+  const lamp = { lightCode: `{ vec3 lv=vec3(4.9,${(SLAB + 2).toFixed(1)},4.8)-kPos; float ld=dot(lv,lv); reflectedLight.indirectDiffuse+=diffuseColor.rgb*vec3(1.0,0.66,0.34)*5.2*(0.25+0.75*saturate(dot(normalize(lv),kN)))/(1.5+ld); }`, key: 'lamp' };
   const [concrete, panels, floor, asphalt, paving, roofing, wall, stone, block, brick, planks] = await Promise.all([
-    texture(['concrete'], { macro: 0.4, streaks: 0.35, tint: '#c6d2f0' }), texture(['concrete_panels'], { macro: 0.35, tint: '#9dbbe4', streaks: 0.4, ...wet }), texture(['concrete_floor'], { macro: 0.5 }), texture(['asphalt', 'concrete_floor'], { macro: 0.4, lightCode: streetGlow(0.4, 0, 3, [1, 0.62, 0.32]), key: 'ga' }),
-    texture(['concrete_pavers', 'concrete_floor'], { macro: 0.4, ...wet }), texture(['roof_gravel', 'bitumen'], { macro: 0.5 }), texture(['plaster_grey'], { macro: 0.4, streaks: 0.5, ...wet }), texture(['sandstone'], { macro: 0.3, ...wet }), texture(['plaster_white'], { macro: 0.25 }), texture(['brick_factory', 'brick_red'], { macro: 0.4, ...wet }), texture(['wood_planks'], { macro: 0.4 }),
+    texture(['concrete'], { macro: 0.4, streaks: 0.35, tint: '#c6d2f0', ...lamp }), texture(['concrete_panels'], { macro: 0.35, tint: '#9dbbe4', streaks: 0.4, ...wet }), texture(['concrete_floor'], { macro: 0.5, ...lamp }), texture(['asphalt', 'concrete_floor'], { macro: 0.4, lightCode: streetGlow(0.4, 0, 3, [1, 0.62, 0.32]), key: 'ga' }),
+    texture(['concrete_pavers', 'concrete_floor'], { macro: 0.4, ...wet }), texture(['roof_gravel', 'bitumen'], { macro: 0.5 }), texture(['plaster_grey'], { macro: 0.4, streaks: 0.5, ...wet }), texture(['sandstone'], { macro: 0.3, ...wet }), texture(['plaster_white'], { macro: 0.25, ...lamp }), texture(['brick_factory', 'brick_red'], { macro: 0.4, ...wet }), texture(['wood_planks'], { macro: 0.4, ...lamp }),
   ]);
   const vertex = (m: THREE.MeshStandardMaterial, surface: string): THREE.MeshStandardMaterial => { m.vertexColors = true; m.userData.surface = surface; return m; };
   const plastic = vertex(new THREE.MeshPhysicalMaterial({ color: '#cfd8dc', roughness: 0.32, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false }), 'fabric'); plastic.userData.bulletproof = false; plastic.userData.noShadow = true;
@@ -95,7 +97,7 @@ export function officeTower(b: Batch, o: TowerOptions): void {
 }
 
 export async function buildCity06(ctx: MissionContext, m: Kit06): Promise<void> {
-  const cells = new Cells(260), pools: Parameters<typeof lightPools>[0] = [], r = rng(17), amber: RGB = [0.62, 0.32, 0.12];
+  const cells = new Cells(100), pools: Parameters<typeof lightPools>[0] = [], r = rng(17), amber: RGB = [0.62, 0.32, 0.12];
   const g = cells.at(5, 5, 'ground');
   g.quad('asphalt', [-900, 0, 220], [900, 0, 220], [900, 0, RIVER.z0], [-900, 0, RIVER.z0], [0.75, 0.75, 0.78]); g.quad('asphalt', [-900, 0, RIVER.z1], [900, 0, RIVER.z1], [900, 0, -1900], [-900, 0, -1900], [0.75, 0.75, 0.78]);
   // Quays: wall, promenade, parapet, trees, lamps
@@ -172,7 +174,7 @@ function site(b: Batch): void {
   for (let i = 0; i < 9; i++) b.box('planks', 6.6 + (i % 3) * 0.22, y + Math.floor(i / 3) * 0.055, 2.4, 0.2, 0.05, 3.8, mul([1, 0.85, 0.68], 0.8 + r() * 0.4), '');
   b.lathe('iron', 2.3, y, -0.6, [[0.13, 0], [0.16, 0.3], [0.165, 0.31], [0.15, 0.3], [0.12, 0.02], [0, 0.02]], 16, [0.08, 0.08, 0.085]); b.box('fabric', 0.7, y, -1.35, 1.6, 0.012, 1.9, [0.1, 0.11, 0.09], 'b');
   // Site lamp behind the player
-  b.bar('steel', [5.4, y, 5], [5.4, y + 2, 5], 0.05, [0.5, 0.4, 0.1], 6); b.box('iron', 5.4, y + 2, 5, 0.34, 0.24, 0.12, [0.6, 0.42, 0.05], ''); b.box('lampglass', 5.4, y + 2.03, 4.93, 0.28, 0.17, 0.02, [0.35, 0.3, 0.22], '');
+  b.bar('steel', [5.4, y, 5], [5.4, y + 2, 5], 0.05, [0.5, 0.4, 0.1], 6); b.box('iron', 5.4, y + 2, 5, 0.34, 0.24, 0.12, [0.6, 0.42, 0.05], ''); b.box('lampglass', 5.4, y + 2.03, 4.93, 0.28, 0.17, 0.02, [1.1, 0.8, 0.45], '');
 }
 
 async function clutter(ctx: MissionContext, m: Kit06): Promise<void> {

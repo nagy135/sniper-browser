@@ -14,15 +14,35 @@ export async function traffic(ctx: MissionContext, lanes: Lane[], parked: { x: n
     ...lanes.flatMap((lane) => Array.from({ length: lane.cars }, async (_, i) => {
       const seed = lane.seed + i, car = await createVehicle({ kind: KIND[seed % 5], color: PAINT[seed % 6], dirt: 0.15, headlights: true, taillights: true, seed });
       const length = Math.hypot(lane.to[0] - lane.from[0], lane.to[1] - lane.from[1]);
-      const pool = lightPools([{ x: 0, y: 0.14, z: car.size.z / 2 + 5, r: 6.5, color: [0.7, 0.62, 0.5] }]);
-      car.object.add(pool); car.object.rotation.y = Math.atan2(lane.to[0] - lane.from[0], lane.to[1] - lane.from[1]);
+      car.object.rotation.y = Math.atan2(lane.to[0] - lane.from[0], lane.to[1] - lane.from[1]);
       ctx.addDynamic(car.object, { collide: false, shadow: false });
       moving.push({ car, lane, length, v: lane.speed * (0.92 + ((seed * 37) % 17) / 100), t: ((i + 0.3 + ((seed * 13) % 10) / 25) / lane.cars) * length });
     })),
     ...parked.map(async (p, i) => { const car = await createVehicle({ kind: KIND[(i * 3) % 5], color: PAINT[(i * 5 + 1) % 6], dirt: 0.2, headlights: false, taillights: false, seed: i + 50 }); car.object.position.set(p.x, y, p.z); car.object.rotation.y = (p.yaw * Math.PI) / 180; ctx.addStatic(car.object, { collide: false }); }),
   ]);
-  const anchor = new THREE.Object3D(); ctx.scene.add(anchor);
-  ticker(anchor, (dt) => {
-    for (const m of moving) { m.t += m.v * dt; if (m.t > m.length) m.t -= m.length; const k = m.t / m.length; m.car.object.position.set(m.lane.from[0] + (m.lane.to[0] - m.lane.from[0]) * k, m.lane.y, m.lane.from[1] + (m.lane.to[1] - m.lane.from[1]) * k); m.car.drive(m.v * dt); }
+  if (!moving.length) return;
+  // All headlights use the same additive ground decal. Keep their local
+  // transforms and update a single instanced mesh alongside the cars.
+  const pools = lightPools(moving.map(({ car }) => ({ x: 0, y: 0.14, z: car.size.z / 2 + 5, r: 6.5, color: [0.7, 0.62, 0.5] })));
+  const offsets = moving.map((_, i) => {
+    const local = new THREE.Matrix4();
+    pools.getMatrixAt(i, local);
+    return local;
+  });
+  const matrix = new THREE.Matrix4();
+  pools.frustumCulled = false;
+  pools.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  ctx.addDynamic(pools, { collide: false, shadow: false });
+  ticker(pools, (dt) => {
+    for (let i = 0; i < moving.length; i++) {
+      const m = moving[i], { car, lane } = m;
+      m.t = (m.t + m.v * dt) % m.length;
+      const k = m.t / m.length;
+      car.object.position.set(lane.from[0] + (lane.to[0] - lane.from[0]) * k, lane.y, lane.from[1] + (lane.to[1] - lane.from[1]) * k);
+      car.drive(m.v * dt);
+      car.object.updateMatrix();
+      pools.setMatrixAt(i, matrix.multiplyMatrices(car.object.matrix, offsets[i]));
+    }
+    pools.instanceMatrix.needsUpdate = true;
   });
 }
