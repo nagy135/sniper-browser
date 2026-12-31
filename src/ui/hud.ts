@@ -152,7 +152,7 @@ export class Hud {
     if (r.phase !== this.lastPhase) {
       this.lastPhase = r.phase;
       this.root.dataset.phase = r.phase;
-      pick(this.root, '.phase').textContent = r.phase === 'reload' ? 'Reloading' : r.phase === 'empty' ? 'Empty' : '';
+      pick(this.root, '.phase').textContent = r.phase === 'reload' ? 'Reloading' : r.phase === 'bolt' || (r.phase === 'recoil' && r.rounds > 0) ? 'Working the bolt' : r.phase === 'empty' ? 'Empty' : '';
     }
     f.reserve.set(r.reserve > 0);
     c.reserve.set(r.reserve);

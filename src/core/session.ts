@@ -40,6 +40,9 @@ interface Flight {
   shot: Shot;
   record: ShotRecord;
   origin: THREE.Vector3;
+  /** Turret settings when the trigger broke */
+  bore: number;
+  windage: number;
 }
 
 const FORWARD = new THREE.Vector3(0, 0, -1);
@@ -231,6 +234,9 @@ export class Session implements PlayerWorld {
     this.alarmAt = this.time;
     this.detected = true;
     for (const a of this.actors.all()) if (a.alive) a.alarm(source);
+    // Whatever was still queued is about a target that does not know yet.
+    this.radio.length = 0;
+    this.radioBusyUntil = Math.min(this.radioBusyUntil, this.time + 0.3);
     this.setFlag('alarm');
     this.runtime.onAlarm?.(source);
     this.player.stress(16);
@@ -257,11 +263,11 @@ export class Session implements PlayerWorld {
     const make = () => new Shot(origin, direction, los, this.ballistics, this.collision, this.actors, (q, t, o) => this.windAt(q, t, o), this.time, rifle.state.shotsFired);
     const record: ShotRecord = {
       range: 0, flightTime: 0, impactVelocity: 0, drop: 0, windDrift: 0, magnification: p.aimBlend > 0.8 ? p.magnification : 1, stance: p.stance,
-      heldBreath: p.holdingBreath, heartRate: Math.round(p.heartRate), outcome: 'miss',
+      heldBreath: p.holdingBreath, heartRate: Math.round(p.heartRate), high: 0, outcome: 'miss',
     };
     const masked = this.runtime.noiseMask?.(this.time) ?? 0;
     const heard = masked < HEARING_MASK;
-    const flight: Flight = { shot: make(), record, origin };
+    const flight: Flight = { shot: make(), record, origin, bore, windage: rifle.state.windageMil * 0.001 };
     this.flights.push(flight);
     if (this.runtime.noiseMask && heard) this.detected = true;
     this.runtime.onShot?.({ origin, direction, time: this.time, masked });
@@ -282,11 +288,10 @@ export class Session implements PlayerWorld {
     if (!target?.alive) return;
     // The report reaches them after the bullet does; a confirmed hit cancels it.
     if (heard) this.scheduleAlarm(this.time + target.position.distanceTo(origin) / this.ballistics.sound + 0.15, origin);
-    if (!d.settings.killCam) return;
     const predicted: ShotHit = make().predict({ id: target.id, velocity: target.velocity.clone() });
     if (predicted.kind === 'actor' && predicted.actor.actorId === target.id && lethal(predicted.actor.zone)) {
       flight.shot.commit(predicted.actor, predicted.time, target.velocity, target.position);
-      this.killCam = new KillCam(flight.shot, target, predicted.time, predicted.actor.zone, this.collision, predicted.actor.point.distanceTo(origin));
+      if (d.settings.killCam) this.killCam = new KillCam(flight.shot, target, predicted.time, predicted.actor.zone, this.collision, predicted.actor.point.distanceTo(origin));
     }
   }
 
@@ -309,9 +314,9 @@ export class Session implements PlayerWorld {
     const along = this.tmp.copy(end).sub(origin).dot(shot.sightLine);
     const ideal = shot.origin.clone().addScaledVector(shot.sightLine, along);
     const crossRight = new THREE.Vector3(-shot.sightLine.z, 0, shot.sightLine.x).normalize();
-    record.windDrift = end.clone().sub(ideal).dot(crossRight) - along * this.rifle.state.windageMil * 0.001;
-    const bore = this.ballistics.zeroAngle(this.rifle.state.zeroRange) + this.rifle.state.elevationMil * 0.001;
-    record.drop = along * Math.tan(bore) - (end.y - ideal.y) / Math.max(0.2, Math.cos(Math.asin(clamp(shot.sightLine.y, -1, 1))));
+    record.windDrift = end.clone().sub(ideal).dot(crossRight) - along * flight.windage;
+    record.high = (end.y - ideal.y) / Math.max(0.2, Math.cos(Math.asin(clamp(shot.sightLine.y, -1, 1))));
+    record.drop = along * Math.tan(flight.bore) - record.high;
 
     if (hit.kind === 'actor') {
       const a = this.actors.get(hit.actor.actorId)!;
@@ -353,10 +358,29 @@ export class Session implements PlayerWorld {
         if (close) this.scheduleAlarm(this.time + 0.35, origin);
       }
       d.ui.hitMarker('miss');
+      record.miss = this.describeMiss(hit, origin);
       this.callMiss(hit);
     }
     this.shots.push(record);
     if (!this.ending && this.rifle.state.rounds === 0 && this.rifle.state.reserve === 0) this.end(false, 'Out of ammunition.', 2.5);
+  }
+
+  /** For the report: what stopped the round, or how far it passed from the target */
+  private describeMiss(hit: ShotHit, origin: THREE.Vector3): string {
+    const target = this.actors.get(this.runtime.targetId);
+    if (!target || hit.kind !== 'world') return 'No impact seen';
+    const chest = target.zonePosition('chest', new THREE.Vector3());
+    const range = chest.distanceTo(origin);
+    const reached = hit.world.point.distanceTo(origin);
+    const dir = chest.clone().sub(origin).divideScalar(range);
+    const path = hit.world.point.clone().sub(origin).divideScalar(reached);
+    const x = path.dot(new THREE.Vector3(-dir.z, 0, dir.x).normalize()) * range;
+    const y = (path.y - dir.y) * range;
+    const size = (v: number) => (Math.abs(v) >= 1 ? `${Math.abs(v).toFixed(1)} m` : `${Math.round(Math.abs(v) * 100)} cm`);
+    if (Math.hypot(x, y) > range * 0.05) return 'Nowhere near the target';
+    const parts = [Math.abs(y) < 0.08 ? '' : `${size(y)} ${y > 0 ? 'high' : 'low'}`, Math.abs(x) < 0.08 ? '' : `${size(x)} ${x > 0 ? 'right' : 'left'}`].filter(Boolean);
+    if (reached < range * 0.93 && (!parts.length || Math.hypot(x, y) < 0.5)) return `Stopped by ${hit.world.surface} at ${Math.round(reached)} m`;
+    return parts.join(', ') || 'Just past the target';
   }
 
   /** Spotter correction after a miss, in mils from the target's chest */
@@ -380,7 +404,7 @@ export class Session implements PlayerWorld {
     }
     const part = (value: number, plus: string, minus: string) => (Math.abs(value) < 0.15 ? '' : `${Math.abs(value).toFixed(1)} mil ${value > 0 ? plus : minus}`);
     const parts = [part(y, 'high', 'low'), part(x, 'right', 'left')].filter(Boolean);
-    this.say('Overwatch', parts.length ? `Miss, ${parts.join(', ')}. ${range > 0 ? 'Correct and send it.' : ''}` : 'Miss, right on his shoulder. Again.', 0.4);
+    this.say('Overwatch', parts.length ? `Miss, ${parts.join(', ')}. ${range > 0 ? 'Correct and send it.' : ''}` : 'Miss, right beside the target. Again.', 0.4);
   }
 
   end(success: boolean, reason: string, delay: number, byShot = success): void {
@@ -414,6 +438,7 @@ export class Session implements PlayerWorld {
     const hit = this.cast(eye, dir, 3000);
     this.d.audio.play('range-beep', { volume: 0.4 });
     if (!hit) {
+      this.range = this.solution = null; // an old reading must not be dialled by mistake
       this.d.ui.toast('No return');
       return;
     }
@@ -423,7 +448,7 @@ export class Session implements PlayerWorld {
   }
 
   private solve(incline: number, dir: THREE.Vector3): void {
-    if (!this.range || this.difficulty === 'ghost') {
+    if (!this.range || this.range.distance < 50 || this.difficulty === 'ghost') {
       this.solution = null;
       return;
     }

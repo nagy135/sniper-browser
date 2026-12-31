@@ -277,12 +277,12 @@ export class Pipeline {
   adapt(dt: number): void {
     if (document.hidden || dt > 0.25) return;
     this.frameTimes.push(dt);
-    if (this.frameTimes.length < 90) return;
+    if (this.frameTimes.length < (this.dynamicScale < 1 ? 90 : 40)) return;
     this.frameTimes.sort((a, b) => a - b);
-    const median = this.frameTimes[45];
+    const median = this.frameTimes[this.frameTimes.length >> 1];
     this.frameTimes.length = 0;
     const previous = this.dynamicScale;
-    if (median > 1 / 48) this.dynamicScale = Math.max(0.6, this.dynamicScale - 0.1);
+    if (median > 1 / 48) this.dynamicScale = Math.max(0.6, this.dynamicScale - (median > 1 / 32 ? 0.2 : 0.1));
     else if (median < 1 / 58 && this.dynamicScale < 1) this.dynamicScale = Math.min(1, this.dynamicScale + 0.05);
     if (previous !== this.dynamicScale) this.resize();
   }

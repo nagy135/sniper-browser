@@ -131,7 +131,7 @@ export const settings = (): string => `${topbar('Settings')}<form class="setting
 
 const KEYS: [string, [string[], string][]][] = [
   ['Rifle', [
-    [['Mouse'], 'Aim'], [['Right mouse'], 'Scope'], [['Left mouse'], 'Fire'], [['Wheel', '+', '−'], 'Zoom'], [['Shift'], 'Hold breath'], [['R'], 'Reload or cycle the bolt'],
+    [['Mouse'], 'Aim'], [['Right mouse'], 'Scope'], [['Left mouse'], 'Fire'], [['Wheel', '+', '−'], 'Zoom'], [['Shift'], 'Hold breath'], [['R'], 'Reload'],
   ]],
   ['Body', [
     [['C'], 'Crouch'], [['Z', 'X'], 'Go prone'], [['Space'], 'Stand up one step'], [['W', 'A', 'S', 'D'], 'Move inside the hide'], [['Q', 'E'], 'Lean left or right'],
@@ -150,11 +150,13 @@ const cm = (m: number): string => (Math.abs(m) >= 1 ? `${Math.abs(m).toFixed(2)}
 /** Side view of the shot: bore line rising, bullet falling back to the point of aim. Vertical scale is exaggerated. */
 function shotPlot(s: ShotRecord): string {
   const W = 420; const H = 118; const y0 = 92; const x0 = 2; const x1 = W - 96; const lift = 66;
+  // Where the round really arrived, on the same exaggerated scale as the drop
+  const rise = Math.max(-22, Math.min(40, (s.high / Math.max(0.05, Math.abs(s.drop))) * lift));
   let path = `M${x0} ${y0}`;
-  for (let i = 1; i <= 24; i++) { const t = i / 24; path += `L${(x0 + (x1 - x0) * t).toFixed(1)} ${(y0 - lift * (t - t * t)).toFixed(1)}`; }
+  for (let i = 1; i <= 24; i++) { const t = i / 24; path += `L${(x0 + (x1 - x0) * t).toFixed(1)} ${(y0 - lift * (t - t * t) - rise * t).toFixed(1)}`; }
   return `<svg class="plot" viewBox="0 0 ${W} ${H}" role="img" aria-label="The bullet dropped ${cm(s.drop)} over ${metres(s.range)}">
     <path class="bore" d="M${x0} ${y0}L${x1} ${y0 - lift}"/><path class="sight" d="M${x0} ${y0}H${x1}"/><path class="arc" pathLength="100" d="${path}"/>
-    <path class="dim" d="M${x1 + 8} ${y0 - lift}h7M${x1 + 11.5} ${y0 - lift}V${y0}M${x1 + 8} ${y0}h7"/><circle cx="${x1}" cy="${y0}" r="3.500"/>
+    <path class="dim" d="M${x1 + 8} ${y0 - lift}h7M${x1 + 11.5} ${y0 - lift}V${y0}M${x1 + 8} ${y0}h7"/><circle cx="${x1}" cy="${(y0 - rise).toFixed(1)}" r="3.500"/>
     <text x="${x1 + 22}" y="${y0 - lift / 2 - 2}">${cm(s.drop)}</text><text class="soft" x="${x1 + 22}" y="${y0 - lift / 2 + 12}">drop</text>
     <text class="soft" x="${x0}" y="${H - 6}">Muzzle</text><text class="soft" x="${x1}" y="${H - 6}" text-anchor="middle">${metres(s.range)}</text></svg>`;
 }
@@ -165,6 +167,7 @@ export function debrief(r: MissionResult, m: MissionDef | undefined, hasNext: bo
   const headline = r.success ? 'Target down' : 'Mission failed';
   const reason = r.reason.replace(new RegExp(`^${headline}[.!]?\\s*`, 'i'), '');
   const data: [string, string][] = shot ? [
+    ...(shot.miss ? [['Impact', shot.miss] as [string, string]] : []),
     ['Flight time', `${shot.flightTime.toFixed(2)} s`],
     ['Impact speed', `${Math.round(shot.impactVelocity)} m/s`],
     ['Wind drift', Math.abs(shot.windDrift) < 0.005 ? 'None' : `${cm(shot.windDrift)} ${shot.windDrift > 0 ? 'right' : 'left'}`],

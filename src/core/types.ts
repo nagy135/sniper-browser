@@ -358,6 +358,10 @@ export interface ShotRecord {
   stance: Stance;
   heldBreath: boolean;
   heartRate: number;
+  /** Impact height relative to the point of aim, metres */
+  high: number;
+  /** Where a missed round went, in words */
+  miss?: string;
   zone?: BodyZone;
   outcome: 'target' | 'civilian' | 'guard' | 'miss';
 }
