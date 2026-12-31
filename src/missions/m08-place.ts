@@ -406,6 +406,10 @@ export async function buildFort(ctx: MissionContext): Promise<Fort> {
   door.add(leaf.build('door'));
   door.rotation.y = 1.9;
   ctx.addDynamic(door);
+  // Sunlit walls throw some light back into the doorway, so that a face reads against it
+  const glow = new THREE.PointLight('#f0cfa0', 40, 3.1, 1.6);
+  glow.position.set(-0.7, LEVEL + BALCONY + 1.6, FORT_Z - 6.7);
+  ctx.scene.add(glow);
 
   const palms: [number, number, number][] = [[-33, FORT_Z - 3, 1], [-31.5, FORT_Z + 7.5, 0.85], [-8.8, FORT_Z + 10.5, 0.7]];
   const r = rng(12);
@@ -446,7 +450,7 @@ export async function buildHide(ctx: MissionContext): Promise<void> {
   const put = (seed: number, at: V3, size: V3, yaw = 0, o: { roll?: number; pitch?: number; flat?: number } = {}) => b.add(rock, 'rock', crag(seed, size, o.flat), { at: [at[0], y + at[1], at[2]], yaw, ...o });
   // Roof slab and its lower front lip
   put(3, [0.4, 3.0, 2.3], [11, 2.0, 6.6], 4, { flat: 0.8, roll: 2 });
-  put(11, [-1.6, 2.35, -1.3], [6.6, 1.25, 1.8], -5, { roll: -3 });
+  put(11, [-1.6, 2.6, -1.3], [6.6, 1.25, 1.8], -5, { roll: -3 });
   put(17, [4.0, 2.55, -1.1], [6.0, 1.3, 1.9], 8, { roll: 5 });
   // Side walls and back
   put(23, [-4.6, 0.9, 0.7], [2.9, 3.6, 5.6], 6);

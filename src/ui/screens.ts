@@ -164,6 +164,7 @@ function shotPlot(s: ShotRecord): string {
 export function debrief(r: MissionResult, m: MissionDef | undefined, hasNext: boolean): string {
   const shot = r.shots.findLast((s) => s.outcome === 'target') ?? r.shots.at(-1);
   const next = r.success && hasNext;
+  const plot = shot && shot.range >= 2 ? shotPlot(shot) : ''; // nothing to draw for a round that hit the player's own cover
   const headline = r.success ? 'Target down' : 'Mission failed';
   const reason = r.reason.replace(new RegExp(`^${headline}[.!]?\\s*`, 'i'), '');
   const data: [string, string][] = shot ? [
@@ -184,7 +185,7 @@ export function debrief(r: MissionResult, m: MissionDef | undefined, hasNext: bo
     <article class="sheet report" aria-label="Report" tabindex="-1">
       <section class="score"><h2>${m ? esc(m.codename) : 'Score'}</h2><ul>${r.breakdown.map((b, i) => `<li style="--i:${i}"><span>${esc(b.label)}<small>${esc(b.value)}</small></span><b>${b.points > 0 ? '+' : b.points < 0 ? '−' : ''}${Math.abs(b.points).toLocaleString('en-US')}</b></li>`).join('')}</ul>
         <p class="total" style="--i:${r.breakdown.length}"><span>Score</span><b data-total="${r.score}">${r.score.toLocaleString('en-US')}</b></p></section>
-      <section class="shot"><h3>${shot ? (shot.outcome === 'target' ? 'The shot' : 'Last shot') : 'No shots fired'}</h3>${shot ? shotPlot(shot) + table(data) : '<p>You never took the shot.</p>'}</section>
+      <section class="shot"><h3>${shot ? (shot.outcome === 'target' ? 'The shot' : 'Last shot') : 'No shots fired'}</h3>${shot ? plot + table(data) : '<p>You never took the shot.</p>'}</section>
       <section class="extra"><h3>Mission</h3>${table(extra)}</section>
     </article>`;
 }

@@ -140,7 +140,7 @@ export const mission: MissionDef = {
     const shipPos = new THREE.Vector3(-64, 36, -300);
     const loops = [audio.loop('generator', { position: new THREE.Vector3(TOWER[0], 1, TOWER[1]), volume: 0.5, refDistance: 14 }), audio.loop('crane', { position: new THREE.Vector3(-58, 34, -232), volume: 0.45, refDistance: 30 }), audio.loop('engine', { position: truck.object.position.clone(), volume: 0.6, refDistance: 14 })];
 
-    say('Overwatch on net. Inspection row, three-sixty metres, under the light tower. Varga is on foot, coming in from the right.', 1.5);
+    say('Inspection row, three-sixty metres, under the light tower. Varga is on foot, coming in from the right.', 1.5);
     say('White hard hat, dark suit, clipboard.', 11);
     ctx.onFlag('meeting', () => say('He is walking over to someone under an umbrella. Varga is the one getting wet.'));
     ctx.onFlag('to-car', () => say('They are done talking. He will wait by the car, in the headlights.'));

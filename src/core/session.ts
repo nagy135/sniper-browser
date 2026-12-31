@@ -78,6 +78,7 @@ export class Session implements PlayerWorld {
   private solution: HudState['solution'] = null;
   private readonly rangedAlong = new THREE.Vector3();
   private stale = false;
+  private covered = false;
   private staleCheck = 0;
   private rangeCooldown = 0;
   private alarm: HudState['alarm'] = 'none';
@@ -400,6 +401,7 @@ export class Session implements PlayerWorld {
     const chest = target.zonePosition('chest', new THREE.Vector3());
     const range = chest.distanceTo(origin);
     const reached = hit.world.point.distanceTo(origin);
+    if (reached < 2) return `Stopped by ${hit.world.surface} at ${Math.round(reached * 100)} cm`;
     const dir = chest.clone().sub(origin).divideScalar(range);
     const path = hit.world.point.clone().sub(origin).divideScalar(reached);
     const x = path.dot(new THREE.Vector3(-dir.z, 0, dir.x).normalize()) * range;
@@ -635,7 +637,7 @@ export class Session implements PlayerWorld {
     if (p.usingSpotter) {
       camera.fov = p.aimBlend > 0.85 ? this.player.spotterFov / DEG : base * (1 - p.aimBlend * 0.2);
     } else camera.fov = this.scoped ? p.scopedFov / DEG : base * (1 - p.aimBlend * 0.24);
-    camera.near = this.optical ? 0.6 : 0.07;
+    camera.near = this.optical && !this.covered ? 0.6 : 0.07;
     camera.far = 9000;
     camera.updateProjectionMatrix();
 
@@ -646,6 +648,7 @@ export class Session implements PlayerWorld {
         this.lookTimer = 0.1;
         const dir = this.aimDirection(this.tmp);
         const hit = this.cast(p.eye, dir, 3000);
+        this.covered = hit !== null && hit.distance < 1.2; // the glass must show the wall that would stop the round
         this.lookRange += ((hit?.distance ?? this.lookRange) - this.lookRange) * 0.6;
       }
       const half = this.lookRange * Math.tan((camera.fov * DEG) / 2) * camera.aspect;

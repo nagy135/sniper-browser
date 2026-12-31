@@ -132,7 +132,7 @@ export const mission: MissionDef = {
     const leadText = (range: number, across: number) => Math.abs(across) < 0.15 ? 'None' : `${Math.abs(leadAt(range, across)).toFixed(1)} mil ${across > 0 ? 'right' : 'left'}`;
     const slowLead = leadText(375, slow);
 
-    say('Overwatch on net. Villa terrace, straight ahead, four hundred and thirty metres. White hair, grey blazer. That is Castan.', 1.5);
+    say('Villa terrace, straight ahead, four hundred and thirty metres. White hair, grey blazer. That is Castan.', 1.5);
     say('He will walk down to the pier. The launch is already running.', 11.5);
     let casting = 0, steady = 0, calledLead = false, told = 0, moment = '', lead = '', boatSpeed = '';
     ctx.onFlag('pier', () => say('He has stopped on the pier to take a call.'));

@@ -158,7 +158,17 @@ export async function buildFarm(ground: (x: number, z: number) => number) {
   b.cable(wire, [-2.6, 1.95, 0], [2.6, 1.95, 0], 0.1, 0.006, 8);
   const linen = new THREE.MeshStandardMaterial({ color: '#d6cfc0', roughness: 0.95, side: THREE.DoubleSide });
   linen.userData.surface = 'fabric';
-  for (const [x, w, h] of [[-1.7, 1.1, 1.25], [-0.3, 1.2, 1.3], [1.2, 0.8, 0.9]]) b.add(linen, new THREE.PlaneGeometry(w, h, 6, 4), [x, 1.88 - h / 2, 0]);
+  for (const [x, w, h] of [[-1.7, 1.1, 1.25], [-0.3, 1.2, 1.3], [1.2, 0.8, 0.9]]) {
+    // Folds hang from the pegs, the breeze lifts the hem
+    const sheet = new THREE.PlaneGeometry(w, h, 24, 8), p = sheet.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const u = p.getX(i) / w + 0.5, drop = 0.5 - p.getY(i) / h;
+      p.setZ(i, Math.sin(u * 19 + x * 5) * (0.015 + 0.035 * drop) + 0.13 * drop * drop * (0.7 + 0.5 * Math.sin(u * 4 + x)));
+      p.setY(i, p.getY(i) - 0.035 * Math.abs(Math.sin(u * Math.PI * 2)) * (1 - drop) + 0.03 * drop * Math.sin(u * 6 + x));
+    }
+    sheet.computeVertexNormals();
+    b.add(linen, sheet, [x, 1.88 - h / 2, 0]);
+  }
 
   roots.push(b.build('farm'));
   return { roots, house, barn };

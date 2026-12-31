@@ -168,7 +168,7 @@ export const mission: MissionDef = {
     ];
     const jacket = '#7f858b';
     const target = await ctx.actors.spawn({
-      id: 'rask', model: 'man-jacket', role: 'target', position: exit, face: 90, prop: 'briefcase', tint: jacket, accessories: ['beanie-black', 'scarf-red'],
+      id: 'rask', model: 'man-jacket', role: 'target', position: exit, face: 90, prop: 'briefcase', tint: jacket, accessories: ['beanie-black', 'scarf-#c32e27'],
       script: [{ do: 'hide' }, { do: 'waitFlag', flag: 'car-stopped', clip: 'idle-2' }, { do: 'show' }, { do: 'play', clip: 'idle-2', seconds: 0.8, face: 180 }, { do: 'emit', event: 'rask-out' }, { do: 'play', clip: 'look-around', seconds: 2.5, face: 170 }, { do: 'emit', event: 'routine' }, { do: 'play', clip: 'idle-2', seconds: 600, face: 100 }],
       loop: false, escape: [{ do: 'hide' }, { do: 'waitFlag', flag: 'car-stopped' }],
     });

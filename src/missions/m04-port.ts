@@ -345,7 +345,7 @@ function walkway(mats: Record<string, THREE.Material>): THREE.Group {
   // Cable tray doubles as rifle rest
   k.box('steel', 0, DECK + 0.745, -1.5, 8.4, 0.02, 0.42).box('steel', 0, DECK + 0.765, -1.3, 8.4, 0.055, 0.016).box('steel', 0, DECK + 0.765, -1.7, 8.4, 0.055, 0.016);
   for (const [z, rad] of [[-1.38, 0.022], [-1.44, 0.03], [-1.52, 0.026], [-1.6, 0.034]]) k.tube('rubber', [-4.2, DECK + 0.765 + rad, z], [4.2, DECK + 0.765 + rad, z], rad, 8);
-  for (let x = -4; x <= 4; x += 2) k.tube('steel', [x, DECK, -1.36], [x, DECK + 0.75, -1.36], 0.028, 8).beam('steel', [x, DECK + 0.6, -1.36], [x, DECK + 0.74, -1.62], 0.03);
+  for (const x of [-4, -2, -0.35, 2, 4]) k.tube('steel', [x, DECK, -1.36], [x, DECK + 0.75, -1.36], 0.028, 8).beam('steel', [x, DECK + 0.6, -1.36], [x, DECK + 0.74, -1.62], 0.03);
   k.beam('yellow', [-4.2, DECK + 0.07, -1.36], [4.2, DECK + 0.07, -1.36], 0.012, 0.14).tube('steel', [-4.2, DECK + 0.45, -1.36], [4.2, DECK + 0.6, -1.36], 0.018, 6);
   // Switch cabinet on the right: standing rest
   k.box('house', 2.55, DECK, -1.62, 0.95, 1.4, 0.5).box('steel', 2.55, DECK + 1.4, -1.62, 1.05, 0.035, 0.62).box('dark', 2.4, DECK + 0.95, -1.36, 0.3, 0.2, 0.02).tube('rubber', [2.8, DECK + 0.2, -1.32], [2.8, DECK + 0.9, -1.32], 0.02, 6);
