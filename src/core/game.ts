@@ -68,6 +68,7 @@ export class Game implements UiActions {
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && this.mode === 'play' && !this.automated) this.pause();
     });
+    this.progress.unlocked = m.missions.map((x) => x.id); // every contract is open from the start
     m.ui.mount(uiRoot, this, m.missions.filter((x) => x.index > 0), this.settings, this.progress);
     m.ui.show('title');
     addEventListener('resize', () => (this.redraw = true));
@@ -271,8 +272,6 @@ export class Game implements UiActions {
         rating: Math.max(best?.rating ?? 0, result.rating), bestScore: Math.max(best?.bestScore ?? 0, result.score),
         bestTime: Math.min(best?.bestTime ?? Infinity, result.time), longestShot: Math.max(best?.longestShot ?? 0, longest),
       };
-      const next = this.next();
-      if (next && !this.progress.unlocked.includes(next.id)) this.progress.unlocked.push(next.id);
       saveProgress(this.progress);
       this.m.ui.setProgress(this.progress);
     }

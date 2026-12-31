@@ -7,8 +7,8 @@ import { mkdirSync } from 'node:fs';
 
 /** after: seconds of mission time. view: either a camera [x,y,z] looking at [x,y,z], or the shooter's eye through a long lens */
 const SHOTS = {
-  m01: { after: 6, fov: 14 }, m02: { after: 6, fov: 12 }, m03: { after: 6, fov: 12 }, m04: { after: 6, fov: 14 },
-  m05: { after: 6, fov: 14 }, m06: { after: 6, fov: 12 }, m07: { after: 6, fov: 16 }, m08: { after: 6, fov: 6 },
+  m01: { after: 6, fov: 24, lift: 9 }, m02: { after: 6, fov: 12 }, m03: { after: 6, fov: 12 }, m04: { after: 6, fov: 14 },
+  m05: { after: 6, fov: 14 }, m06: { after: 6, fov: 12 }, m07: { after: 6, fov: 30, lift: 22 }, m08: { after: 6, fov: 6 },
   title: { mission: 'm05', after: 1, hip: true, stance: 'crouch' },
 };
 const wanted = process.argv.slice(2);
