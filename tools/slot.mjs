@@ -3,6 +3,8 @@ import { mkdirSync, rmdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+/** Real GPU rendering in headless Chrome */
+export const ANGLE = `--use-angle=${process.platform === 'darwin' ? 'metal' : 'vulkan'}`;
 const SLOTS = Number(process.env.BROWSERS ?? 4);
 const STALE = 180_000;
 
