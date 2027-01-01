@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import type { Actor, ActorHit, ActorSpec, ActorSystem } from '../core/types';
-import { ActorImpl, type ActorHost } from './actor';
+import { ActorImpl, disposeProp, type ActorHost } from './actor';
 import { sharedAssets } from './assets';
 import { CATALOGUE } from './catalogue';
 import { capsuleNormal, rayCapsule } from './rig';
+import { createWoundKit } from './wound';
 
 export { CATALOGUE, CHARACTER_KEYS, CLIPS, PROPS, ACCESSORIES } from './catalogue';
 export type { CatalogueEntry } from './catalogue';
@@ -20,11 +21,11 @@ export interface ActorSystemExt extends ActorSystem { /** Load models ahead of s
 const o = new THREE.Vector3(), d = new THREE.Vector3(), c = new THREE.Vector3(), fw = new THREE.Vector3();
 
 export function createActorSystem(options: ActorSystemOptions = {}): ActorSystemExt {
-  const root = new THREE.Group(); root.name = 'actors';
+  const root = new THREE.Group(); root.name = 'actors'; const wound = createWoundKit(); root.add(wound.warm);
   const assets = sharedAssets(options.basePath ?? `${import.meta.env.BASE_URL}assets/characters`, options.anisotropy ?? 8);
   const actors = new Map<string, ActorImpl>(), listeners: ((a: Actor, e: string) => void)[] = [];
   let ground: (x: number, z: number, y?: number) => number = () => 0, disposed = false;
-  const host: ActorHost = { ground: (x, z, y) => ground(x, z, y), emit: (a, e) => listeners.forEach((l) => l(a, e)), hasFlag: options.hasFlag ?? (() => false), meta: {} };
+  const host: ActorHost = { ground: (x, z, y) => ground(x, z, y), emit: (a, e) => listeners.forEach((l) => l(a, e)), hasFlag: options.hasFlag ?? (() => false), meta: {}, wound };
 
   return {
     root,
@@ -51,7 +52,7 @@ export function createActorSystem(options: ActorSystemOptions = {}): ActorSystem
       const cam = camera as THREE.PerspectiveCamera; const fov = THREE.MathUtils.degToRad(cam.isPerspectiveCamera ? cam.getEffectiveFOV() : 50); const half = Math.atan(Math.tan(fov / 2) * Math.hypot(1, cam.aspect || 1.78));
       cam.getWorldPosition(o); cam.getWorldDirection(fw);
       for (const a of actors.values()) {
-        a.think(dt); if (a.settled || (!a.visible && a.alive)) continue;
+        a.think(dt); if ((a.settled && !a.bleeding) || (!a.visible && a.alive)) continue;
         // Throttle by apparent size, so a distant actor in the scope still runs at full rate.
         c.copy(a.position); c.y += 0.95; c.sub(o); const dist = Math.max(0.1, c.length()); const off = c.angleTo(fw) - 1.2 / dist; const px = (1.8 / dist / (2 * Math.tan(fov / 2))) * 1080;
         const step = !a.alive ? 0 : off > half ? 0.2 : px > 45 ? 0 : px > 20 ? 1 / 30 : px > 9 ? 1 / 15 : 1 / 8;
@@ -60,6 +61,6 @@ export function createActorSystem(options: ActorSystemOptions = {}): ActorSystem
     },
     onEvent(cb) { listeners.push(cb); },
     setGround(fn) { ground = fn; },
-    dispose() { disposed = true; for (const a of actors.values()) a.dispose(); actors.clear(); assets.releaseGpu(); listeners.length = 0; root.removeFromParent(); },
+    dispose() { disposed = true; for (const a of actors.values()) a.dispose(); actors.clear(); disposeProp(wound.warm); assets.releaseGpu(); listeners.length = 0; root.removeFromParent(); },
   };
 }

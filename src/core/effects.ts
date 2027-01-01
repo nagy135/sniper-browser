@@ -148,6 +148,29 @@ export class Effects {
     }
   }
 
+  /** A head shot: a cloud of fine mist, drops and scraps in the direction of the bullet, a little back towards the shooter */
+  burst(point: THREE.Vector3, direction: THREE.Vector3): void {
+    const any = (a: number, b: number) => a + Math.random() * (b - a);
+    const spray = (spread: number, speed: number) => new THREE.Vector3().randomDirection().multiplyScalar(spread * Math.random()).add(direction).normalize().multiplyScalar(speed);
+    // Blood stays red under blue night light, and does not glow at noon
+    const { r, g, b } = this.light, lit = Math.min(1.1, Math.max(0.28, r * 0.21 + g * 0.72 + b * 0.07));
+    const red = (bright: number) => new THREE.Color((0.1 * bright * lit) / Math.max(r, 0.02), (0.004 * bright * lit) / Math.max(g, 0.02), (0.0035 * bright * lit) / Math.max(b, 0.02));
+    const exit = point.clone().addScaledVector(direction, 0.14);
+    for (let i = 0; i < 64; i++) {
+      const fast = Math.random();
+      this.emit({ position: exit.clone().addScaledVector(new THREE.Vector3().randomDirection(), 0.05), velocity: spray(1.15, 0.5 + 11 * fast * fast), color: red(any(0.9, 1.7)), size: any(0.025, 0.08), growth: any(0.25, 1), life: any(0.35, 1.2), drag: 5.5, alpha: any(0.3, 0.7) });
+    }
+    // Torn sheets of fluid, which make the burst itself
+    for (let i = 0; i < 46; i++)
+      this.emit({ position: exit.clone().addScaledVector(new THREE.Vector3().randomDirection(), 0.03), velocity: spray(1.1, any(3, 11)).add(new THREE.Vector3(0, any(0, 2), 0)), color: red(any(0.6, 1.2)), size: any(0.012, 0.03), growth: 0.02, life: any(0.16, 0.5), drag: 2.2, gravity: 9.8, alpha: any(0.6, 0.95), streak: any(0.016, 0.034) });
+    for (let i = 0; i < 190; i++)
+      this.emit({ position: exit.clone(), velocity: spray(1, any(1.5, 13)).add(new THREE.Vector3(0, Math.random() * 1.6, 0)), color: red(any(0.5, 1.1)), size: any(0.005, 0.013), growth: 0, life: any(0.45, 0.95), drag: 1.1, gravity: 9.8, alpha: 0.95, streak: any(0.006, 0.016) });
+    for (let i = 0; i < 44; i++)
+      this.emit({ position: exit.clone(), velocity: spray(1.2, any(1.5, 7)).add(new THREE.Vector3(0, Math.random() * 2, 0)), color: red(any(0.4, 0.9)), size: any(0.012, 0.04), growth: 0, life: any(0.5, 0.9), drag: 0.7, gravity: 9.8, alpha: 0.97 });
+    for (let i = 0; i < 16; i++)
+      this.emit({ position: point.clone(), velocity: spray(0.9, any(-4, -0.8)), color: red(0.9), size: any(0.004, 0.009), growth: 0, life: any(0.3, 0.6), drag: 2, gravity: 9.8, alpha: 0.9, streak: 0.01 });
+  }
+
   puff(point: THREE.Vector3, velocity: THREE.Vector3, color: string, size: number, life: number, alpha: number): void {
     this.emit({ position: point.clone(), velocity: velocity.clone(), color: new THREE.Color(color), size, growth: size * 2.2, life, alpha, drag: 2.4 });
   }

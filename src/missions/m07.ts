@@ -103,11 +103,9 @@ export const mission: MissionDef = {
     const ride = (r: Rider, dt: number) => {
       const a = r.actor; if (!r.on) return;
       if (!a.alive) { // the body travels with the deck
-        const doll = (a as unknown as { ragdoll?: { p?: THREE.Vector3[]; o?: THREE.Vector3[] } | null }).ragdoll;
-        doll?.p?.forEach((q, i) => {
-          const o = doll.o?.[i]; q.add(delta); o?.add(delta); if (o && q.y - o.y > 0.004) o.y = q.y - 0.004; // never thrown upwards
-          hull.worldToLocal(v.copy(q)); const x = THREE.MathUtils.clamp(v.x, -0.94, 0.94), z = THREE.MathUtils.clamp(v.z, -3.9, 1.6);
-          if (x !== v.x || z !== v.z) { hull.localToWorld(v.set(x, v.y, z)); q.x = v.x; q.z = v.z; if (o) { o.x = v.x; o.z = v.z; } } // hull sides
+        (a as unknown as { carry(by: THREE.Vector3, inside: (p: THREE.Vector3) => void): void }).carry(delta, (p) => {
+          hull.worldToLocal(v.copy(p)); const x = THREE.MathUtils.clamp(v.x, -0.94, 0.94), z = THREE.MathUtils.clamp(v.z, -3.9, 1.6);
+          if (x !== v.x || z !== v.z) { hull.localToWorld(v.set(x, v.y, z)); p.x = v.x; p.z = v.z; } // hull sides
         });
         return;
       }

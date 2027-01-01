@@ -248,7 +248,7 @@ export class Hud {
 
 export class KillCam {
   readonly root = el(`<div class="killcam" aria-hidden="true"><div class="bar top"></div><div class="bar bottom"><dl>
-    <div><dt>Range</dt><dd class="kc-range"></dd></div><div><dt>Speed</dt><dd class="kc-speed"></dd></div><div><dt>Time of flight</dt><dd class="kc-time"></dd></div></dl><p class="kc-zone"></p></div></div>`);
+    <div><dt>Range</dt><dd class="kc-range"></dd></div><div><dt>Speed</dt><dd class="kc-speed"></dd></div><div><dt>Time of flight</dt><dd class="kc-time"></dd></div></dl><p class="kc-zone"></p><p class="kc-skip">Click to skip</p></div></div>`);
   private readonly range = new Cell(pick(this.root, '.kc-range'), (k) => `${k.toLocaleString('en-US')} m`);
   private readonly speed = new Cell(pick(this.root, '.kc-speed'), (k) => `${k} m/s`);
   private readonly time = new Cell(pick(this.root, '.kc-time'), (k) => `${(k / 100).toFixed(2)} s`);

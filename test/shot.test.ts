@@ -81,6 +81,22 @@ describe('shot', () => {
     expect(run(-4)).toBe('world');
     expect(run(0, false)).toBe('world');
   });
+  it('replays the flight without a jump and ends on the hit, even when the target shifted meanwhile', () => {
+    const at = new THREE.Vector3(0, -0.7, -300);
+    const aim = make(world(), person(at));
+    const predicted = make(world(), person(at)).predict({ id: 't', velocity: new THREE.Vector3() });
+    if (predicted.kind !== 'actor') throw new Error('expected a predicted hit');
+    aim.commit(predicted.actor, predicted.time, new THREE.Vector3(), { position: at, visible: true });
+    const hit = fly(aim, 1 / 120, () => (at.x += 0.008));
+    if (hit.kind !== 'actor') throw new Error('expected a hit');
+    const p = new THREE.Vector3(), v = new THREE.Vector3(), last = new THREE.Vector3();
+    for (let i = 0; i <= 600; i++) {
+      aim.replay((hit.time * i) / 600, p, v);
+      if (i) expect(p.distanceTo(last)).toBeLessThan((1000 * hit.time) / 600);
+      last.copy(p);
+    }
+    expect(p.distanceTo(hit.actor.point)).toBeLessThan(1e-6);
+  });
 });
 
 describe('score', () => {

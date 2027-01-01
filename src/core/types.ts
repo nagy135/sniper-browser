@@ -197,6 +197,12 @@ export interface Actor {
   alarm(source: THREE.Vector3): void;
   /** `walls`: upright surfaces nearby that the falling body must stay in front of */
   kill(hit: ActorHit, impulse: THREE.Vector3, walls?: THREE.Plane[]): void;
+  /** Blood on an upright surface behind a head shot, after `delay` seconds */
+  splash(point: THREE.Vector3, normal: THREE.Vector3, size: number, delay: number): void;
+  /** Shows the wound of a head shot as it is this many seconds after the hit, closed when negative. For the replay. */
+  showWound(since: number): void;
+  /** The body and everything it dropped lie still */
+  readonly settled: boolean;
 }
 
 export interface ActorSystem {

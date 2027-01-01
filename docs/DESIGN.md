@@ -10,7 +10,16 @@ a small hide and never clears rooms. Shooting anyone except the target fails the
 1. **Looks real.** PBR scans, HDRI light, soft shadows, height fog, real scope optics, natural colour grade. No stylised or low-poly look, no neon.
 2. **One shot matters.** Bullet drop, wind drift, flight time. A miss alarms the target, who escapes unless a hurried second shot lands.
 3. **Know who you shoot.** Several missions hide the target among other people. The briefing lists "tells" that the player must observe.
-4. **Restraint.** No gore: a small dust/fabric puff and a believable fall. Fictional places, people and organisations only.
+4. **Consequences look real.** Body hits raise a small puff of dust and fabric; a head shot does what such a round does to a skull. No lingering on it beyond the replay. Fictional places, people and organisations only.
+
+## After the hit
+The shot takes nothing out of the player's hands. The round flies in real time, the target falls in the scope, and the player can keep aiming.
+Once the body lies still (2.4 to 4 s) the kill cam replays the shot from close up; a click skips it. The replay shows recorded movement
+(`core/tape.ts`), so it always matches what was seen. The fall is a rigid-body simulation (`actors/ragdoll.ts`): muscles let go, gravity does the rest.
+
+Head shots (`actors/wound.ts`): the head materials are cut open in the shader along the real path of the bullet, `skull()` fills the opening, and
+fragments, hats and glasses fly off. Spray, wall and ground stains and the pool belong to the actor, so the recording shows them too; only the
+opening itself is switched with `showWound()` when the replay starts. All its materials are drawn once while loading, so nothing compiles at the hit.
 
 ## Controls
 Mouse aim · RMB scope · LMB fire · Wheel zoom · Shift hold breath · C crouch · Z prone (X = prone too) · WASD move inside the hide ·
@@ -29,7 +38,7 @@ Q/E lean · R reload/cycle · B binocular rangefinder · F range the point under
 | 8 | The Long One | Desert fort, noon mirage | 1,150 m | Two-second flight time, dial the turrets |
 
 ## Code layout and ownership
-- `src/core`: renderer, post-processing, loop, input, player, ballistics, mission runner, kill cam, contract in `types.ts`
+- `src/core`: renderer, post-processing, loop, input, player, ballistics, mission runner, kill cam and its recording, contract in `types.ts`
 - `src/actors`: characters, animation, scripts, hit capsules, falls. Assets in `public/assets/characters`
 - `src/weapon`: rifle viewmodel, arms, muzzle effects, scope overlay. Assets in `public/assets/weapon`
 - `src/world`: asset loaders, terrain, grass, trees, snow, rain, water, buildings, props. Assets in `public/assets/{models,textures,hdri}`

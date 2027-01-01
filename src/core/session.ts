@@ -10,8 +10,9 @@ import { Player, type PlayerWorld } from './player';
 import { Rifle } from './rifle';
 import { lethal, score } from './score';
 import { Shot, type ShotHit } from './shot';
+import { Tape } from './tape';
 import type {
-  Actor, ActorSystem, AudioSystem, BodyZone, Difficulty, HudState, MissionContext, MissionDef, MissionResult, MissionRuntime, RangeReading, Settings, ShotRecord, Ui, WeaponView,
+  Actor, ActorHit, ActorSystem, AudioSystem, BodyZone, Difficulty, HudState, MissionContext, MissionDef, MissionResult, MissionRuntime, RangeReading, Settings, ShotRecord, Ui, WeaponView,
 } from './types';
 
 export interface SessionDeps {
@@ -45,12 +46,33 @@ interface Flight {
   windage: number;
 }
 
+/** The hit that settled the contract */
+interface Kill {
+  shot: Shot;
+  target: Actor;
+  hit: ActorHit;
+  at: number;
+  range: number;
+  /** The moving boat or car the target stood on */
+  carrier: THREE.Object3D | null;
+  /** When the body reached the ground */
+  fell: number | null;
+  /** Real seconds the player has watched, and for how many of them nothing moved */
+  watched: number;
+  still: number;
+}
+
 const FORWARD = new THREE.Vector3(0, 0, -1);
 const HEARING_MASK = 0.5;
 
-/** One attempt at one mission: world, player, rifle, bullets, alarm state and outcome. */
+/** After the hit the player keeps the rifle and watches the fall. The replay starts once the body lies still. */
+const WATCH = { least: 2.4, most: 4, still: 0.45 };
+/** People this close to the target can appear in the replay */
+const NEARBY = 45;
+
 const CONFIRM = ['Good hit. Target down.', 'Target down. Clean work.', 'Hit confirmed. Pack up.', 'That is a kill. Get out of there.'];
 
+/** One attempt at one mission: world, player, rifle, bullets, alarm state and outcome. */
 export class Session implements PlayerWorld {
   readonly player: Player;
   readonly rifle: Rifle;
@@ -61,6 +83,9 @@ export class Session implements PlayerWorld {
   time = 0;
   timeScale = 1;
   killCam: KillCam | null = null;
+  private tape: Tape | null = null;
+  private kill: Kill | null = null;
+  private broken: { object: THREE.Object3D; point: THREE.Vector3; normal: THREE.Vector3; at: number }[] = [];
   ended = false;
   /** Fixed for the whole attempt, whatever the settings screen says later */
   readonly difficulty: Difficulty;
@@ -85,7 +110,7 @@ export class Session implements PlayerWorld {
   private alarmAt = Infinity;
   private pendingAlarm: { at: number; source: THREE.Vector3 } | null = null;
   private detected = false;
-  private ending: { success: boolean; reason: string; in: number } | null = null;
+  private ending: { success: boolean; reason: string; in: number; at: number } | null = null;
   private lookRange = 200;
   private lookTimer = 0;
   private noise = 0;
@@ -98,6 +123,8 @@ export class Session implements PlayerWorld {
   private readonly focusPoint = new THREE.Vector3();
   readonly staticRoots: THREE.Object3D[] = [];
   private readonly shadowOnlyDynamic: THREE.Object3D[] = [];
+  /** Where each vehicle stands and since when */
+  private readonly places = new Map<THREE.Object3D, { at: THREE.Vector3; since: number }>();
 
   constructor(readonly mission: MissionDef, private readonly d: SessionDeps) {
     this.player = new Player(d.input, d.audio);
@@ -118,6 +145,10 @@ export class Session implements PlayerWorld {
     this.actors.onEvent((actor, event) => {
       if (event === 'escaped' && actor.id === this.runtime?.targetId) this.end(false, `${mission.brief.target.name} got away.`, 0.6);
       else this.setFlag(event);
+      if (event === 'fell') {
+        d.audio.play('body-fall', { position: actor.position.clone(), volume: 0.6 });
+        if (this.kill && actor === this.kill.target) this.kill.fell = this.time;
+      }
     });
     const ctx: MissionContext = {
       scene: d.scene, renderer: d.renderer, camera: d.camera, quality: d.settings.quality, difficulty: this.difficulty,
@@ -226,7 +257,7 @@ export class Session implements PlayerWorld {
   }
 
   private updateRadio(): void {
-    if (this.time < this.radioBusyUntil || (this.killCam && !this.ending)) return;
+    if (this.time < this.radioBusyUntil) return;
     const i = this.radio.findIndex((l) => l.at <= this.time);
     if (i < 0) return;
     const [line] = this.radio.splice(i, 1);
@@ -299,9 +330,13 @@ export class Session implements PlayerWorld {
     const predicted: ShotHit = make().predict({ id: target.id, velocity: target.velocity.clone() });
     if (predicted.kind === 'actor' && predicted.actor.actorId === target.id && lethal(predicted.actor.zone)) {
       flight.shot.commit(predicted.actor, predicted.time, target.velocity, target);
-      if (!d.settings.killCam) return;
-      d.ui.subtitle('', '', 0);
-      this.killCam = new KillCam(flight.shot, target, predicted.time, predicted.actor.zone, this.collision, predicted.actor.point.distanceTo(origin), this.actors.all().filter((o) => o !== target && o.visible));
+    }
+    // Nothing is taken out of the player's hands: the shot is only recorded, and shown again after the fall.
+    if (d.settings.killCam && !this.tape) {
+      const near = this.actors.all().filter((a) => a === target || a.position.distanceTo(target.position) < NEARBY);
+      this.tape = new Tape(near.map((a) => a.object), this.shadowOnlyDynamic);
+      this.broken = [];
+      this.tape.record(this.time);
     }
   }
 
@@ -332,12 +367,12 @@ export class Session implements PlayerWorld {
       const a = this.actors.get(hit.actor.actorId)!;
       record.zone = hit.actor.zone;
       record.outcome = a.spec.role;
-      d.effects.impact(hit.actor.point, hit.actor.normal, 'fabric', 1);
+      this.strike(hit.actor, shot.bullet.velocity);
       const impulse = shot.bullet.velocity.clone().multiplyScalar(LOAD.massGrams / 1000);
       const isTarget = a.id === this.runtime.targetId;
       if (lethal(hit.actor.zone) || !isTarget) {
         a.kill(hit.actor, impulse, this.wallsAround(a.position));
-        d.audio.play('body-fall', { position: a.position.clone(), delay: 0.5, volume: 0.6 });
+        if (hit.actor.zone === 'head') this.stainWall(a, hit.actor.point, impulse.normalize());
       }
       d.ui.hitMarker(isTarget && !lethal(hit.actor.zone) ? 'wounded' : a.spec.role);
       if (isTarget && lethal(hit.actor.zone)) {
@@ -347,18 +382,17 @@ export class Session implements PlayerWorld {
         this.deferred = null;
         this.radio.length = 0;
         this.radioBusyUntil = 0;
-        this.say('Overwatch', CONFIRM[Math.floor(this.time * 7) % CONFIRM.length], 0.25);
-        this.end(true, 'Target down.', this.killCam ? 3.4 : 3.2);
+        d.ui.subtitle('', '', 0); // advice from before the shot
+        this.say('Overwatch', CONFIRM[Math.floor(this.time * 7) % CONFIRM.length], 1.3); // once he is down
+        this.end(true, 'Target down.', 3.4);
+        if (this.ending!.success) this.kill = { shot, target: a, hit: hit.actor, at: this.time, range: record.range, carrier: this.carrierOf(a), fell: null, watched: 0, still: 0 };
       } else if (isTarget) {
-        this.killCam = null;
         this.raiseAlarm(origin); // empties the radio queue
         this.say('Overwatch', 'Hit, but not down. Send another.', 0.3);
       } else {
-        this.killCam = null;
         this.end(false, a.spec.role === 'civilian' ? 'You shot a bystander.' : 'Wrong person. That was a guard.', 1.8, true);
       }
     } else {
-      if (this.killCam?.shot === shot) this.killCam = null;
       if (hit.kind === 'world') {
         d.effects.impact(hit.world.point, hit.world.normal, hit.world.surface, 1);
         d.effects.decal(hit.world.point, hit.world.normal, hit.world.surface, d.scene);
@@ -375,14 +409,45 @@ export class Session implements PlayerWorld {
     if (!this.ending && this.rifle.state.rounds === 0 && this.rifle.state.reserve === 0) this.end(false, 'Out of ammunition.', 2.5);
   }
 
+  /** What the round throws up where it enters a body */
+  private strike(hit: ActorHit, velocity: THREE.Vector3): void {
+    const { effects, audio } = this.d;
+    if (hit.zone === 'head') {
+      effects.burst(hit.point, velocity.clone().normalize());
+      audio.play('impact', { position: hit.point.clone(), surface: 'fabric' });
+    } else effects.impact(hit.point, hit.normal, 'fabric', 1);
+  }
+
+  private stainWall(a: Actor, from: THREE.Vector3, direction: THREE.Vector3): void {
+    const wall = this.collision.raycast(from, from.clone().addScaledVector(direction, 3.2));
+    if (!wall || Math.abs(wall.normal.y) > 0.5) return;
+    const vehicle = this.vehicle(wall.object);
+    if (vehicle && !this.parked(vehicle)) return;
+    const normal = wall.normal.clone();
+    if (normal.dot(direction) > 0) normal.negate();
+    const side = new THREE.Vector3(0, 1, 0).cross(normal).normalize(), up = normal.clone().cross(side);
+    // Only as large as the surface behind it
+    for (const size of [0.5 + 0.35 * wall.distance, 0.45, 0.22]) {
+      const covered = [[1, 0], [-1, 0], [0, 1], [0, -1]].every(([x, y]) => {
+        const p = wall.point.clone().addScaledVector(side, x * size * 0.5).addScaledVector(up, y * size * 0.5);
+        const hit = this.collision.raycast(p.clone().addScaledVector(normal, 0.1), p.clone().addScaledVector(normal, -0.05));
+        return hit !== null && Math.abs(hit.distance - 0.1) < 0.03;
+      });
+      if (covered) return a.splash(wall.point, normal, size, 0.02 + wall.distance / 8);
+    }
+  }
+
   /** Fixed upright surfaces within reach of someone who falls here */
   private wallsAround(at: THREE.Vector3): THREE.Plane[] {
     const planes: THREE.Plane[] = [];
-    const from = at.clone().setY(at.y + 1.15);
-    for (let i = 0; i < 12; i++) {
+    // The lower rays find the doors of a parked car below its windows; furniture that low is no wall
+    for (let i = 0; i < 24; i++) {
       const a = (i / 12) * Math.PI * 2;
+      const from = at.clone().setY(at.y + (i < 12 ? 1.15 : 0.65));
       const hit = this.collision.raycast(from, new THREE.Vector3(from.x + Math.cos(a) * 2.1, from.y, from.z + Math.sin(a) * 2.1));
-      if (!hit || Math.abs(hit.normal.y) > 0.4 || this.moves(hit.object)) continue;
+      if (!hit || Math.abs(hit.normal.y) > 0.4) continue;
+      const vehicle = this.vehicle(hit.object);
+      if (vehicle ? !this.parked(vehicle) : i >= 12) continue;
       const normal = hit.normal.clone().setY(0).normalize();
       if (from.clone().sub(hit.point).dot(normal) < 0) normal.negate();
       const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, hit.point);
@@ -391,10 +456,33 @@ export class Session implements PlayerWorld {
     return planes;
   }
 
-  /** Boats and cars carry their passengers along, so their walls are not fixed in the world. */
-  private moves(object: THREE.Object3D): boolean {
-    for (let o: THREE.Object3D | null = object; o; o = o.parent) if (this.shadowOnlyDynamic.includes(o)) return true;
-    return false;
+  private vehicle(object: THREE.Object3D): THREE.Object3D | null {
+    for (let o: THREE.Object3D | null = object; o; o = o.parent) if (this.shadowOnlyDynamic.includes(o)) return o;
+    return null;
+  }
+
+  private carrierOf(a: Actor): THREE.Object3D | null {
+    const from = a.position.clone().setY(a.position.y + 0.8);
+    const below = this.collision.raycast(from, from.clone().setY(from.y - 2));
+    const vehicle = below && this.vehicle(below.object);
+    return vehicle && !this.parked(vehicle) ? vehicle : null;
+  }
+
+  /** Boats and cars on the move carry their passengers along, so their walls are not fixed in the world. */
+  private parked(vehicle: THREE.Object3D): boolean {
+    const last = this.places.get(vehicle);
+    return last !== undefined && this.time - last.since > 1;
+  }
+
+  private watchVehicles(): void {
+    for (const o of this.shadowOnlyDynamic) {
+      const last = this.places.get(o);
+      if (!last) this.places.set(o, { at: o.position.clone(), since: this.time });
+      else if (last.at.distanceToSquared(o.position) > 1e-8) {
+        last.at.copy(o.position);
+        last.since = this.time;
+      }
+    }
   }
 
   /** For the report: what stopped the round, or how far it passed from the target */
@@ -448,10 +536,10 @@ export class Session implements PlayerWorld {
       this.deferred ??= { reason, delay };
       return;
     }
-    this.ending = { success, reason, in: delay };
+    this.ending = { success, reason, in: delay, at: this.time };
   }
 
-  /** The target is down, but the player leaves before the kill cam ends: the contract still counts. */
+  /** The target is down, but the player leaves before the replay ends: the contract still counts. */
   confirmed(): MissionResult | null {
     return this.ending?.success && !this.ended ? this.result() : null;
   }
@@ -459,7 +547,7 @@ export class Session implements PlayerWorld {
   private result(): MissionResult {
     const e = this.ending!;
     return score({
-      missionId: this.mission.id, success: e.success, reason: e.reason, time: this.time, shots: this.shots, detected: this.detected,
+      missionId: this.mission.id, success: e.success, reason: e.reason, time: e.at, shots: this.shots, detected: this.detected,
       difficulty: this.difficulty, extra: this.runtime.debrief?.() ?? [],
     });
   }
@@ -540,12 +628,12 @@ export class Session implements PlayerWorld {
   /* ---------------------------------------------------------------- */
   update(realDt: number, controllable: boolean): void {
     if (this.ended) return;
+    if (this.killCam) return this.replay(realDt, this.killCam, controllable);
     const { d, player, rifle } = this;
     const input = d.input;
-    this.timeScale = this.killCam ? this.killCam.timeScale() : 1;
-    const dt = realDt * this.timeScale;
+    const dt = realDt;
     this.time += dt;
-    const inControl = controllable && !this.killCam && !(this.ending && !this.ending.success);
+    const inControl = controllable && !(this.ending && !this.ending.success);
 
     if (inControl) {
       if (input.hit('ArrowUp')) rifle.dial(0.1, 0);
@@ -585,8 +673,11 @@ export class Session implements PlayerWorld {
         this.pendingAlarm = null;
         this.raiseAlarm(source);
       }
+      this.tape?.record(this.time);
     }
-    if (this.killCam?.missed) this.killCam = null;
+    this.watchVehicles();
+    // Only a kill is worth keeping
+    if (this.tape && !this.kill && this.flights.length === 0) this.tape = null;
     if (this.deferred && this.flights.length === 0) {
       const { reason, delay } = this.deferred;
       this.deferred = null;
@@ -606,32 +697,70 @@ export class Session implements PlayerWorld {
       }
     }
     this.updateCamera(realDt);
-    if (this.ending && (this.ending.success || this.flights.length === 0)) {
-      if (this.killCam) {
-        if (this.killCam.finished) this.finish();
-      } else if ((this.ending.in -= realDt) <= 0) this.finish();
-    }
+    if (this.kill && this.tape) {
+      if (this.watched(realDt, this.kill)) this.startReplay(this.kill, this.tape);
+    } else if (this.ending && (this.ending.success || this.flights.length === 0) && (this.ending.in -= realDt) <= 0) this.finish();
+  }
+
+  /** Has the player seen the whole fall? */
+  private watched(realDt: number, kill: Kill): boolean {
+    kill.watched += realDt;
+    kill.still = kill.target.settled ? kill.still + realDt : 0;
+    return kill.watched > WATCH.most || (kill.watched > WATCH.least && kill.still > WATCH.still);
+  }
+
+  private startReplay(kill: Kill, tape: Tape): void {
+    const { shot, target, hit, at, range } = kill;
+    const firedAt = at - shot.hit!.time;
+    this.d.ui.subtitle('', '', 0);
+    this.flights.length = 0; // a late second round has nothing left to decide
+    this.killCam = new KillCam(shot, tape, firedAt, target, hit.zone, this.collision, range, this.actors.all().filter((o) => o !== target && o.visible), kill.carrier);
+    this.broken = this.broken.filter((b) => b.object.userData.onMend && b.at >= firedAt);
+    target.showWound(-1);
+    for (const b of this.broken) (b.object.userData.onMend as ((p: THREE.Vector3) => void) | undefined)?.(b.point);
+    this.replay(0, this.killCam, false); // the first picture already comes from the new camera
+  }
+
+  /** The recorded shot from close up. The world around it runs on, slowed down. */
+  private replay(realDt: number, cam: KillCam, controllable: boolean): void {
+    const { d, player } = this;
+    const kill = this.kill!;
+    const firedAt = kill.at - cam.shot.hit!.time;
+    if (controllable && cam.skippable && d.input.hit('Mouse0', 'Space', 'Enter')) return this.finish();
+    this.timeScale = cam.timeScale();
+    const dt = realDt * this.timeScale;
+    const before = cam.time;
+    this.time += dt;
+    this.runtime.update(dt, this.time);
+    cam.update(realDt, dt, d.camera);
+    const passed = (moment: number) => moment > before && moment <= cam.time;
+    for (const b of this.broken) if (passed(b.at - firedAt)) this.shatter(b.object, b.point, b.normal);
+    if (cam.landed) kill.target.showWound(cam.time - cam.shot.hit!.time);
+    if (cam.struck) this.strike(kill.hit, cam.velocity);
+    if (kill.fell !== null && passed(kill.fell - firedAt)) d.audio.play('body-fall', { position: kill.target.position.clone(), volume: 0.5 });
+    if (cam.landed) d.effects.hideBullet();
+    else d.effects.showBullet(cam.position, cam.velocity, cam.time);
+    d.environment.focus(cam.progress > 0.78 ? this.focusPoint.copy(d.camera.position) : cam.position, 14);
+    this.updateRadio();
+    this.windAt(player.state.eye, this.time, this.windVector);
+    d.effects.update(dt, this.windVector);
+    if (cam.finished) this.finish();
   }
 
   private breakGlass(object: THREE.Object3D, point: THREE.Vector3, normal: THREE.Vector3): void {
+    if (this.tape) this.broken.push({ object, point: point.clone(), normal: normal.clone(), at: this.time });
+    this.shatter(object, point, normal);
+  }
+
+  private shatter(object: THREE.Object3D, point: THREE.Vector3, normal: THREE.Vector3): void {
     this.d.effects.impact(point, normal, 'glass', 1);
     this.d.audio.play('glass-break', { position: point.clone() });
     (object.userData.onBreak as ((p: THREE.Vector3) => void) | undefined)?.(point);
   }
 
   private updateCamera(realDt: number): void {
-    const { camera, environment, effects } = this.d;
+    const { camera, environment } = this.d;
     const p = this.player.state;
-    if (this.killCam) {
-      const shot = this.killCam.shot.hit ? null : this.killCam.shot;
-      this.killCam.update(realDt, camera);
-      if (!this.killCam.firstPerson) {
-        if (shot) effects.showBullet(shot.renderPosition(this.tmp), shot.bullet.velocity, this.time);
-        else effects.hideBullet();
-        environment.focus(this.killCam.progress > 0.78 || !shot ? this.focusPoint.copy(camera.position) : this.tmp, 14);
-        return;
-      }
-    }
     camera.position.copy(p.eye);
     camera.up.set(0, 1, 0);
     this.euler.set(this.player.aimPitch, this.player.aimYaw, -p.lean * 0.1 * (1 - p.aimBlend * 0.7));
@@ -672,15 +801,12 @@ export class Session implements PlayerWorld {
   }
 
   get inKillCam(): boolean {
-    return this.killCam !== null && !this.killCam.firstPerson;
+    return this.killCam !== null;
   }
 
   killCamInfo(): { range: number; speed: number; elapsed: number; zone?: BodyZone } {
-    const last = this.shots[this.shots.length - 1];
-    const flight = this.flights.find((f) => f.shot === this.killCam?.shot);
-    if (!flight) return { range: last?.range ?? 0, speed: last?.impactVelocity ?? 0, elapsed: last?.flightTime ?? 0, zone: last?.zone };
-    const b = flight.shot.bullet;
-    return { range: b.position.distanceTo(flight.origin), speed: b.velocity.length(), elapsed: b.time };
+    const cam = this.killCam!;
+    return { range: cam.position.distanceTo(cam.shot.origin), speed: cam.velocity.length(), elapsed: Math.min(cam.time, cam.shot.hit!.time), zone: cam.landed ? this.kill!.hit.zone : undefined };
   }
 
   get wind(): THREE.Vector3 {
@@ -694,7 +820,7 @@ export class Session implements PlayerWorld {
     return {
       time: this.time, mission: this.mission, player: p, rifle: this.rifle.state,
       wind: { speed: Math.hypot(this.windVector.x, this.windVector.z), relativeDeg: ((relative % 360) + 360) % 360 },
-      range: this.range, objective: this.objective, timeLeft: this.mission.timeLimit ? Math.max(0, this.mission.timeLimit - this.time) : null,
+      range: this.range, objective: this.ending?.success ? '' : this.objective, timeLeft: this.mission.timeLimit ? Math.max(0, this.mission.timeLimit - this.time) : null,
       alarm: this.alarm === 'none' && this.suspicion > 0.02 ? 'suspicious' : this.alarm, suspicion: this.suspicion,
       escapeLeft: this.alarm === 'alarmed' && this.mission.escapeSeconds ? Math.max(0, this.mission.escapeSeconds - (this.time - this.alarmAt)) : null,
       solution: this.solution, stale: this.stale, prompts, fps, noiseMask: this.noise,
