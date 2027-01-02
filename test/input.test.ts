@@ -61,4 +61,15 @@ describe('taking control of the rifle', () => {
     input.enabled = true;
     expect(input.active).toBe(false);
   });
+
+  it('plays on without the pointer after Escape and takes it with the next click', async () => {
+    let allow = false;
+    const { input, grant, deny } = capture(() => { queueMicrotask(() => (allow ? grant() : deny())); });
+    await input.lock();
+    input.listen(true);
+    expect([input.active, input.free]).toEqual([true, true]);
+    allow = true;
+    await input.capture(true);
+    expect([input.active, input.free, input.locked]).toEqual([true, false, true]);
+  });
 });

@@ -57,13 +57,15 @@ export class Game implements UiActions {
       if (this.mode === 'play' && !this.automated) this.pause();
     };
     canvas.addEventListener('click', () => {
-      if (this.mode === 'play' && !this.input.locked && !this.automated) void this.input.lock();
+      if (this.mode === 'play') void this.input.capture(true);
     });
+    addEventListener('blur', () => { if (this.mode === 'play' && this.input.free) this.pause(); });
     addEventListener('pointerdown', () => void m.audio.resume());
     addEventListener('keydown', (e) => {
       void m.audio.resume();
       if (e.code === 'Escape' && this.mode === 'play' && !this.input.locked) this.pause();
       if (e.code === 'KeyP' && this.mode === 'play') this.pause();
+      if (e.code !== 'Escape' && !e.repeat && this.mode === 'play') void this.input.capture(false);
     });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && this.mode === 'play' && !this.automated) this.pause();
@@ -108,7 +110,7 @@ export class Game implements UiActions {
   pause(): void {
     if (this.mode !== 'play') return;
     this.mode = 'paused';
-    this.input.enabled = false;
+    this.input.listen(false);
     this.input.reset();
     this.input.unlock();
     this.m.audio.setPaused(true);
@@ -121,17 +123,18 @@ export class Game implements UiActions {
     if (this.m.ui.screen() === 'ready' && this.session?.difficulty !== this.settings.difficulty) return this.retry();
     if (this.automated) return this.enter();
     const token = this.loadToken;
-    void this.input.lock().then(() => {
+    // Browsers do not hand over the pointer on Escape, and some never answer. Play goes on regardless: the next click or key gets it.
+    void Promise.race([this.input.lock(), new Promise((r) => setTimeout(r, 400))]).then(() => {
       if (token !== this.loadToken || this.mode !== 'paused') return;
-      if (this.input.locked) this.enter();
-      else this.m.ui.toast('Click again to capture the pointer. Check that your browser allows pointer lock.', 'bad');
+      this.enter();
+      if (this.input.free) this.m.ui.toast('Click to capture the mouse');
     });
   }
 
   private enter(): void {
     this.mode = 'play';
     this.input.reset();
-    this.input.enabled = true;
+    this.input.listen(true);
     this.m.audio.setPaused(false);
     this.m.ui.show('hud', { mission: this.current ?? undefined });
   }
@@ -140,7 +143,7 @@ export class Game implements UiActions {
     this.loadToken++;
     this.teardown();
     this.mode = 'menu';
-    this.input.enabled = false;
+    this.input.listen(false);
     this.input.unlock();
     this.m.ui.show('missions');
   }
@@ -219,7 +222,7 @@ export class Game implements UiActions {
     // First visit, or pointer lock was lost while loading. Keep the last warm-up frame
     // in the hide and wait for a gesture without spending any of the player's time.
     this.mode = 'paused';
-    this.input.enabled = false;
+    this.input.listen(false);
     this.input.reset();
     audio.setPaused(true);
     ui.show('ready', { mission });
@@ -283,7 +286,7 @@ export class Game implements UiActions {
     this.mode = 'debrief';
     // Keep the last picture under the report even if a simulation-only step ended the mission.
     this.redraw = true;
-    this.input.enabled = false;
+    this.input.listen(false);
     this.input.reset();
     this.input.unlock();
     const previousBest = this.progress.completed[result.missionId]?.bestScore;

@@ -16,6 +16,10 @@ export class Input {
   touchpad = false;
   private pressTimer = 0;
   private frozenUntil = 0;
+  /** In play while the browser still keeps the pointer: it refuses to hand it over on Escape and shortly after a release. Moving the mouse aims all the same. */
+  private loose = false;
+  private asking = false;
+  private refused = false;
   /** Automated runs have no pointer lock. */
   virtual = false;
   onLockLost: (() => void) | null = null;
@@ -34,6 +38,8 @@ export class Input {
     addEventListener('blur', () => this.down.clear());
     addEventListener('mousedown', (e) => {
       if (!this.active) return;
+      // This click captures the pointer, it must not fire. Where the browser never allows that, the next one does.
+      if (this.free && !this.refused) return;
       this.down.add(`Mouse${e.button}`);
       if (this.touchpad && e.button === 0) {
         // A tap while repositioning the finger must not fire
@@ -60,6 +66,7 @@ export class Input {
     addEventListener('wheel', (e) => this.active && !this.touchpad && (this.wheel += Math.sign(e.deltaY)), { passive: true });
     document.addEventListener('pointerlockchange', () => {
       this.locked = document.pointerLockElement === this.element;
+      this.showCursor();
       if (!this.locked) {
         this.down.clear();
         if (this.enabled) this.onLockLost?.();
@@ -86,7 +93,33 @@ export class Input {
   };
 
   get active(): boolean {
-    return this.enabled && (this.locked || this.virtual);
+    return this.enabled && (this.locked || this.virtual || this.loose);
+  }
+
+  /** In play without the pointer */
+  get free(): boolean {
+    return this.enabled && this.loose && !this.locked && !this.virtual;
+  }
+
+  /** Start or stop listening. Play goes on without the pointer until `capture()` gets it. */
+  listen(on: boolean): void {
+    this.enabled = this.loose = on;
+    this.refused = false;
+    this.showCursor();
+  }
+
+  /** A click or a key in play: take the pointer if the browser has not given it yet */
+  async capture(click: boolean): Promise<void> {
+    if (!this.free || this.asking) return;
+    this.asking = true;
+    await this.lock();
+    this.asking = false;
+    if (!this.enabled) this.unlock(); // paused in the meantime
+    else if (click) this.refused = !this.locked;
+  }
+
+  private showCursor(): void {
+    if (this.element.style) this.element.style.cursor = this.free ? 'none' : '';
   }
 
   async lock(): Promise<void> {
