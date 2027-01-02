@@ -19,7 +19,7 @@ First Light opens with Harrow beside the car, with a second stationary opportuni
 
 ## The round in flight
 Every shot can be seen: a bright tracer head and a vapour trail that drifts with the wind (`core/tracer.ts`), in the scope and from the hip,
-also on a miss. The replay follows the spinning bullet into the target and then cuts to the fall (`core/killcam.ts`).
+also on a miss. While a long shot climbs out of the glass, a glow at its edge shows where the round is. The replay follows the spinning bullet into the target and then cuts to the fall (`core/killcam.ts`).
 The scope is drawn against the 32° a screen covers on a desk, not the 60° of the view without it (`GLASS` in `core/math.ts`), so a person at
 200 m fills about a third of the glass at 20×. Anything new that appears with a shot has to be drawn once in `Effects.warm()`, and code that first
 runs at the hit has to run once there too: the first call costs several times more than the next ones.

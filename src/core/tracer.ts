@@ -88,8 +88,21 @@ class Trace {
     this.trace.setXYZW(i + 1, 1, y, head, alpha);
   }
 
-  update(dt: number, wind: THREE.Vector3, eye: THREE.Vector3, pixelAngle: number, height: number): void {
+  /**
+   * A long shot climbs out of a strong scope for a good part of its flight. Keep a glow at the edge of the glass where it went.
+   * `rim` is the radius of the glass in half screen heights. Returns how far outside the round is, 0 for inside.
+   */
+  private hold(point: THREE.Vector3, camera: THREE.PerspectiveCamera, rim: number): number {
+    const p = this.axis.copy(point).applyMatrix4(camera.matrixWorldInverse), scale = camera.projectionMatrix.elements[5] / -p.z, r = Math.hypot(p.x, p.y) * scale;
+    if (p.z > -1 || r <= rim) return 0;
+    p.x *= rim / r; p.y *= rim / r;
+    point.copy(p.applyMatrix4(camera.matrixWorld));
+    return r / rim - 1;
+  }
+
+  update(dt: number, wind: THREE.Vector3, camera: THREE.PerspectiveCamera, pixelAngle: number, height: number, rim: number): void {
     if (!this.shot) return;
+    const eye = camera.position;
     const { track, hit, bullet } = this.shot;
     if (hit) this.sinceHit += dt;
     if (this.sinceHit >= LIFE) return this.clear();
@@ -110,9 +123,10 @@ class Trace {
       this.pair(n, width, phase, 0, alpha);
       n += 2;
     }
-    const hot = 1 - smooth(0, 0.075, this.sinceHit);
+    let hot = 1 - smooth(0, 0.075, this.sinceHit);
     if (hot > 0) {
       point.copy(bullet.position);
+      hot *= 1 - 0.2 * smooth(0, 0.35, this.hold(point, camera, rim));
       ray.subVectors(point, eye);
       const distance = ray.length(), pixel = pixelAngle * distance;
       const radius = Math.max(14, height * 0.02) * pixel * (1 + 0.55 * (1 - smooth(0, 145, distance)));
@@ -163,9 +177,9 @@ export class Tracer {
     t.shot = shot;
   }
 
-  update(dt: number, wind: THREE.Vector3, camera: THREE.PerspectiveCamera, height: number): void {
+  update(dt: number, wind: THREE.Vector3, camera: THREE.PerspectiveCamera, height: number, rim = Infinity): void {
     const pixelAngle = 2 / (height * camera.projectionMatrix.elements[5]);
-    for (const t of this.traces) t.update(dt, wind, camera.position, pixelAngle, height);
+    for (const t of this.traces) t.update(dt, wind, camera, pixelAngle, height, rim);
   }
 
   clear(): void {

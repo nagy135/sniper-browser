@@ -63,3 +63,21 @@ it('follows independent tracks, lets the wake widen and drift after impact, then
   tracer.clear();
   expect(root.children.every((m) => !m.visible)).toBe(true);
 });
+
+it('holds a glow at the edge of the glass while the round is outside it', () => {
+  const root = new THREE.Group(), tracer = new Tracer(root, new THREE.Color()), mesh = root.children[0] as THREE.Mesh;
+  const camera = new THREE.PerspectiveCamera(1.8, 16 / 9), shot = flight(0.5);
+  const seen = (pitch: number) => {
+    camera.rotation.x = pitch; camera.updateMatrixWorld(true);
+    tracer.follow(shot); tracer.update(0, still, camera, 720, 0.85);
+    const head = across(mesh, 0).lerp(across(mesh, 2), 1.6 / 2.6), p = head.clone().project(camera);
+    return { head, r: Math.hypot(p.x * camera.aspect, p.y), y: p.y };
+  };
+  const on = Math.atan2(shot.bullet.position.y, -shot.bullet.position.z);
+  expect(seen(on).head.distanceTo(shot.bullet.position)).toBeLessThan(0.0002);
+  for (const off of [-0.03, 0.03]) {
+    const { r, y } = seen(on + off);
+    expect(r).toBeCloseTo(0.85, 2);
+    expect(Math.sign(y)).toBe(-Math.sign(off));
+  }
+});

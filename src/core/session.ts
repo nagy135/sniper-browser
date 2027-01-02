@@ -817,7 +817,7 @@ export class Session implements PlayerWorld {
       }
     }
     this.updateCamera(realDt);
-    d.effects.tracer.update(dt, this.windVector, d.camera, d.renderer.domElement.height);
+    d.effects.tracer.update(dt, this.windVector, d.camera, d.renderer.domElement.height, this.scoped ? 0.85 : Infinity);
     const left = this.kill ? this.watchFall(realDt, this.kill) : 0;
     if (!this.ending || this.flights.length > 0) return;
     if (this.kill && this.tape) {
