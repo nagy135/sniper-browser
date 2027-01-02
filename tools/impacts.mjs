@@ -8,7 +8,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1120, height: 630 } });
   page.on('pageerror', (e) => { console.error(e); process.exitCode = 1; });
   page.on('console', (m) => { if (m.type() === 'error') { console.error(m.text()); process.exitCode = 1; } });
-  await page.goto('http://localhost:5199/');
+  await page.goto((process.argv[2] ?? 'http://localhost:5199/') + '?debug');
   await page.waitForFunction('window.__ready', null, { timeout: 90000 });
   await page.evaluate(() => game.debug.speed(0));
   for (const [mission, at, zone, blood] of [
@@ -28,7 +28,14 @@ try {
       };
       g.debug.skip(at);
       check(t.visible && t.alive, 'target unavailable');
-      if (mission === 'm01' && at < 1) check(s.wallsAround(t.position).length, 'parked car missing at opening');
+      if (mission === 'm01' && at < 1) {
+        const car = s.shadowOnlyDynamic.find((o) => o.getObjectByName('door-left'));
+        const from = t.position.clone(); from.y += 0.65;
+        const door = s.collision.raycast(from, car.position.clone().setY(from.y));
+        check(door?.object.name === 'door-left', 'parked car missing at opening');
+        check(s.wallsAround(t.position).some((w) => Math.abs(w.distanceToPoint(door.point)) < 0.05),
+          'fall can pass through the car door');
+      }
       const start = pos('chest');
       if (zone === 'leg') {
         // Aim midway down the shin, away from the torso.
@@ -61,12 +68,21 @@ try {
       check(hit.distanceTo(live) > 0.02, 'no impact motion');
       run(() => s.kill.watched >= 2.2, 3);
       const settled = pos('chest');
-      check(settled.y < start.y - 0.6, 'fall never reached the ground');
       if (mission === 'm07') {
+        // The padded bench and the engine cover are above deck level. Look
+        // for support under the body, even if the chest is propped up.
+        const rag = t.ragdoll;
+        const supported = rag.bodies.some((body) => ['pelvis', 'chest', 'belly', 'thighL', 'thighR'].includes(body.name)
+          && body.balls.some((ball) => {
+            const p = ball.at.clone().applyQuaternion(body.q).add(body.x);
+            const gap = (p.y - rag.ground(p.x, p.z, p.y + 0.4)) * ball.normal.y - ball.r;
+            return Math.abs(gap) < 0.05;
+          }));
+        check(supported && settled.y < start.y - 0.35, 'unsupported fall on the launch, chest drop ' + (start.y - settled.y).toFixed(2));
         check(t.carrier, 'no deck');
         const local = t.carrier.worldToLocal(settled.clone());
         check(Math.abs(local.x) < 1.15 && local.z > -4.1 && local.z < 1.8, 'body left the moving launch');
-      }
+      } else check(settled.y < start.y - 0.6, 'fall never reached the ground');
       run(() => s.killCam, 3);
       check(pos('chest').y > start.y - 0.2, 'replay did not rewind the pose');
       check(!b.stains.some((mark) => mark.mesh.visible), 'marks visible before impact');

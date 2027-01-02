@@ -45,6 +45,7 @@ class GameUi implements Ui {
   private intelFrom: HTMLElement | null = null;
   private aimView = -1; // which picture of the aiming hint is open
   private aimFrom: HTMLElement | null = null;
+  private readonly dossierSize = new ResizeObserver(() => this.updateScrollHint());
   private readonly transmissions: S.Transmission[] = [];
   private subTimer = 0;
   private subEnd = 0;
@@ -63,6 +64,7 @@ class GameUi implements Ui {
     still.className = 'title-still';
     root.replaceChildren(still, this.hudView.root, this.cam.root, this.intel, this.menu, this.aim, this.subs, this.toasts, this.black);
     this.hudView.showFps = settings.showFps;
+    root.addEventListener('scroll', () => this.updateScrollHint(), true);
     this.menu.addEventListener('click', (e) => this.onClick(e));
     this.menu.addEventListener('input', (e) => this.onInput(e));
     this.menu.addEventListener('submit', (e) => e.preventDefault());
@@ -124,6 +126,7 @@ class GameUi implements Ui {
     this.menu.className = html ? `screen on screen-${screen}` : 'screen';
     this.menu.innerHTML = html;
     this.menu.scrollTop = 0;
+    this.watchDossier();
     if (!html) { (document.activeElement as HTMLElement | null)?.blur?.(); return; }
 
     if (screen === 'missions') this.setupMissions();
@@ -369,6 +372,29 @@ class GameUi implements Ui {
     this.hudView.update(state);
   }
 
+  private watchDossier(): void {
+    this.dossierSize.disconnect();
+    this.intel.classList.remove('more-below');
+    this.menu.classList.remove('more-below');
+    const host = this.intelOpen ? this.intel : this.menu;
+    const sheet = host.querySelector<HTMLElement>('.dossier');
+    if (!sheet) return;
+    this.dossierSize.observe(host);
+    this.dossierSize.observe(sheet);
+    for (const column of sheet.children) this.dossierSize.observe(column);
+    this.updateScrollHint();
+  }
+
+  private updateScrollHint(): void {
+    if (!this.intelOpen && this.current !== 'briefing') return;
+    const host = this.intelOpen ? this.intel : this.menu;
+    const sheet = host.querySelector<HTMLElement>('.dossier');
+    if (!sheet) return;
+    // In a narrow menu the whole screen scrolls, including its mission photo.
+    const scroller = getComputedStyle(sheet).overflowY === 'visible' ? host : sheet;
+    host.classList.toggle('more-below', scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop > 2);
+  }
+
   private closeIntel(): void {
     const resume = this.resumeAfterIntel;
     this.resumeAfterIntel = false;
@@ -389,6 +415,7 @@ class GameUi implements Ui {
     this.intel.inert = !open;
     this.menu.inert = open;
     this.root.classList.toggle('intel-open', open);
+    this.watchDossier();
     if (open) pick(this.intel, '.sheet').focus({ preventScroll: true });
     else {
       this.hudView.recallObjective();

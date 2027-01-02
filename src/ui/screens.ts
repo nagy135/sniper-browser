@@ -67,18 +67,18 @@ export function radioLog(lines: readonly Transmission[]): string {
 export function dossier(m: MissionDef): string {
   const b = m.brief;
   return `<article class="sheet dossier" aria-label="Briefing for ${esc(m.codename)}" tabindex="-1">
+    <header class="identity">
+      ${m.index > 0 ? `<img src="${assetUrl('assets/ui/portrait-' + m.id + '.webp')}" width="360" height="450" alt="Identification photo of ${esc(b.target.name)}" draggable="false">` : ''}
+      <div><p class="file-number">Target ${String(m.index).padStart(2, '0')} / ${esc(m.codename)}</p>
+        <h2>${esc(b.target.name)}</h2>${b.target.alias ? `<p class="alias">Known as ${esc(b.target.alias)}</p>` : ''}
+      </div>
+    </header>
+    <section class="orders"><h3>Objectives</h3><ul>${b.objectives.map((o) => `<li>${esc(o)}</li>`).join('')}</ul></section>
     <div><section class="who">
-      <header class="identity">
-        ${m.index > 0 ? `<img src="${assetUrl('assets/ui/portrait-' + m.id + '.webp')}" width="360" height="450" alt="Identification photo of ${esc(b.target.name)}" draggable="false">` : ''}
-        <div><p class="file-number">Target ${String(m.index).padStart(2, '0')} / ${esc(m.codename)}</p>
-          <h2>${esc(b.target.name)}</h2>${b.target.alias ? `<p class="alias">Known as ${esc(b.target.alias)}</p>` : ''}
-        </div>
-      </header>
       <p class="desc">${esc(b.target.description)}</p>
       ${b.target.tells.length ? `<h3 class="pencil">How to know the target</h3><ul class="tells">${b.target.tells.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}</section>
     ${b.hints.length || m.aim.length ? `<section class="hints"><h3>Advice</h3>${m.aim.length ? '<button class="aim-hint" data-act="aim-hint">Show me where to aim</button>' : ''}${b.hints.map((x) => `<p>${esc(x)}</p>`).join('')}</section>` : ''}</div>
     <div><section class="situation"><h3>Situation</h3>${b.situation.map((p) => `<p>${esc(p)}</p>`).join('')}</section>
-    <section class="orders"><h3>Objectives</h3><ul>${b.objectives.map((o) => `<li>${esc(o)}</li>`).join('')}</ul></section>
     <section class="intel"><h3>Conditions</h3><dl>${b.intel.map((i) => `<div><dt>${esc(i.label)}</dt><dd>${esc(i.value)}</dd></div>`).join('')}</dl></section></div>
   </article>`;
 }

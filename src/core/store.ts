@@ -26,7 +26,13 @@ function write(key: string, value: unknown): void {
   }
 }
 
-export const loadSettings = (): Settings => read(SETTINGS_KEY, DEFAULT_SETTINGS);
+export function loadSettings(): Settings {
+  // Start without camera sweeps or blur when requested by the OS. An explicit
+  // choice in Settings still takes precedence, independently for each option.
+  const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  return read(SETTINGS_KEY, reduce ? { ...DEFAULT_SETTINGS, motionBlur: false, killCam: false } : DEFAULT_SETTINGS);
+}
+
 export const saveSettings = (s: Settings): void => write(SETTINGS_KEY, s);
 export const loadProgress = (): Progress => read<Progress>(PROGRESS_KEY, { completed: {}, unlocked: ['m01'] });
 export const saveProgress = (p: Progress): void => write(PROGRESS_KEY, p);

@@ -470,7 +470,12 @@ export class Session implements PlayerWorld {
       const normal = hit.normal.clone().setY(0).normalize();
       if (from.clone().sub(hit.point).dot(normal) < 0) normal.negate();
       const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, hit.point);
-      if (!planes.some((p) => p.normal.dot(normal) > 0.95 && Math.abs(p.constant - plane.constant) < 0.25)) planes.push(plane);
+      // Compare parallel faces at the actor. World-space plane constants
+      // vary with the map origin, and a recessed panel behind a door must
+      // never displace the nearer surface just because its ray came first.
+      const parallel = planes.find((p) => p.normal.dot(normal) > 0.95);
+      if (!parallel) planes.push(plane);
+      else if (plane.distanceToPoint(at) < parallel.distanceToPoint(at)) parallel.copy(plane);
     }
     return planes;
   }

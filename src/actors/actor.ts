@@ -5,7 +5,7 @@ import { underHat, type ClipMeta, type ModelAsset } from './assets';
 import { CATALOGUE } from './catalogue';
 import { Flinch } from './flinch';
 import { accessory, buildProp, sling, type PropKind } from './props';
-import { Ragdoll } from './ragdoll';
+import { LimbMotion, Ragdoll } from './ragdoll';
 import { Bleeding, tinted } from './wounds';
 import { cutFor, cutOpen, fragments, groundStain, skull, wallStain, type WoundKit } from './wound';
 import { basis, makeCapsules, rotateWorld, setWorldQuat, twoBone, updateCapsules, wpos, wquat, type BoneMap, type Capsule } from './rig';
@@ -61,6 +61,8 @@ export class ActorImpl implements Actor {
   private raw = new Map<THREE.Bone, THREE.Quaternion>(); private rawPos = V(); private hasRaw = false;
   private alarmT = 0; private alarmDelay = 0; private alarmStage: 'none' | 'wait' | 'startled' | 'act' = 'none'; private source = V(); private reaction: 'cower' | 'run' | 'aim' | 'escape' = 'cower';
   private injury: Flinch | null = null;
+  private duckedAt = -Infinity;
+  private readonly motion = new LimbMotion();
   private cloth: Bleeding | null = null;
   private clothAtImpact = 0;
   private headYaw = 0; private headPitch = 0; private seed = Math.random() * 100; private time = 0; private ragdoll: Ragdoll | null = null; private falling: Loose[] = []; private walls: THREE.Plane[] = [];
@@ -187,7 +189,7 @@ export class ActorImpl implements Actor {
   kill(hit: ActorHit, impulse: THREE.Vector3, walls: THREE.Plane[] = [], blood = true): void {
     if (!this.alive) return; this.walls = walls; this.clothAtImpact = this.time; this.fresh(); this.alive = false; this.overlay = null; const v = this.velocity.clone();
     for (const m of this.meshes) m.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.6, 0), 4.5);
-    this.ragdoll = new Ragdoll(this.bones, this.rootBone, this.scale, v, impulse, hit.zone, hit.point, this.host.ground, () => this.host.emit(this, 'fell'), this.spec.model.startsWith('party-woman'), walls);
+    this.ragdoll = new Ragdoll(this.bones, this.rootBone, this.scale, v, impulse, hit.zone, hit.point, this.host.ground, () => this.host.emit(this, 'fell'), this.spec.model.startsWith('party-woman'), walls, this.motion);
     for (const h of this.held) if (h.hand !== 'back') this.release(h, this.object);
     if (blood && hit.zone === 'head') this.burstHead(hit.point, impulse, v);
     this.held = []; this.velocity.set(0, 0, 0); this.host.emit(this, 'killed');
@@ -302,14 +304,24 @@ export class ActorImpl implements Actor {
 
   private react(dt: number): void {
     this.alarmT += dt; const role = this.spec.role;
-    if (this.alarmStage === 'wait') { if (this.alarmT >= this.alarmDelay) { this.alarmStage = 'startled'; this.alarmT = 0; if (!/^(sit|crouch|cower)/.test(this.current)) this.play(role === 'guard' && this.hasRifle ? 'guard-idle' : 'startled', 0.14); } else if (this.moving) return; else { this.alarmStage = 'none'; const t = this.alarmT; this.runStep(dt); this.alarmStage = 'wait'; this.alarmT = t; } return; }
+    if (this.alarmStage === 'wait') {
+      if (this.alarmT >= this.alarmDelay) {
+        this.alarmStage = 'startled'; this.alarmT = 0;
+        // Keep the seat or crouch clip running. The standing reaction would lift the pelvis off its support.
+        if (/^(sit|crouch|cower)/.test(this.current)) this.duckedAt = this.time;
+        else this.play(role === 'guard' && this.hasRifle ? 'guard-idle' : 'startled', 0.14);
+      } else if (!this.moving) {
+        this.alarmStage = 'none'; const t = this.alarmT; this.runStep(dt); this.alarmStage = 'wait'; this.alarmT = t;
+      }
+      return;
+    }
     if (this.alarmStage === 'startled') {
       if (role === 'guard') this.yawGoal = Math.atan2(this.source.x - this.position.x, this.source.z - this.position.z);
       if (this.alarmT < (role === 'target' ? 0.6 : role === 'guard' ? 0.3 : 0.7)) return;
       this.alarmStage = 'act'; this.alarmT = 0;
       if (role === 'guard') { this.reaction = 'aim'; this.play(this.hasRifle ? 'guard-aim' : 'crouch', 0.3); return; }
       const flight = this.spec.escape ?? this.flight(role === 'target');
-      if (flight && (role === 'target' || this.spec.escape || Math.random() < 0.5)) { this.reaction = role === 'target' ? 'escape' : 'run'; this.escaping = role === 'target' || !!this.spec.escape; this.setScript(flight, false); } else { this.reaction = 'cower'; this.play('cower', 0.35); }
+      if (flight && (role === 'target' || this.spec.escape || Math.random() < 0.5)) { this.reaction = role === 'target' ? 'escape' : 'run'; this.escaping = role === 'target' || !!this.spec.escape; this.setScript(flight, false); } else { this.reaction = 'cower'; this.play(this.current.startsWith('sit') ? 'sit-look' : 'cower', 0.35); }
       return;
     }
     if (this.reaction === 'aim') { if (this.hasRifle) { const base = Math.atan2(this.source.x - this.position.x, this.source.z - this.position.z); this.yawGoal = base + Math.sin(this.time * 0.45 + this.seed) * 0.35; } return; }
@@ -345,6 +357,7 @@ export class ActorImpl implements Actor {
     this.mixer.update(dt); this.object.updateMatrixWorld(true);
     this.rawPos.copy(this.rootBone.position); for (const b of Object.values(this.bones)) { let q = this.raw.get(b); if (!q) this.raw.set(b, (q = Q())); q.copy(b.quaternion); } this.hasRaw = true;
     this.overlays(dt); this.object.updateMatrixWorld(true);
+    this.motion.sample(this.object, this.bones, dt);
   }
 
   private overlays(dt: number): void {
@@ -361,13 +374,25 @@ export class ActorImpl implements Actor {
     const lean = W('lean'); if (lean > 0) { rotateWorld(B.Root, Q().setFromAxisAngle(r, 0.13 * lean)); this.rootBone.position.y -= 0.018 * lean; this.object.updateMatrixWorld(true); this.plantFeet(f, r, 0.2 * lean, lean); }
     // A hit replaces the generic alarm gesture, including when someone was already reacting to the shot.
     if (this.injury && this.time - this.injury.at >= 4) this.injury = null;
-    const st = W('startled') * (this.injury ? 1 - smooth((this.time - this.injury.at) / 0.12) : 1); if (st > 0) {
+    const unhurt = this.injury ? 1 - smooth((this.time - this.injury.at) / 0.12) : 1;
+    const st = W('startled') * unhurt; if (st > 0) {
       const k = st * (0.75 + 0.25 * Math.exp(-this.overlayT * 2)); this.rootBone.position.y -= 0.07 * k * S; this.object.updateMatrixWorld(true); this.plantFeet(f, r, 0, 1); bend('Spine1', r, -0.16 * k); bend('Spine2', r, -0.12 * k); bend('Head', r, 0.16 * k);
       for (const [s, sg] of [['L', -1], ['R', 1]] as const) { const sh = wpos(B[`${s}_UpperArm`], V()); twoBone(B[`${s}_UpperArm`], B[`${s}_Forearm`], B[`${s}_Hand`], sh.addScaledVector(f, 0.3).addScaledVector(r, sg * 0.03).addScaledVector(UP, s === 'R' ? -0.02 : -0.1), V().copy(UP).multiplyScalar(-1).addScaledVector(r, sg * 0.6), k); }
     }
-    const co = W('cower'); if (co > 0) {
+    // Shoulders rise before the hands come up. Let the body unfold into the next clip without moving the hips.
+    const since = this.time - this.duckedAt;
+    const duck = since < 1.15 ? (1 - smooth((since - 0.43) / 0.72)) * unhurt : 0;
+    if (duck > 0) {
+      const tuck = duck * smooth(since / 0.11) * (1 - 0.65 * smooth((since - 0.12) / 0.28));
+      bend('Spine2', r, -0.15 * tuck);
+      bend('L_Clavicle', f, 0.19 * tuck); bend('R_Clavicle', f, -0.19 * tuck);
+    }
+    const co = Math.max(W('cower'), 0.94 * duck * smooth((since - 0.05) / 0.23));
+    if (co > 0) {
+      // Arms coming up from the lap have to pass in front of the chest.
+      const arc = 0.52 * S * (1 - co) * duck;
       bend('Spine1', r, -0.22 * co); bend('Neck', r, -0.3 * co); bend('Head', r, -0.25 * co); const head = wpos(B.Head, V()).addScaledVector(V().setFromMatrixColumn(B.Head.matrixWorld, 0).normalize(), 0.13);
-      for (const [s, sg] of [['L', -1], ['R', 1]] as const) twoBone(B[`${s}_UpperArm`], B[`${s}_Forearm`], B[`${s}_Hand`], head.clone().addScaledVector(r, sg * 0.125).addScaledVector(f, -0.0), V().copy(f).addScaledVector(r, sg * 0.7).addScaledVector(UP, -0.4), co);
+      for (const [s, sg] of [['L', -1], ['R', 1]] as const) twoBone(B[`${s}_UpperArm`], B[`${s}_Forearm`], B[`${s}_Hand`], head.clone().addScaledVector(r, sg * 0.125).addScaledVector(f, arc), V().copy(f).addScaledVector(r, sg * 0.7).addScaledVector(UP, -0.4), co);
       for (const [s, sg] of [['L', -1], ['R', 1]] as const) this.orientHand(s, V().copy(UP).multiplyScalar(0.55).addScaledVector(r, -sg * 0.75).addScaledVector(f, -0.35).normalize(), V().copy(f).negate().addScaledVector(UP, 0.2).normalize(), co);
     }
     this.footing(f);

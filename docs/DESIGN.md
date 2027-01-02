@@ -14,13 +14,14 @@ a small hide and never clears rooms. Shooting anyone except the target fails the
 
 ## Taking the rifle
 The first unfinished contract opens in the hide. One gesture captures the pointer and starts the mission. Every contract is
-available from Missions. B opens the briefing before taking the rifle. During play, Tab pauses for the briefing. H keeps the live view and shows identification details.
+available from Missions. B opens the briefing before taking the rifle. During play, Tab pauses for the briefing and the last four radio transmissions, even with subtitles off. H shows identification details while you keep aiming.
 First Light opens with Harrow beside the car, with a second stationary opportunity during his phone call.
 
 ## After the hit
 The shot takes nothing out of the player's hands. The round flies in real time, the target falls in the scope, and the player can keep aiming.
-Once the body lies still (2.4 to 4 s) the kill cam replays the shot from close up; a click skips it. The replay shows recorded movement
-(`core/tape.ts`), so it always matches what was seen. The fall is a rigid-body simulation (`actors/ragdoll.ts`): muscles let go, gravity does the rest.
+After the live fall (2.4 to 4 s), the optional replay follows the shot. Click or press Space to skip. When the OS requests reduced motion, new profiles start with replay and motion blur off. Both options remain available in Settings.
+The replay uses recorded movement (`core/tape.ts`). Its camera tests views against the pose at impact, during the fall and at rest.
+The rigid-body simulation (`actors/ragdoll.ts`) inherits the last two animated poses so a swinging hand or foot can carry through the hit.
 
 Arm and leg hits on the target layer a side-specific response over the live animation and escape script. A struck hand can
 drop its prop. On a fatal hit, the body inherits the actor’s motion relative to any moving deck. The recording includes

@@ -43,6 +43,55 @@ const t1 = V(), t2 = V(), t3 = V(), t4 = V(), t5 = V(), t6 = V(), t7 = V(), t8 =
 const q1 = Q(), q2 = Q(), q3 = Q(), qi = Q(), qr = Q();
 const m1 = new THREE.Matrix4();
 
+const LIMBS = (['L', 'R'] as const).flatMap((side) =>
+  [['UpperArm', 'upper'], ['Forearm', 'fore'], ['Hand', 'hand'], ['Thigh', 'thigh'], ['Calf', 'calf'], ['Foot', 'foot']].map(([bone, body]) =>
+    ({ bone: `${side}_${bone}`, body: body + side })));
+
+/** Last two evaluated poses. The live path only copies matrices, even when the scope brings a crowd into full detail. */
+export class LimbMotion {
+  private readonly limbs = LIMBS.map(l => ({ ...l, last: new THREE.Matrix4(), now: new THREE.Matrix4() }));
+  private readonly last = new THREE.Matrix4();
+  private readonly now = new THREE.Matrix4();
+  private dt = 0;
+  private actor?: THREE.Object3D;
+
+  sample(actor: THREE.Object3D, bones: BoneMap, dt: number): void {
+    if (dt <= 0) return;
+    this.dt = this.actor && dt >= 0.001 && dt <= 0.15 ? dt : 0;
+    this.actor = actor;
+    this.last.copy(this.now);
+    this.now.copy(actor.matrixWorld);
+    for (const l of this.limbs) {
+      const old = l.last;
+      l.last = l.now;
+      l.now = old.copy(bones[l.bone].matrixWorld);
+    }
+  }
+
+  seed(bodies: Body[], bones: BoneMap, scale: number): void {
+    if (!this.dt || !this.actor) return;
+    // The deck can move between animation and impact. Align the last pose with the actor at the actual hit.
+    const align = this.last.clone().invert().premultiply(this.actor.matrixWorld);
+    const momentum = V();
+    for (const l of this.limbs) {
+      const b = bodies.find(b => b.name === l.body)!;
+      // Move the centre of mass back with the bone, including its rotation around the joint.
+      const back = m1.copy(bones[l.bone].matrixWorld).invert().premultiply(l.last).premultiply(align);
+      const v = t1.copy(b.x).applyMatrix4(back).sub(b.x).multiplyScalar(-1 / this.dt);
+      const q = q1.setFromRotationMatrix(back);
+      const w = t2.set(q.x, q.y, q.z).multiplyScalar((q.w < 0 ? 2 : -2) / this.dt);
+      // Discontinuous poses (a clip cut or a flipped IK elbow) are not physical swings.
+      if (v.lengthSq() > (12 * scale) ** 2 || w.lengthSq() > 32 ** 2) continue;
+      b.v.copy(v).clampLength(0, 5 * scale);
+      b.w.copy(w).clampLength(0, 12);
+      momentum.addScaledVector(b.v, b.m);
+    }
+    // The animation can redistribute momentum between limbs but must never launch the body.
+    momentum.divideScalar(bodies.reduce((sum, b) => sum + b.m, 0));
+    for (const b of bodies) b.v.sub(momentum);
+  }
+}
+
 /** out = inverse inertia of `b` applied to the world vector `v` */
 function inertia(b: Body, v: Vec, out: Vec): Vec {
   qi.copy(b.q).conjugate();
@@ -81,10 +130,11 @@ export class Ragdoll {
 
   constructor(
     private readonly bones: BoneMap, private readonly root: THREE.Bone, private readonly scale: number, velocity: Vec, impulse: Vec, zone: BodyZone, hit: Vec,
-    private readonly ground: (x: number, z: number, y: number) => number, private readonly onImpact: () => void, dress = false, private walls: THREE.Plane[] = [],
+    private readonly ground: (x: number, z: number, y: number) => number, private readonly onImpact: () => void, dress = false, private walls: THREE.Plane[] = [], motion?: LimbMotion,
   ) {
     this.build(dress);
     this.muscles(zone, hit, impulse);
+    motion?.seed(this.bodies, bones, scale);
     this.launch(velocity, impulse, zone, hit);
     this.track();
   }
@@ -310,7 +360,7 @@ export class Ragdoll {
     const feet = this.bodies.reduce((y, b) => Math.min(y, b.wa.y, b.wb.y), Infinity);
     for (const b of this.bodies) {
       // A swaying body moves most at the top; a planted foot not at all
-      b.v.copy(velocity).addScaledVector(sway, clamp((b.x.y - feet) / 1.2, 0, 1));
+      b.v.add(velocity).addScaledVector(sway, clamp((b.x.y - feet) / 1.2, 0, 1));
     }
     const struck: Record<BodyZone, string[]> = { head: ['head'], neck: ['head', 'chest'], chest: ['chest'], abdomen: ['belly'], pelvis: ['pelvis'], arm: ['upperL', 'upperR', 'foreL', 'foreR'], leg: ['thighL', 'thighR', 'calfL', 'calfR'] };
     const b = this.bodies.filter((x) => struck[zone].includes(x.name)).sort((x, y) => x.x.distanceToSquared(hit) - y.x.distanceToSquared(hit))[0];
@@ -331,10 +381,8 @@ export class Ragdoll {
       if (bone) this.drives.push({ bone, body: b, p: wpos(bone, V()).sub(b.x0).applyQuaternion(b.inv0), q: b.inv0.clone().multiply(wquat(bone, Q())), blend: blend ? by.get(blend) : undefined });
     };
     drive('Pelvis', 'pelvis'); drive('Spine', 'belly', 'pelvis'); drive('Spine1', 'belly'); drive('Spine2', 'chest', 'belly'); drive('Neck', 'chest', 'head'); drive('Head', 'head');
-    for (const S of ['L', 'R']) {
-      drive(`${S}_Clavicle`, 'chest'); drive(`${S}_UpperArm`, `upper${S}`); drive(`${S}_Forearm`, `fore${S}`); drive(`${S}_Hand`, `hand${S}`);
-      drive(`${S}_Thigh`, `thigh${S}`); drive(`${S}_Calf`, `calf${S}`); drive(`${S}_Foot`, `foot${S}`);
-    }
+    drive('L_Clavicle', 'chest'); drive('R_Clavicle', 'chest');
+    for (const l of LIMBS) drive(l.bone, l.body);
     const p = by.get('pelvis')!;
     this.rootRest.copy(wpos(this.root, V())).sub(p.x0).applyQuaternion(p.inv0);
     this.rootTurn.copy(p.inv0).multiply(wquat(this.root, Q()));

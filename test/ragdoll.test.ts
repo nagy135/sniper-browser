@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
-import { Ragdoll } from '../src/actors/ragdoll';
+import { LimbMotion, Ragdoll } from '../src/actors/ragdoll';
 import { rng } from '../src/core/math';
 import type { BodyZone } from '../src/core/types';
 import { standing } from './skeleton';
@@ -147,6 +147,71 @@ describe('ragdoll', () => {
     const { bones } = drop('chest', { velocity: new THREE.Vector3(0, 0, 4) });
     expect(position(bones.Pelvis).z).toBeGreaterThan(0.6);
     expect(position(bones.Pelvis).z).toBeLessThan(4);
+  });
+
+  describe('transition from the animated pose', () => {
+    // Same final pose and impact in every case. Only the frame before the hit differs.
+    function transition(prepare?: (rig: Rig) => void, dt = 1 / 60, deckTravel = 0) {
+      const rig = standing(), motion = new LimbMotion();
+      if (prepare) {
+        const previous = standing();
+        prepare(previous);
+        motion.sample(previous.root, previous.bones, dt);
+      }
+      const { bones, root } = rig;
+      root.position.z -= deckTravel;
+      root.updateMatrixWorld(true);
+      motion.sample(root, bones, dt);
+      // The mission updates passengers after the pose is evaluated and before the bullet is resolved.
+      root.position.z += deckTravel;
+      root.updateMatrixWorld(true);
+      vi.mocked(Math.random).mockImplementation(rng(73));
+      const doll = new Ragdoll(bones, bones.Root, 1, new THREE.Vector3(0, 0, 1.35), new THREE.Vector3(0, 0, -7),
+        'chest', position(bones.Spine2), flat, () => {}, false, [], motion);
+      doll.update(1 / 30);
+      root.updateMatrixWorld(true);
+      return { hand: position(bones.L_Hand), finger: position(bones.L_Finger2), foot: position(bones.R_Foot), chest: position(bones.Spine2), gap: doll.gap() };
+    }
+
+    it('keeps the swing direction of a hand and a foot without throwing the trunk', () => {
+      const still = transition();
+      for (const sign of [-1, 1]) {
+        const swing = transition(({ pose }) => {
+          pose('L_UpperArm', new THREE.Vector3(1, 0, 0), sign * 3);
+          pose('R_Thigh', new THREE.Vector3(1, 0, 0), -sign * 3);
+        });
+        expect(sign * (swing.hand.z - still.hand.z)).toBeGreaterThan(0.012);
+        expect(sign * (still.foot.z - swing.foot.z)).toBeGreaterThan(0.012);
+        expect(swing.chest.distanceTo(still.chest)).toBeLessThan(0.01);
+        expect(swing.gap).toBeLessThan(0.02);
+      }
+    });
+
+    it('preserves wrist rotation even when the deck moves after evaluating the pose', () => {
+      const turn = ({ pose }: Rig) => pose('L_Hand', new THREE.Vector3(1, 0, 0), 6);
+      const still = transition(), moving = transition(turn), onDeck = transition(turn, 1 / 60, 0.12);
+      const direction = (pose: typeof still) => pose.finger.clone().sub(pose.hand);
+      expect(direction(moving).angleTo(direction(still))).toBeGreaterThan(0.03);
+      expect(onDeck.finger.distanceTo(moving.finger)).toBeLessThan(1e-6);
+    });
+
+    it('ignores a moving deck, teleports, stale poses and abrupt clip cuts', () => {
+      const still = transition();
+      const cut = ({ pose }: Rig) => pose('L_UpperArm', new THREE.Vector3(1, 0, 0), 90);
+      for (const sample of [
+        transition(({ root }) => {
+          root.position.add(new THREE.Vector3(-0.04, 0.01, 0.02));
+          root.rotation.y = 0.04;
+          root.updateMatrixWorld(true);
+        }),
+        transition(({ root }) => { root.position.x += 400; root.updateMatrixWorld(true); }),
+        transition(cut, 0.5), transition(cut),
+      ]) {
+        expect(sample.hand.distanceTo(still.hand)).toBeLessThan(1e-6);
+        expect(sample.foot.distanceTo(still.foot)).toBeLessThan(1e-6);
+        expect(sample.chest.distanceTo(still.chest)).toBeLessThan(1e-6);
+      }
+    });
   });
 
   it('stays in front of a wall', () => {

@@ -29,6 +29,8 @@ The game opens at the rifle in your first unfinished mission. Click the scene to
 
 Open **Briefing** with **B** before you start or **Tab** during play to see the target portrait, identifying details and aiming pictures. During play the briefing also keeps the last four radio messages. The mission waits while you read. Press **H** for a quick identification card while you keep aiming.
 
+On a first visit with reduced motion enabled in your system, the game leaves motion blur and automatic replays off. You can change either in Settings.
+
 Choose **Mouse** or **Touchpad** on the opening screen or in Settings. Mouse is the default.
 
 | Mouse | Touchpad | Action |
@@ -76,6 +78,7 @@ node tools/playtest.mjs m01      # loads a mission in Chrome, checks shots and f
 node tools/journey.mjs           # plays mission 1 with a mouse
 node tools/touchpad.mjs          # plays mission 1 with a touchpad
 node tools/keyboard.mjs          # checks briefing navigation and WebGL fallback
+node tools/campaign.mjs          # runs all eight contracts, saves progress and checks returning players
 node tools/timing.mjs            # compares controls, impacts and sound cues at 60, 30 and 15 fps
 node tools/impacts.mjs           # checks live hits, escape, recorded poses and the moving deck
 node tools/killcam.mjs m03       # filmstrip of the shot, fall and slow-motion replay
