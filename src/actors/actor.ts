@@ -7,7 +7,7 @@ import { Flinch } from './flinch';
 import { accessory, buildProp, sling, type PropKind } from './props';
 import { LimbMotion, Ragdoll, type Lost } from './ragdoll';
 import { BODY, cutAt, sever, type Severed } from './sever';
-import { Bleeding, tinted } from './wounds';
+import { Bleeding, prepareNeck, tinted } from './wounds';
 import { cutFor, cutOpen, fragments, groundStain, skull, wallStain, type WoundKit } from './wound';
 import { basis, makeCapsules, rotateWorld, setWorldQuat, twoBone, updateCapsules, wpos, wquat, type BoneMap, type Capsule } from './rig';
 
@@ -93,6 +93,7 @@ export class ActorImpl implements Actor {
     if (spec.tint) for (const m of this.meshes) if (!/head|opacity/.test((m.material as THREE.Material).name)) m.material = tinted(m.material as THREE.MeshPhysicalMaterial, spec.tint);
     this.setupHands(body);
     this.setupAccessories();
+    this.meshes.forEach(prepareNeck);
     this.mixer = new THREE.AnimationMixer(body);
     const carry = (spec.prop ?? this.entry?.prop) as PropKind | undefined; if (carry && carry !== ('none' as PropKind)) this.hold(carry, false);
     this.defaultIdle = this.hasRifle ? 'guard-idle' : this.entry?.idle ?? ['idle-1', 'idle-2', 'idle-breathe', 'idle-waiting'][Math.floor(Math.random() * 4)];
@@ -207,12 +208,11 @@ export class ActorImpl implements Actor {
       }
     }
   }
-  // Head materials have their own shader, which must survive an earlier limb hit.
-  private get wounds(): Bleeding { return (this.cloth ??= new Bleeding(this.meshes.filter((m) => !/head|opacity/.test((m.material as THREE.Material).name)))); }
+  private get wounds(): Bleeding { return (this.cloth ??= new Bleeding(this.meshes.filter((m) => !/opacity/.test((m.material as THREE.Material).name)))); }
   bleed(entry: THREE.Vector3, exit: THREE.Vector3, zone: BodyZone): void {
     this.fresh();
     const limb = zone === 'arm' || zone === 'leg', k = zone === 'neck' ? 0.7 : limb ? 0.6 : 1;
-    this.wounds.hit(this.time, [{ at: entry, from: 0.028 * k, to: 0.085 * k, hole: limb ? 0 : 0.011 }, { at: exit, from: 0.06 * k, to: 0.17 * k, hole: limb ? 0 : 0.062 * k }]);
+    this.wounds.hit(this.time, [{ at: entry, from: 0.028 * k, to: 0.085 * k, hole: 0.011 }, { at: exit, from: 0.06 * k, to: 0.17 * k, hole: limb ? 0 : 0.062 * k }]);
   }
   sever(hit: ActorHit, impulse: THREE.Vector3, walls: THREE.Plane[] = []): boolean {
     this.fresh();

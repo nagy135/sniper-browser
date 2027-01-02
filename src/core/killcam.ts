@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { checkViews, contactFor } from '../actors/wounds';
 import type { CollisionWorld } from './collision';
 import { clamp, lerp, smooth } from './math';
 import { STEP, type Shot } from './shot';
@@ -9,6 +10,8 @@ import type { Actor, BodyZone } from './types';
 const HOLD = 0.7;
 const LONGEST = 5.2;
 const CONTACT = 0.26;
+// Keep the recorded pose but stay one microsecond before debris is added to the tape.
+const BEFORE_CUT = 1e-6;
 const CLOSE_UP = 1.2;
 const RUN = 1.45;
 const RAMP = 0.35;
@@ -21,7 +24,7 @@ const SETTLE = 1.2;
 export class KillCam {
   /** Seconds since the shot, on the clock of the recording */
   time = 0;
-  /** Set in the frame in which the round arrives */
+  /** Trigger the sound and debris once, after the first view of the opening. */
   struck = false;
   finished = false;
   readonly position = new THREE.Vector3();
@@ -31,7 +34,8 @@ export class KillCam {
   readonly tip = new THREE.Vector3();
   spinTime = 0;
   private real = 0;
-  private surfaceOffset = 0;
+  private readonly wound?: THREE.Vector3;
+  private readonly surfaceOffset = new THREE.Vector3();
   private sunSide = 0;
   private readonly impact = new THREE.Vector3();
   private readonly startRoot = new THREE.Vector3();
@@ -58,6 +62,7 @@ export class KillCam {
     private readonly world: CollisionWorld, range: number, private readonly others: readonly Actor[] = [], private readonly carrier: THREE.Object3D | null = null,
     fell: number | null = null,
   ) {
+    if (shot.hit?.kind === 'actor') this.wound = contactFor(shot.hit.actor.inner ?? shot.hit.actor.point);
     this.duration = clamp(2.3 + range / 460, 2.6, 4.8);
     this.side = Math.sin(range * 12.9) > 0 ? 1 : -1;
     // A body wedged against scenery may never signal ground contact. In
@@ -130,22 +135,46 @@ export class KillCam {
   }
 
   private checkSurface(): void {
-    // The collision capsule can sit a few centimetres inside a coat or sleeve.
-    // Find the visible surface once in the recorded pose, along the same ray.
     const dir = this.shot.bullet.velocity.clone().normalize();
-    const ray = new THREE.Raycaster(this.impact.clone().addScaledVector(dir, -0.18), dir, 0, 0.26);
-    const clothes: THREE.Object3D[] = [];
-    this.target.object.traverseVisible((o) => { if (o instanceof THREE.SkinnedMesh) clothes.push(o); });
-    const surface = ray.intersectObjects(clothes, false)[0];
-    if (surface) this.surfaceOffset = surface.distance - 0.18;
-    // The target may be raising an arm across the chase camera. In that case
-    // stay closer to the clear line along which the shot just travelled.
-    ray.ray.origin.copy(this.impact).addScaledVector(dir, this.surfaceOffset - 0.09);
-    ray.ray.direction.copy(dir).multiplyScalar(-0.15).addScaledVector(this.right, this.strikeSide * 0.115);
-    ray.ray.direction.y += 0.022;
-    ray.far = ray.ray.direction.length();
-    ray.ray.direction.normalize();
-    if (ray.intersectObjects(clothes, false).length) this.strikeSide *= 0.45;
+    const right = new THREE.Vector3(-dir.z, 0, dir.x).normalize();
+    const clothes: THREE.SkinnedMesh[] = [], props: THREE.Mesh[] = [];
+    this.target.object.traverseVisible((o) => {
+      if (o instanceof THREE.SkinnedMesh) clothes.push(o);
+      else if (o instanceof THREE.Mesh) props.push(o);
+    });
+    let surface = this.wound;
+    if (!surface) {
+      // Head hits and shots with Blood off have no clothing stain.
+      const ray = new THREE.Raycaster(this.impact.clone().addScaledVector(dir, -0.18), dir, 0, 0.3);
+      surface = ray.intersectObjects(clothes, false)[0]?.point;
+    }
+    if (surface) {
+      this.surfaceOffset.subVectors(surface, this.impact);
+      this.impact.copy(surface);
+    }
+    // A clear view of the tail does not guarantee a clear view of the nose.
+    const options = [1, -1, 0.45, -0.45].map((side) => {
+      side *= this.strikeSide;
+      const eye = this.chaseEye(this.impact.clone(), dir, right, 1, 1, 0, side);
+      const rays = [0, 0.027, 0.054].map((back) => {
+        const to = this.impact.clone().addScaledVector(dir, -back).sub(eye);
+        return new THREE.Raycaster(eye, to.clone().normalize(), 0.015, to.length() - 0.001);
+      });
+      return { side, rays };
+    });
+    const rays = options.flatMap((o) => o.rays);
+    for (const mesh of clothes) checkViews(mesh, rays);
+    const clear = options.find((o) => o.rays.every((r) => r.far && !r.intersectObjects(props, false).length));
+    this.strikeSide = clear?.side ?? this.strikeSide * 0.16;
+  }
+
+  private chaseEye(eye: THREE.Vector3, dir: THREE.Vector3, right: THREE.Vector3, chase: number, contact: number, azimuth: number, side: number) {
+    const tight = Math.abs(side) < 1;
+    const angle = lerp(azimuth, lerp(0.29, 0.77, contact) * side, chase);
+    const distance = lerp(0.104, tight ? 0.105 : 0.17, contact);
+    eye.addScaledVector(dir, -0.027 - Math.cos(angle) * distance).addScaledVector(right, Math.sin(angle) * distance);
+    eye.y += lerp(0.048, lerp(0.014, 0.023 * Math.abs(side), contact), chase);
+    return eye;
   }
 
   /** Track the recorded root through the run. Once the ragdoll takes
@@ -168,7 +197,7 @@ export class KillCam {
       // matrices, even when the last rendered frame was metres away.
       deck?.updateWorldMatrix(true, true);
     };
-    sample(impact);
+    sample(impact - (this.wound ? BEFORE_CUT : 0));
     this.startRoot.copy(this.target.object.position);
     const hit = this.shot.hit!;
     const chest = this.target.zonePosition('chest', new THREE.Vector3());
@@ -282,9 +311,11 @@ export class KillCam {
     this.spinTime += realDt * smooth(0, 4, this.gap);
     // Land on the exact moment of the hit, whatever the frame rate
     this.time = flying ? Math.min(this.time + dt, this.flightTime) : this.time + dt;
-    this.struck = flying && this.landed;
+    // Show the point of contact for one frame before the loose limb and debris appear.
+    this.struck = this.wound ? !flying && this.after === 0 && realDt > 0 : flying && this.landed;
     if (!flying) this.after += realDt;
-    this.tape.show(Math.min(this.until, this.firedAt + this.time));
+    const touching = this.wound && this.landed && !this.after;
+    this.tape.show(Math.min(this.until, this.firedAt + this.time - (touching ? BEFORE_CUT : 0)));
     const p = this.progress;
     this.shot.replay(this.time, this.position, this.velocity);
     this.forward.copy(this.velocity).normalize();
@@ -343,18 +374,12 @@ export class KillCam {
     const azimuth = lerp(0.68, 1.72, orbit) * this.sunSide;
     const gap = this.gap;
     const contact = 1 - smooth(0.01, 0.48, gap);
-    const angle = lerp(azimuth, lerp(0.29, 0.77, contact) * this.strikeSide, chase);
-    const distance = lerp(0.104, 0.17, contact);
-    this.tip.copy(this.position);
+
     if (this.landed) {
       this.tip.copy(this.impact);
       this.carrier?.localToWorld(this.tip);
-    }
-    this.tip.addScaledVector(this.forward, this.surfaceOffset * (1 - smooth(0.2, 1.5, gap)));
-    camera.position.copy(this.tip)
-      .addScaledVector(this.forward, -0.027 - Math.cos(angle) * distance)
-      .addScaledVector(this.right, Math.sin(angle) * distance);
-    camera.position.y += lerp(0.048, 0.014 + 0.009 * contact, chase);
+    } else this.tip.copy(this.position).addScaledVector(this.surfaceOffset, 1 - smooth(0.2, 1.5, gap));
+    this.chaseEye(camera.position.copy(this.tip), this.forward, this.right, chase, contact, azimuth, this.strikeSide);
     this.look.copy(this.tip).addScaledVector(this.forward, lerp(-0.02, 0.025, chase) - 0.032 * contact);
     camera.up.set(0, 1, 0);
     camera.lookAt(this.look);

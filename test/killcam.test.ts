@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import * as THREE from 'three';
+import { Bleeding, stainable } from '../src/actors/wounds';
 import { CollisionWorld } from '../src/core/collision';
 import { KillCam } from '../src/core/killcam';
 import type { Shot } from '../src/core/shot';
@@ -74,7 +75,7 @@ function makeReplay(zone: BodyZone, range: number) {
   tape.record(time + 0.75);
   const camera = new THREE.PerspectiveCamera(45, 16 / 9);
   const cam = new KillCam(shot, tape, 0, target, zone, new CollisionWorld(), range);
-  return { cam, camera, body, point, shot, target };
+  return { cam, camera, body, point, shot, target, tape };
 }
 
 it('keeps the round in frame and slows for the final metres without stretching the replay', () => {
@@ -229,4 +230,63 @@ it('does not stall when the last recorded step only travelled two centimetres', 
   }
   expect(frames).toBeGreaterThan(2);
   expect(frames).toBeLessThan(9);
+});
+
+/** One patch of cloth, with the top corner pulled towards the camera. */
+function patch(point: THREE.Vector3, width: number, depth: number) {
+  const shape = new THREE.BufferGeometry();
+  shape.setAttribute('position', new THREE.Float32BufferAttribute([-width, -0.1, 0, width, -0.1, 0, 0, 0.1, 0], 3));
+  shape.setAttribute('skinIndex', new THREE.Uint16BufferAttribute([0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0], 4));
+  shape.setAttribute('skinWeight', new THREE.Float32BufferAttribute([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], 4));
+  const mesh = new THREE.SkinnedMesh(shape, stainable(new THREE.MeshPhysicalMaterial()));
+  const bottom = new THREE.Bone(), top = new THREE.Bone();
+  mesh.add(bottom, top);
+  mesh.bind(new THREE.Skeleton([bottom, top]));
+  mesh.position.copy(point);
+  top.position.z = depth;
+  mesh.updateMatrixWorld(true);
+  return mesh;
+}
+
+it('opens the cloth between moving vertices at the same point the replay reaches', () => {
+  const { shot, tape, target, camera, point, body } = makeReplay('chest', 350);
+  const cloth = patch(point, 0.12, 0.08);
+  body.add(cloth);
+  const wounds = new Bleeding([cloth]);
+  wounds.hit(10, [{ at: point, from: 0.03, to: 0.1, hole: 0.011 }, { at: point.clone().setZ(-0.2), from: 0.06, to: 0.17 }]);
+  const shader = { uniforms: {} as Record<string, { value: THREE.Vector4[] }>, vertexShader: '', fragmentShader: '' };
+  cloth.material.onBeforeCompile(shader as never, null as never);
+  const stain = shader.uniforms.uWounds.value[0];
+  wounds.show(10);
+  expect(Math.hypot(stain.x, stain.y, stain.z)).toBeLessThan(1e-6);
+  expect(stain.w).toBe(0.03);
+  wounds.show(9);
+  expect(stain.w).toBe(0);
+  wounds.show(10);
+  expect(stain.w).toBe(0.03);
+  const cam = new KillCam(shot, tape, 0, target, 'chest', new CollisionWorld(), 350);
+  cam.update(0.5, 0.5, camera);
+  expect(cam.tip.distanceTo(point.clone().setZ(0.04))).toBeLessThan(1e-6);
+  expect(cam.struck).toBe(false);
+  cam.update(0, 0, camera);
+  expect(cam.struck).toBe(false);
+  cam.update(1 / 60, cam.timeScale() / 60, camera);
+  expect(cam.struck).toBe(true);
+  cam.update(1 / 60, cam.timeScale() / 60, camera);
+  expect(cam.struck).toBe(false);
+});
+
+it('switches sides when a sleeve covers the tip and tucks in when both views are blocked', () => {
+  for (const both of [false, true]) {
+    const { cam, camera, point, body } = makeReplay('chest', 350);
+    for (const side of both ? [-1, 1] : [-1]) {
+      const sleeve = patch(point.clone().add(new THREE.Vector3(side * 0.064, 0.012, 0.08)), 0.026, 0);
+      body.add(sleeve);
+    }
+    cam.update(0.5, 0.5, camera);
+    const eye = camera.position.clone().sub(point);
+    if (both) expect(Math.abs(eye.x)).toBeLessThan(0.05);
+    else expect(eye.x).toBeGreaterThan(0.1);
+    expect(cam.tip.distanceTo(point)).toBeLessThan(1e-6);
+  }
 });

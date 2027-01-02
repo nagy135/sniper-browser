@@ -48,25 +48,27 @@ const NOISE = /* glsl */ `
     return min( d, ( member - 0.4 ) * 0.25 );
   }`;
 
-const uniformsOf = (w: Wounds) => ({ uWounds: { value: w.points }, uHoles: w.holes, uWoundScale: w.scale, uCutAt: { value: w.cutAt }, uCutNormal: { value: w.cutNormal }, uCutLimb: { value: w.cutLimb } });
+const uniformsOf = (w: Wounds) => ({ uWounds: { value: w.points }, uHoles: w.holes, uWoundScale: w.scale, uLimbAt: { value: w.cutAt }, uLimbNormal: { value: w.cutNormal }, uCutLimb: { value: w.cutLimb } });
 
-function dress(m: THREE.MeshPhysicalMaterial, wounds: Wounds): void {
+function dress(m: THREE.MeshPhysicalMaterial, wounds: Wounds, head = false): void {
   const tint = tints.get(m);
-  m.onBeforeCompile = (s) => {
+  const cut = m.onBeforeCompile;
+  m.onBeforeCompile = (s, renderer) => {
+    if (head) cut.call(m, s, renderer);
     Object.assign(s.uniforms, uniformsOf(wounds));
     if (tint) s.uniforms.uTint = { value: tint };
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>\nvarying vec3 vBind; attribute vec4 aLimb; varying vec4 vLimb;${tint ? '\nattribute float aCloth; varying float vCloth;' : ''}`)
       .replace('#include <uv_vertex>', `#include <uv_vertex>\nvBind = position; vLimb = aLimb;${tint ? '\nvCloth = aCloth;' : ''}`);
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform vec4 uWounds[4]; uniform float uHoles[4]; uniform float uWoundScale; uniform vec4 uCutAt[2]; uniform vec4 uCutNormal[2]; uniform vec4 uCutLimb[2];
+      .replace('#include <common>', `#include <common>\nuniform vec4 uWounds[4]; uniform float uHoles[4]; uniform float uWoundScale; uniform vec4 uLimbAt[2]; uniform vec4 uLimbNormal[2]; uniform vec4 uCutLimb[2];
         varying vec3 vBind; varying vec4 vLimb;${tint ? '\nuniform vec3 uTint; varying float vCloth;' : ''}${NOISE}`)
       .replace('#include <map_fragment>', `#include <map_fragment>
         ${tint ? 'diffuseColor.rgb *= mix(vec3(1.0), uTint, smoothstep(0.35, 0.65, vCloth));' : ''}
         float blood = 0.0, gore = 0.0, pit = 0.0;
-        for ( int i = 0; i < 2; i ++ ) if ( uCutAt[ i ].w != 0.0 ) {
-          float d = beyondCut( ( vBind - uCutAt[ i ].xyz ) * uWoundScale, uCutNormal[ i ], dot( vLimb, uCutLimb[ i ] ) );
-          if ( d * uCutAt[ i ].w > 0.0 ) discard;
+        for ( int i = 0; i < 2; i ++ ) if ( uLimbAt[ i ].w != 0.0 ) {
+          float d = beyondCut( ( vBind - uLimbAt[ i ].xyz ) * uWoundScale, uLimbNormal[ i ], dot( vLimb, uCutLimb[ i ] ) );
+          if ( d * uLimbAt[ i ].w > 0.0 ) discard;
           blood = max( blood, smoothstep( 0.075, 0.02, abs( d ) + 0.05 * wn( vBind * uWoundScale * 60.0 ) ) );
         }
         for ( int i = 0; i < 4; i ++ ) {
@@ -89,7 +91,7 @@ function dress(m: THREE.MeshPhysicalMaterial, wounds: Wounds): void {
         }`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix( mix( roughnessFactor, 0.3, blood ), 0.22, gore );');
   };
-  m.customProgramCacheKey = () => (tint ? 'actor-tint' : 'actor');
+  m.customProgramCacheKey = () => (head ? 'actor-neck' : tint ? 'actor-tint' : 'actor');
 }
 
 /** Prepare a shared character material. */
@@ -110,7 +112,6 @@ export function tinted(src: THREE.MeshPhysicalMaterial, tint: string): THREE.Mes
   tints.set(m, color); dress(m, CLEAN); return m;
 }
 
-const REACH = 0.3;
 const v = new THREE.Vector3(), skin = new THREE.Matrix4(), part = new THREE.Matrix4();
 
 /** Matrix from the raw bind pose of a vertex to the world */
@@ -130,107 +131,218 @@ interface Site { at: THREE.Vector3; from: number; to: number; hole?: number }
 /** One torn off limb on one mesh: where the cut runs in its raw bind pose, and the triangles that are left */
 export interface Loss { mesh: THREE.SkinnedMesh; at: THREE.Vector3; normal: THREE.Vector3; seed: number; limb: number; scale: number; rest: THREE.BufferGeometry }
 
-// A skinned vertex is a weighted average of positions transformed by its bones.
-// Group vertices by their influences and bound each group by the union of the
-// posed bone boxes. The two sides of a wound can then share one skinning pass.
-interface Patch { bones: number[]; vertices: number[] }
-interface Skin { local: THREE.Box3[]; posed: THREE.Box3[]; patches: Patch[]; weightError: number }
+// A skinned patch stays within the combined bounds of the bones that
+// influence it. Cull whole regions before testing the smaller patches.
+interface Part { bone: number; box: THREE.Box3 }
+interface Patch { parts: Part[]; faces: number[] }
+interface Region { parts: Part[]; patches: Patch[] }
+interface Skin { regions: Region[]; weightError: number; index: THREE.BufferAttribute | null }
 const skins = new WeakMap<THREE.BufferAttribute | THREE.InterleavedBufferAttribute, Skin>();
+const posed: THREE.Vector3[] = [];
+let visited = new Uint8Array();
+
+function partBox(parts: Part[], bone: number) {
+  let part = parts.find((p) => p.bone === bone);
+  if (!part) { part = { bone, box: new THREE.Box3() }; parts.push(part); }
+  return part.box;
+}
 
 export function prepareSkin(mesh: THREE.SkinnedMesh): Skin {
-  const { position, skinIndex, skinWeight } = mesh.geometry.attributes;
-  const { bones, boneInverses } = mesh.skeleton;
-  const local = bones.map(() => new THREE.Box3()), groups = new Map<number, Patch>();
-  const step = position.count > 6000 ? 2 : 1;
+  const { attributes: { position, skinIndex, skinWeight }, index } = mesh.geometry;
+  const { boneInverses } = mesh.skeleton;
+  const regions = new Map<number, Region>(), patches = new Map<number, Patch>(), center = new THREE.Vector3();
+  const key = () => center.x + 256 * center.y + 65536 * center.z;
+  const vertex = (i: number) => index ? index.getX(i) : i;
   let weightError = 0;
-  for (let i = 0; i < position.count; i += step) {
-    let key = 0, sum = 0;
-    for (let k = 0; k < 4; k++) {
-      const w = skinWeight.getComponent(i, k); if (!w) continue;
-      const b = skinIndex.getComponent(i, k);
-      key = key * (bones.length + 1) + b + 1;
-      sum += w;
-      local[b].expandByPoint(v.fromBufferAttribute(position, i).applyMatrix4(mesh.bindMatrix).applyMatrix4(boneInverses[b]));
+  for (let i = 0; i < (index?.count ?? position.count); i += 3) {
+    center.setScalar(0);
+    for (let j = i; j < i + 3; j++) center.add(v.fromBufferAttribute(position, vertex(j)));
+    center.multiplyScalar(1 / 3).applyMatrix4(mesh.bindMatrix).multiplyScalar(32).floor();
+    let patch = patches.get(key());
+    if (!patch) {
+      patch = { parts: [], faces: [] }; patches.set(key(), patch);
+      center.multiplyScalar(1 / 4).floor();
+      let region = regions.get(key());
+      if (!region) { region = { parts: [], patches: [] }; regions.set(key(), region); }
+      region.patches.push(patch);
     }
-    weightError = Math.max(weightError, Math.abs(sum - 1));
-    let group = groups.get(key);
-    if (!group) {
-      group = { bones: [], vertices: [] };
-      for (let k = 0; k < 4; k++) if (skinWeight.getComponent(i, k)) group.bones.push(skinIndex.getComponent(i, k));
-      groups.set(key, group);
+    for (let j = i; j < i + 3; j++) {
+      const n = vertex(j);
+      patch.faces.push(n);
+      let sum = 0;
+      for (let k = 0; k < 4; k++) {
+        const w = skinWeight.getComponent(n, k); if (!w) continue;
+        const bone = skinIndex.getComponent(n, k);
+        partBox(patch.parts, bone).expandByPoint(v.fromBufferAttribute(position, n).applyMatrix4(mesh.bindMatrix).applyMatrix4(boneInverses[bone]));
+        sum += w;
+      }
+      weightError = Math.max(weightError, Math.abs(sum - 1));
     }
-    group.vertices.push(i);
   }
-  const data = { local, posed: bones.map(() => new THREE.Box3()), patches: [...groups.values()], weightError };
+  for (const region of regions.values()) for (const patch of region.patches) {
+    for (const part of patch.parts) partBox(region.parts, part.bone).union(part.box);
+  }
+  if (position.count > posed.length) {
+    while (posed.length < position.count) posed.push(new THREE.Vector3());
+    visited = new Uint8Array(position.count);
+  }
+  const data = { regions: [...regions.values()], weightError, index };
   skins.set(position, data);
   return data;
 }
 
-const bounds = new THREE.Box3(), surface = new THREE.Vector3();
-function nearest(mesh: THREE.SkinnedMesh, sites: [Site, Site]) {
-  const { local, posed, patches, weightError } = skins.get(mesh.geometry.attributes.position) ?? prepareSkin(mesh);
-  const { bones } = mesh.skeleton;
-  for (let b = 0; b < bones.length; b++) {
-    if (local[b].isEmpty()) continue;
-    const box = posed[b].copy(local[b]).applyMatrix4(bones[b].matrixWorld);
-    // Allow for quantised weights whose sum differs slightly from one.
-    box.expandByScalar(1e-6 + weightError * Math.max(box.min.length(), box.max.length()));
-  }
-  const best = [{ index: -1, distanceSq: Infinity }, { index: -1, distanceSq: Infinity }];
-  for (const patch of patches) {
+// The neck is part of the head material. Keep its existing skull shader.
+const dressed = new WeakSet<THREE.Material>();
+export function prepareNeck(mesh: THREE.SkinnedMesh): void {
+  const material = mesh.material as THREE.MeshPhysicalMaterial;
+  if (!skins.has(mesh.geometry.attributes.position)) prepareSkin(mesh);
+  if (!/head/.test(material.name)) return;
+  if (!dressed.has(material)) { dress(material, CLEAN, true); dressed.add(material); }
+}
+
+const bounds = new THREE.Box3(), center = new THREE.Vector3(), half = new THREE.Vector3();
+const triangle = new THREE.Triangle(), hit = new THREE.Vector3(), weights = new THREE.Vector3();
+// The shot keeps the original entry vector, even through a second hit.
+const contacts = new WeakMap<THREE.Vector3, THREE.Vector3>();
+export const contactFor = (entry: THREE.Vector3): THREE.Vector3 | undefined => contacts.get(entry);
+
+function visit(mesh: THREE.SkinnedMesh, select: (box: THREE.Box3) => boolean, face: (a: number, b: number, c: number) => void) {
+  const { attributes: { position }, index } = mesh.geometry;
+  const skin = skins.get(position) ?? prepareSkin(mesh);
+  const overlaps = (parts: Part[]) => {
     bounds.makeEmpty();
-    for (const b of patch.bones) bounds.union(posed[b]);
-    if (bounds.clampPoint(sites[0].at, v).distanceToSquared(sites[0].at) > Math.min(REACH * REACH, best[0].distanceSq) &&
-        bounds.clampPoint(sites[1].at, v).distanceToSquared(sites[1].at) > Math.min(REACH * REACH, best[1].distanceSq)) continue;
-    for (const i of patch.vertices) {
-      mesh.getVertexPosition(i, v).applyMatrix4(mesh.matrixWorld);
-      for (let s = 0; s < 2; s++) {
-        const d = v.distanceToSquared(sites[s].at), prev = best[s];
-        if (d < prev.distanceSq || (d === prev.distanceSq && i < prev.index)) { prev.index = i; prev.distanceSq = d; }
+    // Transform the centre and half extents instead of all eight corners.
+    for (const { bone, box } of parts) {
+      const m = mesh.skeleton.bones[bone].matrixWorld, e = m.elements;
+      box.getCenter(center).applyMatrix4(m);
+      const { x, y, z } = box.getSize(half).multiplyScalar(0.5);
+      half.set(
+        Math.abs(e[0]) * x + Math.abs(e[4]) * y + Math.abs(e[8]) * z,
+        Math.abs(e[1]) * x + Math.abs(e[5]) * y + Math.abs(e[9]) * z,
+        Math.abs(e[2]) * x + Math.abs(e[6]) * y + Math.abs(e[10]) * z,
+      );
+      bounds.min.min(v.subVectors(center, half)); bounds.max.max(v.addVectors(center, half));
+    }
+    if (skin.weightError > 1e-8) bounds.expandByScalar(skin.weightError * Math.max(bounds.min.length(), bounds.max.length()));
+    return select(bounds);
+  };
+  // After a cut, only the triangle index changes.
+  visited.fill(0);
+  if (index && index !== skin.index) {
+    visited.fill(2);
+    for (const i of index.array) visited[i] = 0;
+  }
+  const vertex = (i: number) => {
+    if (!visited[i]) { mesh.getVertexPosition(i, posed[i]).applyMatrix4(mesh.matrixWorld); visited[i] = 1; }
+    return posed[i];
+  };
+  for (const region of skin.regions) {
+    if (!overlaps(region.parts)) continue;
+    for (const { parts, faces } of region.patches) {
+      if (!overlaps(parts)) continue;
+      for (let i = 0; i < faces.length; i += 3) {
+        const a = faces[i], b = faces[i + 1], c = faces[i + 2];
+        if ((visited[a] | visited[b] | visited[c]) & 2) continue;
+        triangle.set(vertex(a), vertex(b), vertex(c));
+        face(a, b, c);
       }
     }
   }
-  return best;
+}
+
+/** Test the replay's sightlines together, skinning the nearby triangles only once. */
+export function checkViews(mesh: THREE.SkinnedMesh, views: THREE.Raycaster[]): void {
+  visit(mesh, (box) => views.some((r) => r.far && r.ray.intersectsBox(box)), () => {
+    for (const r of views) {
+      if (!r.far || !r.ray.intersectTriangle(triangle.a, triangle.b, triangle.c, false, hit)) continue;
+      const d = r.ray.origin.distanceTo(hit);
+      if (d >= r.near && d <= r.far) r.far = 0;
+    }
+  });
+}
+
+function surface(meshes: THREE.SkinnedMesh[], entry: THREE.Vector3, exit: THREE.Vector3) {
+  const dir = exit.clone().sub(entry).normalize();
+  if (!dir.lengthSq()) dir.set(0, 0, -1); // The loading rehearsal supplies just one point.
+  // The collision system can report the chest behind a raised arm.
+  const ray = new THREE.Ray(entry.clone().addScaledVector(dir, -0.55), dir);
+  const end = ray.origin.distanceTo(exit) + 0.12;
+  const mark = () => ({ mesh: null as THREE.SkinnedMesh | null, point: new THREE.Vector3(), bind: new THREE.Vector3(), scale: 1 });
+  const first = mark(), last = mark();
+  let near = end, far = 0, nearest = 0.09 ** 2;
+  const scan = (graze: boolean) => {
+    for (const mesh of meshes) {
+      if (!mesh.visible) continue;
+      visit(mesh, (box) => graze ? box.clampPoint(entry, v).distanceToSquared(entry) < nearest : ray.intersectsBox(box), (a, b, c) => {
+        let site = first;
+        if (graze) {
+          const d = triangle.closestPointToPoint(entry, hit).distanceToSquared(entry);
+          if (d >= nearest) return;
+          nearest = d;
+        } else {
+          if (!ray.intersectTriangle(triangle.a, triangle.b, triangle.c, false, hit)) return;
+          const d = hit.distanceTo(ray.origin);
+          if (d > end) return;
+          if (triangle.isFrontFacing(dir)) {
+            if (d >= near) return;
+            near = d;
+          } else {
+            if (d <= far) return;
+            far = d; site = last;
+          }
+        }
+        // Interpolate the same bind coordinates as the fragment shader.
+        triangle.getBarycoord(hit, weights);
+        site.point.copy(hit); site.mesh = mesh;
+        THREE.Triangle.getInterpolatedAttribute(mesh.geometry.attributes.position, a, b, c, weights, site.bind);
+        site.scale = skinMatrix(mesh, a).getMaxScaleOnAxis();
+      });
+    }
+  };
+  scan(false);
+  if (!first.mesh) scan(true); // A capsule can extend just outside the silhouette.
+  if (far <= near + 0.025) last.mesh = null;
+  return [first, last];
 }
 
 /** The stains of one actor: room for two hits, each with the way in and the way out. */
 export class Bleeding {
-  private readonly own: { mesh: THREE.SkinnedMesh; material: THREE.Material; wounds: Wounds }[];
+  private readonly own = new Map<THREE.SkinnedMesh, { material: THREE.Material; wounds: Wounds }>();
   private readonly growing = new Map<THREE.Vector4, { from: number; to: number; at: number; holes: number[]; slot: number; hole: number }>();
   /** Each cut knows the geometry before and after it, for the replay */
   private readonly cuts: { at: number; mesh: THREE.SkinnedMesh; point: THREE.Vector4; whole: THREE.BufferGeometry; rest: THREE.BufferGeometry }[] = [];
   private hits = 0;
 
-  constructor(meshes: THREE.SkinnedMesh[]) {
-    this.own = meshes.map((mesh) => {
+  constructor(private readonly meshes: THREE.SkinnedMesh[]) {}
+
+  private dress(mesh: THREE.SkinnedMesh) {
+    let own = this.own.get(mesh);
+    if (!own) {
       const wounds = unhurt(), material = wounded(mesh.material as THREE.Material, wounds);
-      mesh.material = material; return { mesh, material, wounds };
-    });
+      mesh.material = material;
+      this.own.set(mesh, own = { material, wounds });
+    }
+    return own.wounds;
   }
 
   /** World matrices must be current. */
   hit(at: number, sites: [Site, Site]): void {
-    if (!this.own.length) return;
     const slot = (this.hits++ % 2) * 2;
-    const near = this.own.map(({ mesh }) => nearest(mesh, sites));
+    const marks = surface(this.meshes, sites[0].at, sites[1].at);
+    if (marks[0].mesh) contacts.set(sites[0].at, marks[0].point);
     sites.forEach((site, s) => {
-      for (const { wounds } of this.own) {
+      for (const { wounds } of this.own.values()) {
         const previous = wounds.points[slot + s];
         this.growing.delete(previous);
         previous.w = 0;
         wounds.holes.value[slot + s] = 0;
       }
-      // The capsules are rounder than the body: use the nearest skin or cloth of any part
-      const first = near.reduce((a, b, i) => (b[s].distanceSq < near[a][s].distanceSq ? i : a), 0);
-      if (near[first][s].distanceSq > REACH * REACH) return;
-      const closest = this.own[first].mesh;
-      closest.getVertexPosition(near[first][s].index, surface).applyMatrix4(closest.matrixWorld);
-      this.own.forEach(({ mesh, wounds }, n) => {
-        if (near[n][s].distanceSq > REACH * REACH) return;
-        const m = skinMatrix(mesh, near[n][s].index); wounds.scale.value = m.getMaxScaleOnAxis();
-        v.copy(surface).applyMatrix4(m.invert()); const point = wounds.points[slot + s].set(v.x, v.y, v.z, site.from);
-        this.growing.set(point, { from: site.from, to: site.to, at, holes: wounds.holes.value, slot: slot + s, hole: site.hole ?? 0 });
-      });
+      const { mesh, bind, scale } = marks[s];
+      if (!mesh) return;
+      const wounds = this.dress(mesh);
+      wounds.scale.value = scale;
+      const point = wounds.points[slot + s].set(bind.x, bind.y, bind.z, site.from);
+      this.growing.set(point, { from: site.from, to: site.to, at, holes: wounds.holes.value, slot: slot + s, hole: site.hole ?? 0 });
     });
   }
 
@@ -242,16 +354,15 @@ export class Bleeding {
       g.holes[g.slot] = age < 0 ? 0 : g.hole;
     }
     // A second cut starts from what the first one left: undo from the last, do from the first
-    for (let i = this.cuts.length - 1; i >= 0; i--) { const c = this.cuts[i]; c.point.w = time < c.at ? 0 : 1; if (time < c.at) c.mesh.geometry = c.whole; }
-    for (const c of this.cuts) if (time >= c.at) c.mesh.geometry = c.rest;
+    for (let i = this.cuts.length - 1; i >= 0; i--) { const c = this.cuts[i]; c.point.w = time <= c.at ? 0 : 1; if (time <= c.at) c.mesh.geometry = c.whole; }
+    for (const c of this.cuts) if (time > c.at) c.mesh.geometry = c.rest;
   }
 
   /** Take a limb off at actor time `at`. At most two. */
   cut(at: number, losses: Loss[]): void {
     for (const loss of losses) {
-      const own = this.own.find((o) => o.mesh === loss.mesh), i = own?.wounds.cutAt.findIndex((c) => c.w === 0) ?? -1;
-      if (!own || i < 0) continue;
-      const { wounds } = own;
+      const wounds = this.dress(loss.mesh), i = wounds.cutAt.findIndex((c) => c.w === 0);
+      if (i < 0) continue;
       wounds.scale.value = loss.scale;
       const point = wounds.cutAt[i].set(loss.at.x, loss.at.y, loss.at.z, 1);
       wounds.cutNormal[i].set(loss.normal.x, loss.normal.y, loss.normal.z, loss.seed);
@@ -261,5 +372,5 @@ export class Bleeding {
     }
   }
 
-  dispose(): void { for (const { material } of this.own) material.dispose(); for (const c of this.cuts) c.rest.dispose(); }
+  dispose(): void { for (const { material } of this.own.values()) material.dispose(); for (const c of this.cuts) c.rest.dispose(); }
 }
