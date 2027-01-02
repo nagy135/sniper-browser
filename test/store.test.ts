@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { DEFAULT_SETTINGS, loadSettings, saveSettings } from '../src/core/store';
+import { DEFAULT_SETTINGS, loadProgress, loadSettings, saveSettings } from '../src/core/store';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -26,4 +26,9 @@ it('keeps the reduced-motion defaults if browser storage is blocked', () => {
   vi.stubGlobal('matchMedia', () => ({ matches: true }));
   vi.stubGlobal('localStorage', { getItem() { throw new Error('Access denied'); } });
   expect(loadSettings()).toMatchObject({ motionBlur: false, killCam: false });
+});
+
+it.each([null, 'unreadable', [], 42])('can open the rifle when completed is %j', (completed) => {
+  vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({ completed, unlocked: null }) });
+  expect(loadProgress()).toEqual({ completed: {}, unlocked: ['m01'] });
 });

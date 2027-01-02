@@ -81,8 +81,6 @@ html { font-size: clamp(13px, min(5px + 0.7vw, 5px + 1.25vh), 34px); }
 .cb .menu small { font-size: 1.05rem; font-weight: 400; letter-spacing: 0; color: var(--bone-soft); }
 .cb .menu button:is(:hover, :focus-visible) { outline: 0; background: var(--paper); color: var(--ink); }
 .cb .menu button:is(:hover, :focus-visible) small { color: var(--ink-soft); }
-.cb .menu:hover button:focus-visible:not(:hover) { background: none; color: var(--bone); }
-.cb .menu:hover button:focus-visible:not(:hover) small { color: var(--bone-soft); }
 .cb .refocus { display: none; }
 .cb .lost-focus .refocus { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 1rem; text-align: center; background: rgb(0 0 0 / .6); }
 .cb .lost-focus .refocus:focus-visible { outline: 0; }
@@ -240,7 +238,7 @@ html { font-size: clamp(13px, min(5px + 0.7vw, 5px + 1.25vh), 34px); }
 .cb .switch::before { content: ''; position: absolute; left: .2rem; top: .2rem; width: 1.2rem; height: 1.2rem; border-radius: .1rem; background: var(--bone); transition: transform .15s var(--ease), background .15s; }
 .cb .switch:checked { background: var(--paper); }
 .cb .switch:checked::before { transform: translateX(1.4rem); background: var(--ink); }
-.cb .keys { gap: 2rem 5rem; outline: 0; }
+.cb .keys { gap: 2rem 5rem; outline-offset: -.4rem; }
 .cb .keys dl > div { display: flex; align-items: center; gap: 1.4rem; min-height: 2.6rem; border-top: 1px solid rgb(227 229 218 / .16); }
 .cb .keys dt { width: 11.5rem; display: flex; gap: .35rem; font-size: 1.05rem; }
 

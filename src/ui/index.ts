@@ -141,7 +141,8 @@ class GameUi implements Ui {
     if (screen === 'debrief') this.countScore();
     const returning = from === 'settings' || from === 'controls' || from === 'missions';
     const previous = returning ? this.menu.querySelector<HTMLElement>(`[data-act="${from}"]`) : null;
-    const focus = previous ?? this.menu.querySelector<HTMLElement>('[data-autofocus]');
+    const focus = previous ?? this.menu.querySelector<HTMLElement>(
+      screen === 'settings' || screen === 'controls' ? '[data-act="back"]' : '[data-autofocus]');
     focus?.focus({ preventScroll: true });
   }
 
@@ -260,8 +261,7 @@ class GameUi implements Ui {
       return;
     }
     if (e.code === 'ArrowDown' || e.code === 'ArrowUp') {
-      if (focused instanceof HTMLInputElement && focused.type === 'radio') { /* arrows change a radio group only sideways here */ }
-      else if (focused?.closest('.sheet')) return;
+      if (focused?.closest('.sheet, .keys, input[type="range"], input[type="radio"]')) return;
       const items = [...this.menu.querySelectorAll<HTMLElement>('button, input')].filter((n) =>
         n.offsetParent !== null && !(n instanceof HTMLInputElement && n.type === 'radio' && !n.checked));
       const at = items.indexOf(focused as HTMLElement);

@@ -197,7 +197,7 @@ const KEYS: [string, [keys: string[], action: string, only?: Pointer][]][] = [
   ]],
   ['Mission', [[['Tab'], 'Briefing'], [['H'], 'Who to look for'], [['Esc', 'P'], 'Pause']]],
 ];
-export const controls = (): string => `${topbar('Controls', aimWith(false))}<div class="keys" tabindex="-1">${KEYS.map(([name, rows]) => `<section><h2>${name}</h2><dl>${rows.map(([k, t, only]) => `<div${only ? ` class="for-${only}"` : ''}><dt>${k.map((x) => `<kbd>${x}</kbd>`).join('')}</dt><dd>${t}</dd></div>`).join('')}</dl></section>`).join('')}</div>`;
+export const controls = (): string => `${topbar('Controls', aimWith(false))}<div class="keys" tabindex="0">${KEYS.map(([name, rows]) => `<section><h2>${name}</h2><dl>${rows.map(([k, t, only]) => `<div${only ? ` class="for-${only}"` : ''}><dt>${k.map((x) => `<kbd>${x}</kbd>`).join('')}</dt><dd>${t}</dd></div>`).join('')}</dl></section>`).join('')}</div>`;
 
 /* ---- debrief ---- */
 const STANCE_TEXT = { stand: 'Standing', crouch: 'Crouched', prone: 'Prone' } as const;

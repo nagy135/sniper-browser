@@ -34,5 +34,11 @@ export function loadSettings(): Settings {
 }
 
 export const saveSettings = (s: Settings): void => write(SETTINGS_KEY, s);
-export const loadProgress = (): Progress => read<Progress>(PROGRESS_KEY, { completed: {}, unlocked: ['m01'] });
+export function loadProgress(): Progress {
+  const progress = read<Progress>(PROGRESS_KEY, { completed: {}, unlocked: ['m01'] });
+  const { completed } = progress;
+  if (!completed || typeof completed !== 'object' || Array.isArray(completed)) progress.completed = {};
+  if (!Array.isArray(progress.unlocked)) progress.unlocked = ['m01'];
+  return progress;
+}
 export const saveProgress = (p: Progress): void => write(PROGRESS_KEY, p);
