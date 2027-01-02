@@ -82,6 +82,8 @@ const NEARBY = 45;
 const FAILING = { least: 3.6, most: 5 };
 const TORN_OFF: Record<string, string> = { Hand: 'Hand is gone. Target is bleeding out.', Forearm: 'Took the arm off. Target is bleeding out.', Arm: 'Took the arm off. Target is bleeding out.' };
 const CONFIRM = ['Good hit. Target down.', 'Target down. Clean work.', 'Hit confirmed. Pack up.', 'That is a kill. Get out of there.'];
+/** After a limb hit */
+const MESSY = ['Target down. Not clean, but it counts.', 'Target is not getting up. Pack up.', 'Target is finished. Get out of there.'];
 
 /** One attempt at one mission: world, player, rifle, bullets, alarm state and outcome. */
 export class Session implements PlayerWorld {
@@ -790,7 +792,8 @@ export class Session implements PlayerWorld {
       }
       this.bleedOut();
       if (this.kill && !this.ending && this.flights.length === 0) {
-        this.say('Overwatch', CONFIRM[Math.floor(this.time * 7) % CONFIRM.length], Math.max(0, 1.3 - this.kill.watched));
+        const lines = /arm|leg/.test(this.kill.hit.zone) ? MESSY : CONFIRM;
+        this.say('Overwatch', lines[Math.floor(this.time * 7) % lines.length], Math.max(0, 1.3 - this.kill.watched));
         this.end(true, 'Target down.', 3.4 - this.kill.watched);
       }
       this.tape?.record(this.time);
