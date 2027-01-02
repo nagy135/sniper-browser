@@ -130,6 +130,69 @@ interface Site { at: THREE.Vector3; from: number; to: number; hole?: number }
 /** One torn off limb on one mesh: where the cut runs in its raw bind pose, and the triangles that are left */
 export interface Loss { mesh: THREE.SkinnedMesh; at: THREE.Vector3; normal: THREE.Vector3; seed: number; limb: number; scale: number; rest: THREE.BufferGeometry }
 
+// A skinned vertex is a weighted average of positions transformed by its bones.
+// Group vertices by their influences and bound each group by the union of the
+// posed bone boxes. The two sides of a wound can then share one skinning pass.
+interface Patch { bones: number[]; vertices: number[] }
+interface Skin { local: THREE.Box3[]; posed: THREE.Box3[]; patches: Patch[]; weightError: number }
+const skins = new WeakMap<THREE.BufferAttribute | THREE.InterleavedBufferAttribute, Skin>();
+
+export function prepareSkin(mesh: THREE.SkinnedMesh): Skin {
+  const { position, skinIndex, skinWeight } = mesh.geometry.attributes;
+  const { bones, boneInverses } = mesh.skeleton;
+  const local = bones.map(() => new THREE.Box3()), groups = new Map<number, Patch>();
+  const step = position.count > 6000 ? 2 : 1;
+  let weightError = 0;
+  for (let i = 0; i < position.count; i += step) {
+    let key = 0, sum = 0;
+    for (let k = 0; k < 4; k++) {
+      const w = skinWeight.getComponent(i, k); if (!w) continue;
+      const b = skinIndex.getComponent(i, k);
+      key = key * (bones.length + 1) + b + 1;
+      sum += w;
+      local[b].expandByPoint(v.fromBufferAttribute(position, i).applyMatrix4(mesh.bindMatrix).applyMatrix4(boneInverses[b]));
+    }
+    weightError = Math.max(weightError, Math.abs(sum - 1));
+    let group = groups.get(key);
+    if (!group) {
+      group = { bones: [], vertices: [] };
+      for (let k = 0; k < 4; k++) if (skinWeight.getComponent(i, k)) group.bones.push(skinIndex.getComponent(i, k));
+      groups.set(key, group);
+    }
+    group.vertices.push(i);
+  }
+  const data = { local, posed: bones.map(() => new THREE.Box3()), patches: [...groups.values()], weightError };
+  skins.set(position, data);
+  return data;
+}
+
+const bounds = new THREE.Box3(), surface = new THREE.Vector3();
+function nearest(mesh: THREE.SkinnedMesh, sites: [Site, Site]) {
+  const { local, posed, patches, weightError } = skins.get(mesh.geometry.attributes.position) ?? prepareSkin(mesh);
+  const { bones } = mesh.skeleton;
+  for (let b = 0; b < bones.length; b++) {
+    if (local[b].isEmpty()) continue;
+    const box = posed[b].copy(local[b]).applyMatrix4(bones[b].matrixWorld);
+    // Allow for quantised weights whose sum differs slightly from one.
+    box.expandByScalar(1e-6 + weightError * Math.max(box.min.length(), box.max.length()));
+  }
+  const best = [{ index: -1, distanceSq: Infinity }, { index: -1, distanceSq: Infinity }];
+  for (const patch of patches) {
+    bounds.makeEmpty();
+    for (const b of patch.bones) bounds.union(posed[b]);
+    if (bounds.clampPoint(sites[0].at, v).distanceToSquared(sites[0].at) > Math.min(REACH * REACH, best[0].distanceSq) &&
+        bounds.clampPoint(sites[1].at, v).distanceToSquared(sites[1].at) > Math.min(REACH * REACH, best[1].distanceSq)) continue;
+    for (const i of patch.vertices) {
+      mesh.getVertexPosition(i, v).applyMatrix4(mesh.matrixWorld);
+      for (let s = 0; s < 2; s++) {
+        const d = v.distanceToSquared(sites[s].at), prev = best[s];
+        if (d < prev.distanceSq || (d === prev.distanceSq && i < prev.index)) { prev.index = i; prev.distanceSq = d; }
+      }
+    }
+  }
+  return best;
+}
+
 /** The stains of one actor: room for two hits, each with the way in and the way out. */
 export class Bleeding {
   private readonly own: { mesh: THREE.SkinnedMesh; material: THREE.Material; wounds: Wounds }[];
@@ -149,6 +212,7 @@ export class Bleeding {
   hit(at: number, sites: [Site, Site]): void {
     if (!this.own.length) return;
     const slot = (this.hits++ % 2) * 2;
+    const near = this.own.map(({ mesh }) => nearest(mesh, sites));
     sites.forEach((site, s) => {
       for (const { wounds } of this.own) {
         const previous = wounds.points[slot + s];
@@ -156,18 +220,14 @@ export class Bleeding {
         previous.w = 0;
         wounds.holes.value[slot + s] = 0;
       }
-      const near = this.own.map(({ mesh }) => {
-        const p = mesh.geometry.attributes.position; let best = Infinity, index = 0;
-        const step = p.count > 6000 ? 2 : 1;
-        for (let i = 0; i < p.count; i += step) { mesh.getVertexPosition(i, v); const d = mesh.localToWorld(v).distanceToSquared(site.at); if (d < best) { best = d; index = i; } }
-        return { index, distance: Math.sqrt(best) };
-      });
       // The capsules are rounder than the body: use the nearest skin or cloth of any part
-      const first = near.reduce((a, b, i) => (b.distance < near[a].distance ? i : a), 0);
-      const surface = this.own[first].mesh.localToWorld(this.own[first].mesh.getVertexPosition(near[first].index, new THREE.Vector3()));
+      const first = near.reduce((a, b, i) => (b[s].distanceSq < near[a][s].distanceSq ? i : a), 0);
+      if (near[first][s].distanceSq > REACH * REACH) return;
+      const closest = this.own[first].mesh;
+      closest.getVertexPosition(near[first][s].index, surface).applyMatrix4(closest.matrixWorld);
       this.own.forEach(({ mesh, wounds }, n) => {
-        if (near[n].distance > REACH) return;
-        const m = skinMatrix(mesh, near[n].index); wounds.scale.value = m.getMaxScaleOnAxis();
+        if (near[n][s].distanceSq > REACH * REACH) return;
+        const m = skinMatrix(mesh, near[n][s].index); wounds.scale.value = m.getMaxScaleOnAxis();
         v.copy(surface).applyMatrix4(m.invert()); const point = wounds.points[slot + s].set(v.x, v.y, v.z, site.from);
         this.growing.set(point, { from: site.from, to: site.to, at, holes: wounds.holes.value, slot: slot + s, hole: site.hole ?? 0 });
       });

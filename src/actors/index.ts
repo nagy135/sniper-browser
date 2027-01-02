@@ -3,7 +3,6 @@ import type { Actor, ActorHit, ActorSpec, ActorSystem } from '../core/types';
 import { ActorImpl, disposeProp, type ActorHost } from './actor';
 import { sharedAssets } from './assets';
 import { CATALOGUE } from './catalogue';
-import { Ragdoll } from './ragdoll';
 import { capsuleNormal, rayCapsule } from './rig';
 import { createWoundKit } from './wound';
 
@@ -21,19 +20,6 @@ export interface ActorSystemExt extends ActorSystem { /** Load models ahead of s
 
 const o = new THREE.Vector3(), d = new THREE.Vector3(), c = new THREE.Vector3(), fw = new THREE.Vector3();
 
-/** Throw a limb nobody sees while the mission loads. The first run of the simulation is many times slower than the next ones. */
-function rehearse(a: ActorImpl): void {
-  const pass = () => 0, bone = new THREE.Bone();
-  new THREE.Group().add(bone);
-  for (let i = 0; i < 4; i++) {
-    const loose = Ragdoll.limb(a.bones, a.object.scale.x, {
-      body: 'foreL', share: 0.6, gone: ['handL'], bones: [{ bone, from: 'L_Hand', body: 'handL' }],
-      velocity: new THREE.Vector3(0, 1, -2), spin: new THREE.Vector3(5, 0, 2),
-    }, pass, pass);
-    for (let k = 0; k < 15; k++) loose.update(1 / 60);
-  }
-}
-
 export function createActorSystem(options: ActorSystemOptions = {}): ActorSystemExt {
   const root = new THREE.Group(); root.name = 'actors'; const wound = createWoundKit(); root.add(wound.warm);
   const assets = sharedAssets(options.basePath ?? `${import.meta.env.BASE_URL}assets/characters`, options.anisotropy ?? 8);
@@ -48,7 +34,7 @@ export function createActorSystem(options: ActorSystemOptions = {}): ActorSystem
       let key = spec.model; if (!CATALOGUE[key]) { console.warn(`[actors] unknown model "${key}", using man-jacket`); key = 'man-jacket'; }
       const [asset, clips] = await Promise.all([assets.model(key), assets.clips()]); host.meta = clips.meta;
       const a = new ActorImpl(spec, asset, host); if (disposed) { a.dispose(); return a; }
-      actors.get(spec.id)?.dispose(); actors.set(spec.id, a); root.add(a.object, a.dropped); a.object.updateMatrixWorld(true); if (spec.role === 'target') rehearse(a); return a;
+      actors.get(spec.id)?.dispose(); actors.set(spec.id, a); root.add(a.object, a.dropped); a.object.updateMatrixWorld(true); return a;
     },
     get: (id) => actors.get(id),
     all: () => [...actors.values()],
