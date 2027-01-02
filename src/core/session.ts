@@ -124,7 +124,7 @@ export class Session implements PlayerWorld {
   private alarmAt = Infinity;
   private pendingAlarm: { at: number; source: THREE.Vector3 } | null = null;
   private detected = false;
-  private ending: { success: boolean; reason: string; in: number; at: number } | null = null;
+  private ending: { success: boolean; reason: string; in: number; at: number; extra: MissionResult['extra'] } | null = null;
   private lookRange = 200;
   private lookTimer = 0;
   private noise = 0;
@@ -435,7 +435,7 @@ export class Session implements PlayerWorld {
         const close = this.actors.all().some((a) => a.alive && a.visible && a.position.distanceTo(hit.world.point) < 9);
         if (close) this.scheduleAlarm(this.time + 0.35, origin);
       }
-      d.ui.hitMarker('miss');
+      if (!this.kill) d.ui.hitMarker('miss'); // an older round must not take back the kill
       record.miss = this.describeMiss(hit, origin);
       this.callMiss(hit);
     }
@@ -613,7 +613,7 @@ export class Session implements PlayerWorld {
     const size = (v: number) => (Math.abs(v) >= 1 ? `${Math.abs(v).toFixed(1)} m` : `${Math.round(Math.abs(v) * 100)} cm`);
     if (Math.hypot(x, y) > range * 0.05) return 'Nowhere near the target';
     const parts = [Math.abs(y) < 0.08 ? '' : `${size(y)} ${y > 0 ? 'high' : 'low'}`, Math.abs(x) < 0.08 ? '' : `${size(x)} ${x > 0 ? 'right' : 'left'}`].filter(Boolean);
-    if (reached < range * 0.93 && (!parts.length || Math.hypot(x, y) < 0.5)) return `Stopped by ${hit.world.surface} at ${Math.round(reached)} m`;
+    if (range - reached > 0.6 && (!parts.length || Math.hypot(x, y) < 0.5)) return `Stopped by ${hit.world.surface} at ${Math.round(reached)} m`;
     return parts.join(', ') || 'Just past the target';
   }
 
@@ -654,7 +654,7 @@ export class Session implements PlayerWorld {
       this.deferred ??= { reason, delay };
       return;
     }
-    this.ending = { success, reason, in: delay, at: this.time };
+    this.ending = { success, reason, in: delay, at: this.time, extra: this.runtime.debrief?.() ?? [] };
   }
 
   /** The target is down, but the player leaves before the replay ends: the contract still counts. */
@@ -666,7 +666,7 @@ export class Session implements PlayerWorld {
     const e = this.ending!;
     return score({
       missionId: this.mission.id, success: e.success, reason: e.reason, time: e.at, shotsFired: this.rifle.state.shotsFired, shots: this.shots, detected: this.detected,
-      difficulty: this.difficulty, extra: this.runtime.debrief?.() ?? [],
+      difficulty: this.difficulty, extra: e.extra,
     });
   }
 
@@ -975,8 +975,8 @@ export class Session implements PlayerWorld {
       time: this.time, mission: this.mission, player: p, rifle: this.rifle.state,
       wind: { speed: Math.hypot(this.windVector.x, this.windVector.z), relativeDeg: ((relative % 360) + 360) % 360 },
       range: this.range, objective: this.ending?.success ? '' : this.objective, timeLeft: this.mission.timeLimit ? Math.max(0, this.mission.timeLimit - this.time) : null,
-      alarm: this.alarm === 'none' && this.suspicion > 0.02 ? 'suspicious' : this.alarm, suspicion: this.suspicion,
-      escapeLeft: this.alarm === 'alarmed' && this.mission.escapeSeconds ? Math.max(0, this.mission.escapeSeconds - (this.time - this.alarmAt)) : null,
+      alarm: this.kill ? 'none' : this.alarm === 'none' && this.suspicion > 0.02 ? 'suspicious' : this.alarm, suspicion: this.kill ? 0 : this.suspicion,
+      escapeLeft: this.alarm === 'alarmed' && !this.kill && this.mission.escapeSeconds ? Math.max(0, this.mission.escapeSeconds - (this.time - this.alarmAt)) : null,
       solution: this.solution, stale: this.stale, prompts, fps, noiseMask: this.noise,
     };
   }

@@ -38,12 +38,15 @@ export function findPanes(source: THREE.BufferGeometry, groups: number[]): Panes
   return { list, of };
 }
 
-/** The same glass without the broken panes */
-export function withoutPanes(source: THREE.BufferGeometry, of: Uint16Array, gone: ReadonlySet<number>): THREE.BufferGeometry {
-  const g = new THREE.BufferGeometry(), from = source.index!.array, left = new Uint32Array(from.length);
-  let n = 0; for (let i = 0; i < from.length; i++) if (!gone.has(of[from[i]])) left[n++] = from[i];
-  for (const [k, a] of Object.entries(source.attributes)) g.setAttribute(k, a);
-  g.setIndex(new THREE.BufferAttribute(left.subarray(0, n), 1)); g.boundingBox = source.boundingBox; g.boundingSphere = source.boundingSphere; return g;
+/** The same glass without the broken panes. `reuse` is filled again: disposing it would take the shared vertices along. */
+export function withoutPanes(source: THREE.BufferGeometry, of: Uint16Array, gone: ReadonlySet<number>, reuse?: THREE.BufferGeometry): THREE.BufferGeometry {
+  const g = reuse ?? new THREE.BufferGeometry(), from = source.index!;
+  if (!reuse) {
+    for (const [k, a] of Object.entries(source.attributes)) g.setAttribute(k, a);
+    g.setIndex(new THREE.BufferAttribute(new Uint32Array(from.count), 1)); g.boundingBox = source.boundingBox; g.boundingSphere = source.boundingSphere;
+  }
+  const left = g.index!; let n = 0; for (let i = 0; i < from.count; i++) { const j = from.getX(i); if (!gone.has(of[j])) left.setX(n++, j); }
+  left.needsUpdate = true; g.setDrawRange(0, n); return g;
 }
 
 export function nearest(list: Pane[], at: THREE.Vector3): number {

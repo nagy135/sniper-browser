@@ -26,7 +26,10 @@ describe('car windows', () => {
     expect(nearest(list, at)).toBe(1);
     expect(outward(list[1], at).z).toBeCloseTo(1);
     const left = withoutPanes(source, of, new Set([1]));
-    expect([...left.index!.array]).toEqual([0, 1, 2, 0, 2, 3]);
+    const shown = () => [...left.index!.array].slice(0, left.drawRange.count);
+    expect(shown()).toEqual([0, 1, 2, 0, 2, 3]);
+    expect(withoutPanes(source, of, new Set([0]), left)).toBe(left);
+    expect(shown()).toEqual([4, 5, 6, 4, 6, 7]);
     expect(source.index!.count).toBe(12);
   });
 });

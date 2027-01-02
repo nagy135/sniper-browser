@@ -254,8 +254,11 @@ export class Game implements UiActions {
     if (won) this.record(won);
     // Collect first: modules detach their own objects when they are disposed.
     const roots = this.scene.children.filter((o) => o !== this.effects.root);
-    const meshes: THREE.Mesh[] = [];
-    for (const root of roots) root.traverse((o) => void ((o as THREE.Mesh).isMesh && meshes.push(o as THREE.Mesh)));
+    const meshes: THREE.Mesh[] = [], materials: THREE.Material[] = [];
+    for (const root of roots) root.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh);
+      if ((o as THREE.Mesh).isMesh || (o as THREE.Sprite).isSprite) materials.push(...[(o as THREE.Mesh).material].flat());
+    });
     session.dispose();
     this.session = this.building = null;
     this.environment.dispose();
@@ -263,9 +266,9 @@ export class Game implements UiActions {
     for (const mesh of meshes) {
       mesh.geometry.dispose(); // re-uploaded on demand if a cache still holds it
       if ((mesh as THREE.InstancedMesh).isInstancedMesh) (mesh as THREE.InstancedMesh).dispose();
-      for (const material of [mesh.material].flat()) {
-        for (const value of Object.values(material)) if ((value as THREE.CanvasTexture | null)?.isCanvasTexture) (value as THREE.CanvasTexture).dispose();
-      }
+    }
+    for (const material of materials) {
+      for (const value of Object.values(material)) if ((value as THREE.CanvasTexture | null)?.isCanvasTexture) (value as THREE.CanvasTexture).dispose();
     }
     for (const root of roots) this.scene.remove(root);
     this.scene.fog = null;

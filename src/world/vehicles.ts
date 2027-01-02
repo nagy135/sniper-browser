@@ -391,7 +391,8 @@ export async function createVehicle(options: VehicleOptions): Promise<VehiclePar
   const last = model.opaque.length - 1, shell = draw(model.opaque[last], skin.opaque, 'shell', false), panes = draw(model.glass[1], skin.glass, 'panes', false); sprung.add(shell, panes);
   const plates = model.plate ? draw(model.plate, plateMaterial, 'plates', false) : null; if (plates) sprung.add(plates);
   // Every window of its own, so that a round breaks one of them. The glass of the doors follows below.
-  const gone = new Set<number>(), glazing = (g: THREE.BufferGeometry) => (gone.size ? withoutPanes(g, model.panes.of, gone) : g);
+  const gone = new Set<number>(), glazed = new Map<THREE.BufferGeometry, THREE.BufferGeometry>();
+  const glazing = (g: THREE.BufferGeometry) => { if (!gone.size) return g; const left = withoutPanes(g, model.panes.of, gone, glazed.get(g)); glazed.set(g, left); return left; };
   const windows = model.panes.list.map((p) => (p.group ? null : draw(p.geometry, skin.glass, 'glass', true)));
   const hits = [draw(model.opaque[0], skin.opaque, 'body', true), ...windows.filter((m) => m !== null)]; sprung.add(...hits); hits.forEach((m) => setLayer(m, false));
   const far = model.far ? draw(model.far, skin.opaque, 'far', false) : null; if (far) { sprung.add(far); setLayer(far, false); }
@@ -480,10 +481,10 @@ export async function createVehicle(options: VehicleOptions): Promise<VehiclePar
     doorSpot(side = 'left') { const d = doors[side]; const s = side === 'left' ? 1 : -1; return new THREE.Vector3(s * (w / 2 + 0.45), 0, d ? d.group.position.z - 0.75 : 0.2); },
     update(_dt, _time, camera) {
       // Through the scope the player studies the car, so the detailed model stays longer than for the naked eye.
-      if (far) { const c = camera as THREE.PerspectiveCamera, limit = (c.fov ?? 50) / (c.zoom ?? 1) < 15 ? 130 : 220, next = projectedSize(root, radius, camera) > (near ? limit : limit * 1.14); if (next !== near) { near = next; arrange(); } }
+      if (far) { const c = camera as THREE.PerspectiveCamera, limit = (c.fov ?? 50) / (c.zoom ?? 1) < 15 ? 130 : 220, next = hurt.size > 0 || projectedSize(root, radius, camera) > (near ? limit : limit * 1.14); if (next !== near) { near = next; arrange(); } }
       for (const g of every) g.update(camera);
     },
-    dispose() { skin.dispose(); plateMaterial.map?.dispose(); plateMaterial.dispose(); cones.forEach((c) => { c.object.geometry.dispose(); (c.object.material as THREE.Material).dispose(); }); },
+    dispose() { for (const h of hurt.values()) h.cracks?.geometry.dispose(); for (const g of glazed.values()) g.dispose(); skin.dispose(); plateMaterial.map?.dispose(); plateMaterial.dispose(); cones.forEach((c) => { c.object.geometry.dispose(); (c.object.material as THREE.Material).dispose(); }); },
   });
   part.setLights({});
   return part;
