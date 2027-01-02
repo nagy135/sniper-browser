@@ -408,13 +408,15 @@ export class Game implements UiActions {
       for (let t = 0; t < seconds && this.session && this.mode === 'play'; t += 1 / 30) this.step(1 / 30, false);
     },
     speed: (v: number): void => void (this.clockSpeed.value = v),
-    /** Perfect shot on the target (or another actor), returns the solution */
-    autoShot: (zone: 'head' | 'chest' = 'chest', id?: string): unknown => {
+    /** Perfect shot on the target (or another actor), returns the solution. `zone` may be a limb: "R_Hand", "L_Calf" ... */
+    autoShot: (zone: string = 'chest', id?: string): unknown => {
       const s = this.session!;
       const a = s.actors.get(id ?? s.runtime.targetId);
       if (!a) return 'no actor';
       s.player.state.aimBlend = 1;
-      const solution = s.perfectAim(a, zone);
+      const limb = (a as unknown as { capsules?: { bone?: string; a: THREE.Vector3; b: THREE.Vector3 }[] }).capsules?.find((c) => c.bone === zone);
+      if (limb) a.zonePosition('chest', new THREE.Vector3()); // brings the capsules up to date
+      const solution = s.perfectAim(a, limb ? limb.a.clone().lerp(limb.b, 0.5) : (zone as 'head' | 'chest'));
       s.fire();
       return solution;
     },

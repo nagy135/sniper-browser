@@ -10,7 +10,7 @@ import type { HeadFit } from './assets';
 type Vec = THREE.Vector3;
 const V = (x = 0, y = 0, z = 0): Vec => new THREE.Vector3(x, y, z);
 const { smoothstep } = THREE.MathUtils;
-const any = (from: number, to: number): number => from + Math.random() * (to - from);
+export const any = (from: number, to: number): number => from + Math.random() * (to - from);
 
 /** The opening: everything beyond a plane that waves give a torn edge. Same numbers in the shader and for the skull. */
 export interface Cut { at: Vec; normal: Vec; seed: number; /** Path of the bullet */ entry: Vec; path: Vec }
@@ -25,7 +25,7 @@ function beyond(p: Vec, c: Cut): number {
 }
 
 /** Smooth noise, 0 to 1 */
-function noise(x: number, y: number, z: number): number {
+export function noise(x: number, y: number, z: number): number {
   const hash = (a: number, b: number, c: number) => { const h = Math.sin(a * 12.9898 + b * 78.233 + c * 37.719) * 43758.5453; return h - Math.floor(h); };
   const i = Math.floor(x), j = Math.floor(y), k = Math.floor(z), ease = (t: number) => t * t * (3 - 2 * t), u = ease(x - i), v = ease(y - j), w = ease(z - k);
   const mix = (a: number, b: number, t: number) => a + (b - a) * t, row = (b: number, c: number) => mix(hash(i, b, c), hash(i + 1, b, c), u);
@@ -119,10 +119,10 @@ export function cutOpen(source: THREE.Material, cut: Cut): { material: THREE.Mat
 }
 
 /* ---------------------------------------------------------------- solid parts */
-const BONE = new THREE.Color('#a8957a'), RAW = new THREE.Color('#4a0a08'), DARK = new THREE.Color('#170202'), SOFT = new THREE.Color('#6b2f2b');
+export const BONE = new THREE.Color('#a8957a'), RAW = new THREE.Color('#4a0a08'), DARK = new THREE.Color('#170202'), SOFT = new THREE.Color('#6b2f2b');
 const wet = (): THREE.MeshPhysicalMaterial => new THREE.MeshPhysicalMaterial({ name: 'wound', vertexColors: true, roughness: 0.42, clearcoat: 0.55, clearcoatRoughness: 0.22, side: THREE.DoubleSide });
 
-function paint(g: THREE.BufferGeometry, colour: (p: Vec, i: number, out: THREE.Color) => void): THREE.BufferGeometry {
+export function paint(g: THREE.BufferGeometry, colour: (p: Vec, i: number, out: THREE.Color) => void): THREE.BufferGeometry {
   const p = g.attributes.position, c = new Float32Array(p.count * 3), v = V(), k = new THREE.Color();
   for (let i = 0; i < p.count; i++) { colour(v.fromBufferAttribute(p, i), i, k); k.toArray(c, i * 3); }
   g.setAttribute('color', new THREE.BufferAttribute(c, 3));
@@ -130,7 +130,7 @@ function paint(g: THREE.BufferGeometry, colour: (p: Vec, i: number, out: THREE.C
 }
 
 /** A broken piece of bone: an uneven, slightly curved plate, its base at the origin and its tip along `up` */
-function splinter(at: Vec, up: Vec, out: Vec, size: number): THREE.BufferGeometry {
+export function splinter(at: Vec, up: Vec, out: Vec, size: number): THREE.BufferGeometry {
   const side = up.clone().cross(out).normalize(), corners = 7, tip = any(0.55, 1.1), lean = any(-0.3, 0.3);
   const ring = Array.from({ length: corners }, (_, i) => {
     const a = ((i + any(-0.3, 0.3)) / corners) * Math.PI * 2, x = Math.sin(a) * any(0.25, 0.55), y = Math.cos(a) * (Math.cos(a) > 0 ? tip : 0.4) * any(0.7, 1);

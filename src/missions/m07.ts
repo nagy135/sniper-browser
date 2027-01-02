@@ -115,11 +115,10 @@ export const mission: MissionDef = {
     const last = new Map<Rider, THREE.Vector3>(riders.map((r) => [r, r.actor.position.clone()]));
     const ride = (r: Rider, dt: number) => {
       const a = r.actor; if (!r.on) return;
-      if (!a.alive) { // the body travels with the deck
-        sides.forEach((side, i) => deckWalls[i].copy(side).applyMatrix4(launch.deck.matrixWorld));
-        a.carry(delta, deckWalls, deckTurn);
-        return;
-      }
+      // The body travels with the deck, and so does what was torn off it
+      sides.forEach((side, i) => deckWalls[i].copy(side).applyMatrix4(launch.deck.matrixWorld));
+      a.carry(delta, deckWalls, deckTurn);
+      if (!a.alive) return;
       r.blend = Math.min(1, r.blend + dt / 1.1);
       if (r.blend === 1) a.carrier = hull;
       launch.deck.localToWorld(v.copy(r.seat)); const e = r.blend * r.blend * (3 - 2 * r.blend);

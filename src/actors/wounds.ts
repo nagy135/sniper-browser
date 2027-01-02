@@ -1,18 +1,27 @@
 import * as THREE from 'three';
 
 /**
- * Blood on people. Every character material carries the stain shader from the start with no stain in it; a hit gives the
- * actor its own copies. Those share the compiled program, so nothing is built at the moment of impact.
- * Stains live in the bind pose, which makes them stick to the cloth while the body moves.
+ * Wounds on bodies and clothes. Every character material carries this shader from the start with no wound in it; a hit
+ * gives the actor its own copies. Those share the compiled program, so nothing is built at the moment of impact.
+ * Everything lives in the bind pose, which makes it stick to the cloth while the body moves.
  */
 export interface Wounds {
-  /** xyz = place in the raw bind pose, w = radius in metres */
+  /** xyz = place in the raw bind pose, w = radius of the stain in metres */
   points: THREE.Vector4[];
+  /** Radius of the hole torn at the same place, metres */
+  holes: { value: number[] };
   /** Raw bind pose units to metres */
   scale: { value: number };
+  /** Torn off limbs. xyz = a point of the cut, w = 1: everything beyond is gone, -1: only what is beyond is there, 0: whole */
+  cutAt: THREE.Vector4[];
+  /** xyz = towards the hand or foot, w = shape of the torn edge */
+  cutNormal: THREE.Vector4[];
+  /** Which limb: left arm, right arm, left leg, right leg */
+  cutLimb: THREE.Vector4[];
 }
-const none = (): Wounds => ({ points: Array.from({ length: 4 }, () => new THREE.Vector4(0, 0, 0, 0)), scale: { value: 1 } });
-const CLEAN = none();
+const four = (n: number) => Array.from({ length: n }, () => new THREE.Vector4(0, 0, 0, 0));
+export const unhurt = (): Wounds => ({ points: four(4), holes: { value: [0, 0, 0, 0] }, scale: { value: 1 }, cutAt: four(2), cutNormal: four(2), cutLimb: four(2) });
+const CLEAN = unhurt();
 const tints = new WeakMap<THREE.Material, THREE.Color>();
 
 const NOISE = /* glsl */ `
@@ -29,31 +38,70 @@ const NOISE = /* glsl */ `
     float soaked = smoothstep( r * 1.05, r * 0.8, l + ( edge - 0.5 ) * r * 1.1 );
     float drops = smoothstep( 0.76, 0.82, wn( p * 75.0 + 9.0 ) - l / r * 0.05 ) * smoothstep( r * 3.0, r * 1.2, l );
     return max( soaked, drops );
+  }
+  // Metres beyond the torn edge of a limb. Cloth and skin give way in strips.
+  float beyondCut( vec3 q, vec4 n, float member ) {
+    float d = dot( q, n.xyz );
+    vec3 aside = q - n.xyz * d;
+    d += 0.03 * ( wn( q * 42.0 + n.w ) - 0.5 ) + 0.016 * ( wn( q * 110.0 + n.w ) - 0.5 );
+    d -= 0.045 * smoothstep( 0.62, 0.8, wn( aside * 46.0 + n.w * 3.0 ) );
+    return min( d, ( member - 0.4 ) * 0.25 );
   }`;
+
+const uniformsOf = (w: Wounds) => ({ uWounds: { value: w.points }, uHoles: w.holes, uWoundScale: w.scale, uCutAt: { value: w.cutAt }, uCutNormal: { value: w.cutNormal }, uCutLimb: { value: w.cutLimb } });
 
 function dress(m: THREE.MeshPhysicalMaterial, wounds: Wounds): void {
   const tint = tints.get(m);
   m.onBeforeCompile = (s) => {
-    s.uniforms.uWounds = { value: wounds.points };
-    s.uniforms.uWoundScale = wounds.scale;
+    Object.assign(s.uniforms, uniformsOf(wounds));
     if (tint) s.uniforms.uTint = { value: tint };
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vBind;${tint ? '\nattribute float aCloth; varying float vCloth;' : ''}`)
-      .replace('#include <uv_vertex>', `#include <uv_vertex>\nvBind = position;${tint ? '\nvCloth = aCloth;' : ''}`);
+      .replace('#include <common>', `#include <common>\nvarying vec3 vBind; attribute vec4 aLimb; varying vec4 vLimb;${tint ? '\nattribute float aCloth; varying float vCloth;' : ''}`)
+      .replace('#include <uv_vertex>', `#include <uv_vertex>\nvBind = position; vLimb = aLimb;${tint ? '\nvCloth = aCloth;' : ''}`);
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform vec4 uWounds[4]; uniform float uWoundScale; varying vec3 vBind;${tint ? '\nuniform vec3 uTint; varying float vCloth;' : ''}${NOISE}`)
+      .replace('#include <common>', `#include <common>\nuniform vec4 uWounds[4]; uniform float uHoles[4]; uniform float uWoundScale; uniform vec4 uCutAt[2]; uniform vec4 uCutNormal[2]; uniform vec4 uCutLimb[2];
+        varying vec3 vBind; varying vec4 vLimb;${tint ? '\nuniform vec3 uTint; varying float vCloth;' : ''}${NOISE}`)
       .replace('#include <map_fragment>', `#include <map_fragment>
         ${tint ? 'diffuseColor.rgb *= mix(vec3(1.0), uTint, smoothstep(0.35, 0.65, vCloth));' : ''}
-        float blood = 0.0;
-        for ( int i = 0; i < 4; i ++ ) blood = max( blood, stain( ( vBind - uWounds[ i ].xyz ) * uWoundScale, uWounds[ i ].w ) );
-        diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.115, 0.004, 0.003 ), blood * 0.94 );`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix( roughnessFactor, 0.3, blood );');
+        float blood = 0.0, gore = 0.0, pit = 0.0;
+        for ( int i = 0; i < 2; i ++ ) if ( uCutAt[ i ].w != 0.0 ) {
+          float d = beyondCut( ( vBind - uCutAt[ i ].xyz ) * uWoundScale, uCutNormal[ i ], dot( vLimb, uCutLimb[ i ] ) );
+          if ( d * uCutAt[ i ].w > 0.0 ) discard;
+          blood = max( blood, smoothstep( 0.075, 0.02, abs( d ) + 0.05 * wn( vBind * uWoundScale * 60.0 ) ) );
+        }
+        for ( int i = 0; i < 4; i ++ ) {
+          vec3 p = ( vBind - uWounds[ i ].xyz ) * uWoundScale;
+          blood = max( blood, stain( p, uWounds[ i ].w ) );
+          float r = uHoles[ i ] * ( 0.55 + 0.9 * wn( p * 38.0 + float( i ) ) ), l = length( p );
+          if ( uHoles[ i ] > 0.0 && l < r ) { gore = max( gore, smoothstep( r, r * 0.86, l ) ); pit = max( pit, 1.0 - l / r ); }
+        }
+        diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.115, 0.004, 0.003 ), blood * 0.94 );
+        float lumps = wn( vBind * uWoundScale * 130.0 ) * 0.6 + wn( vBind * uWoundScale * 300.0 ) * 0.4;
+        vec3 flesh = mix( mix( vec3( 0.2, 0.011, 0.008 ), vec3( 0.34, 0.1, 0.07 ), smoothstep( 0.62, 0.8, lumps ) * smoothstep( 0.55, 0.1, pit ) ), vec3( 0.012, 0.0008, 0.0008 ), smoothstep( 0.25, 0.75, pit + 0.35 * ( lumps - 0.5 ) ) );
+        diffuseColor.rgb = mix( diffuseColor.rgb, flesh, gore );
+        float relief = gore * ( 0.006 * lumps - 0.014 * pit );`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        vec2 slope = vec2( dFdx( relief ), dFdy( relief ) );
+        if ( gore > 0.0 ) {
+          vec3 sx = dFdx( - vViewPosition ), sy = dFdy( - vViewPosition ), r1 = cross( sy, normal ), r2 = cross( normal, sx );
+          float det = dot( sx, r1 );
+          normal = normalize( abs( det ) * normal - sign( det ) * ( slope.x * r1 + slope.y * r2 ) );
+        }`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix( mix( roughnessFactor, 0.3, blood ), 0.22, gore );');
   };
   m.customProgramCacheKey = () => (tint ? 'actor-tint' : 'actor');
 }
 
 /** Prepare a shared character material. */
 export function stainable(m: THREE.MeshPhysicalMaterial): THREE.MeshPhysicalMaterial { dress(m, CLEAN); return m; }
+
+/** A copy with its own wounds. Missions patch materials too (baked light, for example): the copy takes over everything. */
+export function wounded(source: THREE.Material, wounds: Wounds): THREE.Material {
+  const material = source.clone();
+  material.onBeforeCompile = (s, renderer) => { source.onBeforeCompile(s, renderer); Object.assign(s.uniforms, uniformsOf(wounds)); };
+  material.customProgramCacheKey = () => source.customProgramCacheKey();
+  return material;
+}
 
 /** Multiply the clothing (not skin) with a colour. */
 export function tinted(src: THREE.MeshPhysicalMaterial, tint: string): THREE.MeshPhysicalMaterial {
@@ -66,7 +114,7 @@ const REACH = 0.3;
 const v = new THREE.Vector3(), skin = new THREE.Matrix4(), part = new THREE.Matrix4();
 
 /** Matrix from the raw bind pose of a vertex to the world */
-function skinMatrix(mesh: THREE.SkinnedMesh, i: number): THREE.Matrix4 {
+export function skinMatrix(mesh: THREE.SkinnedMesh, i: number): THREE.Matrix4 {
   const { skinIndex, skinWeight } = mesh.geometry.attributes, { bones, boneInverses } = mesh.skeleton;
   const e = skin.elements.fill(0);
   for (let k = 0; k < 4; k++) {
@@ -77,19 +125,23 @@ function skinMatrix(mesh: THREE.SkinnedMesh, i: number): THREE.Matrix4 {
   return skin.multiply(mesh.bindMatrix);
 }
 
-interface Site { at: THREE.Vector3; from: number; to: number }
+/** `hole`: how wide the cloth and the flesh under it are torn open */
+interface Site { at: THREE.Vector3; from: number; to: number; hole?: number }
+/** One torn off limb on one mesh: where the cut runs in its raw bind pose, and the triangles that are left */
+export interface Loss { mesh: THREE.SkinnedMesh; at: THREE.Vector3; normal: THREE.Vector3; seed: number; limb: number; scale: number; rest: THREE.BufferGeometry }
 
 /** The stains of one actor: room for two hits, each with the way in and the way out. */
 export class Bleeding {
   private readonly own: { mesh: THREE.SkinnedMesh; material: THREE.Material; wounds: Wounds }[];
-  private readonly growing = new Map<THREE.Vector4, { from: number; to: number; at: number }>();
+  private readonly growing = new Map<THREE.Vector4, { from: number; to: number; at: number; holes: number[]; slot: number; hole: number }>();
+  /** Each cut knows the geometry before and after it, for the replay */
+  private readonly cuts: { at: number; mesh: THREE.SkinnedMesh; point: THREE.Vector4; whole: THREE.BufferGeometry; rest: THREE.BufferGeometry }[] = [];
   private hits = 0;
 
   constructor(meshes: THREE.SkinnedMesh[]) {
     this.own = meshes.map((mesh) => {
-      const old = mesh.material as THREE.MeshPhysicalMaterial, material = old.clone(), wounds = none();
-      const tint = tints.get(old); if (tint) tints.set(material, tint);
-      dress(material, wounds); mesh.material = material; return { mesh, material, wounds };
+      const wounds = unhurt(), material = wounded(mesh.material as THREE.Material, wounds);
+      mesh.material = material; return { mesh, material, wounds };
     });
   }
 
@@ -102,6 +154,7 @@ export class Bleeding {
         const previous = wounds.points[slot + s];
         this.growing.delete(previous);
         previous.w = 0;
+        wounds.holes.value[slot + s] = 0;
       }
       const near = this.own.map(({ mesh }) => {
         const p = mesh.geometry.attributes.position; let best = Infinity, index = 0;
@@ -116,7 +169,7 @@ export class Bleeding {
         if (near[n].distance > REACH) return;
         const m = skinMatrix(mesh, near[n].index); wounds.scale.value = m.getMaxScaleOnAxis();
         v.copy(surface).applyMatrix4(m.invert()); const point = wounds.points[slot + s].set(v.x, v.y, v.z, site.from);
-        this.growing.set(point, { from: site.from, to: site.to, at });
+        this.growing.set(point, { from: site.from, to: site.to, at, holes: wounds.holes.value, slot: slot + s, hole: site.hole ?? 0 });
       });
     });
   }
@@ -126,8 +179,27 @@ export class Bleeding {
     for (const [point, g] of this.growing) {
       const age = time - g.at;
       point.w = age < 0 ? 0 : g.from + (g.to - g.from) * (1 - Math.exp(-age / 1.5));
+      g.holes[g.slot] = age < 0 ? 0 : g.hole;
+    }
+    // A second cut starts from what the first one left: undo from the last, do from the first
+    for (let i = this.cuts.length - 1; i >= 0; i--) { const c = this.cuts[i]; c.point.w = time < c.at ? 0 : 1; if (time < c.at) c.mesh.geometry = c.whole; }
+    for (const c of this.cuts) if (time >= c.at) c.mesh.geometry = c.rest;
+  }
+
+  /** Take a limb off at actor time `at`. At most two. */
+  cut(at: number, losses: Loss[]): void {
+    for (const loss of losses) {
+      const own = this.own.find((o) => o.mesh === loss.mesh), i = own?.wounds.cutAt.findIndex((c) => c.w === 0) ?? -1;
+      if (!own || i < 0) continue;
+      const { wounds } = own;
+      wounds.scale.value = loss.scale;
+      const point = wounds.cutAt[i].set(loss.at.x, loss.at.y, loss.at.z, 1);
+      wounds.cutNormal[i].set(loss.normal.x, loss.normal.y, loss.normal.z, loss.seed);
+      wounds.cutLimb[i].set(0, 0, 0, 0).setComponent(loss.limb, 1);
+      this.cuts.push({ at, mesh: loss.mesh, point, whole: loss.mesh.geometry, rest: loss.rest });
+      loss.mesh.geometry = loss.rest;
     }
   }
 
-  dispose(): void { for (const { material } of this.own) material.dispose(); }
+  dispose(): void { for (const { material } of this.own) material.dispose(); for (const c of this.cuts) c.rest.dispose(); }
 }

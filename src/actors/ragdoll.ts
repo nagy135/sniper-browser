@@ -114,6 +114,13 @@ export class LimbMotion {
   }
 }
 
+/** What a limb lost: `body` was cut `share` of the way down, `gone` hung below it */
+export interface Lost { body: string; share: number; gone: string[] }
+/** A limb on its own: its bodies from the cut down, and the bones each of them carries */
+export interface Limb { body: string; share: number; gone: string[]; bones: { bone: THREE.Bone; from: string; body: string }[]; velocity: Vec; spin: Vec }
+/** Less than this much of a bone is left: the next part carries it */
+const STUB = 0.2;
+
 /** out = inverse inertia of `b` applied to the world vector `v` */
 function inertia(b: Body, v: Vec, out: Vec): Vec {
   qi.copy(b.q).conjugate();
@@ -152,13 +159,69 @@ export class Ragdoll {
 
   constructor(
     private readonly bones: BoneMap, private readonly root: THREE.Bone, private readonly scale: number, velocity: Vec, impulse: Vec, zone: BodyZone, hit: Vec,
-    private readonly ground: (x: number, z: number, y: number) => number, private readonly onImpact: () => void, dress = false, private walls: THREE.Plane[] = [], motion?: LimbMotion,
+    private readonly ground: (x: number, z: number, y: number) => number, private readonly onImpact: () => void, dress = false, private walls: THREE.Plane[] = [], motion?: LimbMotion, lost: Lost[] = [], private readonly limb?: Limb,
   ) {
     this.build(dress);
-    this.muscles(zone, hit, impulse);
+    if (limb) {
+      this.isolate(limb);
+      return;
+    }
+    this.muscles(zone, hit, impulse, lost.find((l) => /^(thigh|calf)/.test(l.body))?.body.slice(-1) as 'L' | 'R' | undefined);
     motion?.seed(this.bodies, bones, scale);
     this.launch(velocity, impulse, zone, hit);
+    for (const l of lost) this.amputate(l);
     this.track();
+  }
+
+  /** The fall of a torn off limb. `bones` are still those of the body it came from. */
+  static limb(bones: BoneMap, scale: number, limb: Limb, ground: (x: number, z: number, y: number) => number, onImpact: () => void, walls: THREE.Plane[] = []): Ragdoll {
+    return new Ragdoll(bones, bones.Root, scale, V(), V(), 'arm', V(), ground, onImpact, false, walls, undefined, [], limb);
+  }
+
+  private only(keep: (b: Body) => boolean): void {
+    const filter = <T>(list: T[], ok: (x: T) => boolean) => void list.splice(0, list.length, ...list.filter(ok));
+    filter(this.bodies, keep);
+    filter(this.joints, (j) => keep(j.a) && keep(j.b));
+    filter(this.pairs, (p) => keep(p.a) && keep(p.b));
+  }
+
+  /** Keep the part of a bone between two places along it, 0 at the near joint and 1 at the far one */
+  private shorten(b: Body, from: number, to: number): void {
+    const a = b.a.clone().lerp(b.b, from), e = b.a.clone().lerp(b.b, to), by = a.clone().add(e).multiplyScalar(0.5), left = Math.max(0.15, to - from);
+    const low = Math.min(a.x, e.x), high = Math.max(a.x, e.x), cut = from > 0 ? a : e;
+    for (const j of this.joints) { if (j.a === b) j.la.sub(by); if (j.b === b) j.lb.sub(by); }
+    b.balls = b.balls.filter((x) => x.at.x > low - 0.02 && x.at.x < high + 0.02);
+    b.balls.push({ at: cut.clone(), r: 0.04 * this.scale, grip: 1, ground: -Infinity, normal: V(0, 1, 0), age: 0, contact: null, speed: 0, now: V() });
+    for (const x of b.balls) x.at.sub(by);
+    b.a.copy(a).sub(by); b.b.copy(e).sub(by);
+    b.x.add(by.applyQuaternion(b.q)); b.px.copy(b.x); b.x0.copy(b.x);
+    b.im /= left; b.m *= left; b.ii.set(b.ii.x / left, b.ii.y / left ** 2, b.ii.z / left ** 2);
+  }
+
+  private amputate({ body, share, gone }: Lost): void {
+    this.only((b) => !gone.includes(b.name));
+    const b = this.bodies.find((x) => x.name === body);
+    if (b && share < 1 - STUB) this.shorten(b, 0, share);
+  }
+
+  private isolate({ body, share, gone, bones, velocity, spin }: Limb): void {
+    const stub = share > 1 - STUB;
+    this.only((b) => gone.includes(b.name) || (b.name === body && !stub));
+    const first = this.bodies.find((b) => b.name === (stub ? gone[0] : body))!;
+    if (!stub) this.shorten(first, share, 1);
+    // Nothing holds the joints any more except their limits
+    for (const j of this.joints) { j.k = 0; j.rest = 0; j.damping *= 0.4; }
+    const mass = this.bodies.reduce((m, b) => m + b.m, 0), centre = this.bodies.reduce((c, b) => c.addScaledVector(b.x, b.m / mass), V());
+    for (const b of this.bodies) {
+      b.w.copy(spin);
+      b.v.copy(spin).cross(t1.subVectors(b.x, centre)).add(velocity);
+    }
+    for (const d of bones) {
+      const b = this.bodies.find((x) => x.name === d.body) ?? first, from = this.bones[d.from];
+      this.drives.push({ bone: d.bone, body: b, p: wpos(from, V()).sub(b.x0).applyQuaternion(b.inv0), q: b.inv0.clone().multiply(wquat(from, Q())) });
+      d.bone.scale.setFromMatrixScale(from.matrixWorld).divide(t2.setFromMatrixScale(d.bone.parent!.matrixWorld));
+    }
+    this.apply();
   }
 
   /* ---------------------------------------------------------------- */
@@ -301,7 +364,7 @@ export class Ragdoll {
   }
 
   /** Which muscles let go when, and how the body reacts in the moment before */
-  private muscles(zone: BodyZone, hit: Vec, impulse: Vec): void {
+  private muscles(zone: BodyZone, hit: Vec, impulse: Vec, legless?: 'L' | 'R'): void {
     const j = (a: string, b: string) => this.joints.find((x) => x.a.name === a && x.b.name === b)!;
     const local = (x: Joint, v: Vec) => x.axis.copy(v).applyQuaternion(x.a.inv0);
     const left = wpos(this.bones.L_Thigh, V()).sub(wpos(this.bones.R_Thigh, V())).normalize();
@@ -328,16 +391,16 @@ export class Ragdoll {
         if (axis.lengthSq() < 1e-6) return;
         x.flinch = Q().setFromAxisAngle(axis.clone().normalize().applyQuaternion(x.a.inv0), degrees * RAD);
       };
-      flinch(neck, bend, -7);
-      flinch(spine[1], bend.addScaledVector(up, turn * 1.4), 12 + 6 * Math.abs(turn));
-      flinch(spine[0], left, zone === 'chest' ? 3 : 7);
+      flinch(neck, bend, -15);
+      flinch(spine[1], bend.addScaledVector(up, turn * 1.4), 19 + 8 * Math.abs(turn));
+      flinch(spine[0], left, zone === 'chest' ? 6 : 13);
     }
 
     // The leg under the hit tends to buckle first. A central hit can go either way.
-    const first = Math.random() < (brain ? 0.5 : 0.5 + 0.5 * side) ? 'L' : 'R';
+    const first = legless ?? (Math.random() < (brain ? 0.5 : 0.5 + 0.5 * side) ? 'L' : 'R');
     for (const S of ['L', 'R']) {
       const lead = S === first, hip = j('pelvis', `thigh${S}`), knee = j(`thigh${S}`, `calf${S}`), ankle = j(`calf${S}`, `foot${S}`);
-      const wait = brain ? cramp + (lead ? 0 : 0.03 + Math.random() * 0.09) : zone === 'leg' ? (lead ? 0 : 0.3) : (lead ? 0.04 : 0.26) + Math.random() * 0.1;
+      const wait = brain ? cramp + (lead ? 0 : 0.03 + Math.random() * 0.09) : legless ? (lead ? 0 : 0.1) : zone === 'leg' ? (lead ? 0 : 0.3) : (lead ? 0.04 : 0.26) + Math.random() * 0.1;
       const fade = brain ? 0.12 : 0.27 + Math.random() * 0.12;
       local(hip, left); local(ankle, left); knee.axis.copy(knee.ta);
       Object.assign(hip, { from: wait, to: wait + fade * 1.3, ramp: wait + fade, flex: -(lead ? 30 : 10) * RAD });
@@ -388,9 +451,11 @@ export class Ragdoll {
     const b = this.bodies.filter((x) => struck[zone].includes(x.name)).sort((x, y) => x.x.distanceToSquared(hit) - y.x.distanceToSquared(hit))[0];
     const push = impulse.clone();
     if (push.lengthSq() < 1e-8) return;
-    push.setLength(clamp(push.length(), 2, 9));
-    const speed = push.length() * b.im;
-    if (speed > 2.2) push.multiplyScalar(2.2 / speed);
+    // More than the round carries: at scope distance the true shove on a chest cannot be seen
+    const trunk = zone === 'chest' || zone === 'abdomen' || zone === 'pelvis';
+    push.setLength(clamp(push.length(), 2, 9) * (trunk ? 2.9 : 1));
+    const speed = push.length() * b.im, most = trunk ? 2.6 : 2.2;
+    if (speed > most) push.multiplyScalar(most / speed);
     b.v.addScaledVector(push, b.im);
     b.w.add(inertia(b, t1.copy(hit).sub(b.x).clampLength(0, 0.16).cross(push), t2)).clampLength(0, 9);
   }
@@ -399,8 +464,8 @@ export class Ragdoll {
   private track(): void {
     const by = new Map(this.bodies.map((b) => [b.name, b]));
     const drive = (name: string, body: string, blend?: string) => {
-      const bone = this.bones[name], b = by.get(body)!;
-      if (bone) this.drives.push({ bone, body: b, p: wpos(bone, V()).sub(b.x0).applyQuaternion(b.inv0), q: b.inv0.clone().multiply(wquat(bone, Q())), blend: blend ? by.get(blend) : undefined });
+      const bone = this.bones[name], b = by.get(body);
+      if (bone && b) this.drives.push({ bone, body: b, p: wpos(bone, V()).sub(b.x0).applyQuaternion(b.inv0), q: b.inv0.clone().multiply(wquat(bone, Q())), blend: blend ? by.get(blend) : undefined });
     };
     drive('Pelvis', 'pelvis'); drive('Spine', 'belly', 'pelvis'); drive('Spine1', 'belly'); drive('Spine2', 'chest', 'belly'); drive('Neck', 'chest', 'head'); drive('Head', 'head');
     drive('L_Clavicle', 'chest'); drive('R_Clavicle', 'chest');
@@ -650,7 +715,7 @@ export class Ragdoll {
         b.v.addScaledVector(n, l * b.im);
         b.w.addScaledVector(t4, l);
       }
-      if (this.down < 0 && (b.name === 'pelvis' || b.name === 'chest' || b.name === 'belly') && n === ball.normal && n.y > 0.3 && b.x.y - ball.ground < 0.35 * this.scale) {
+      if (this.down < 0 && (this.limb || b.name === 'pelvis' || b.name === 'chest' || b.name === 'belly') && n === ball.normal && n.y > 0.3 && b.x.y - ball.ground < 0.35 * this.scale) {
         this.down = this.time;
         this.onImpact();
       }
@@ -691,14 +756,14 @@ export class Ragdoll {
 
   private apply(): void {
     const pelvis = this.bodies[0];
-    this.place(this.root, t1.copy(this.rootRest).applyQuaternion(pelvis.q).add(pelvis.x), q1.copy(pelvis.q).multiply(this.rootTurn));
+    if (!this.limb) this.place(this.root, t1.copy(this.rootRest).applyQuaternion(pelvis.q).add(pelvis.x), q1.copy(pelvis.q).multiply(this.rootTurn));
     for (const d of this.drives) {
       q1.copy(d.body.q).multiply(d.q);
       // Bones between two bodies share the bend, so that the spine curves instead of folding
       if (d.blend) q1.copy(half(d.body, d.blend)).multiply(d.body.q0).multiply(d.q);
       this.place(d.bone, t1.copy(d.p).applyQuaternion(d.body.q).add(d.body.x), q1);
     }
-    this.closeEyes();
+    if (!this.limb) this.closeEyes();
   }
 }
 

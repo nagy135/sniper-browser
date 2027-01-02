@@ -36,7 +36,7 @@ export function twoBone(upper: THREE.Bone, lower: THREE.Bone, end: THREE.Bone, t
 }
 
 /* ---------------------------------------------------------------- capsules */
-export interface Capsule { zone: BodyZone; side?: 'L' | 'R'; a: THREE.Vector3; b: THREE.Vector3; r: number }
+export interface Capsule { zone: BodyZone; side?: 'L' | 'R'; /** Bone of an arm or a leg */ bone?: string; /** Torn off */ gone?: boolean; a: THREE.Vector3; b: THREE.Vector3; r: number }
 type End = [bone: string, along?: number, forward?: number];
 /** Offsets: `along` = bone X axis (towards the next joint), `forward` = the actor's face direction, metres. */
 const CAPS: [BodyZone, End, End, number][] = [
@@ -44,12 +44,12 @@ const CAPS: [BodyZone, End, End, number][] = [
   ['chest', ['Spine1', 0.02, 0.02], ['Neck', -0.07, 0.01], 0.142], ['chest', ['Spine2', 0.05, 0.01], ['L_UpperArm', -0.045], 0.08], ['chest', ['Spine2', 0.05, 0.01], ['R_UpperArm', -0.045], 0.08],
   ['abdomen', ['Spine', 0.0, 0.015], ['Spine1', 0.0, 0.02], 0.138], ['pelvis', ['L_Thigh', 0], ['R_Thigh', 0], 0.118],
   ...(['L', 'R'] as const).flatMap((s): [BodyZone, End, End, number][] => [
-    ['arm', [`${s}_UpperArm`], [`${s}_Forearm`], 0.055], ['arm', [`${s}_Forearm`], [`${s}_Hand`], 0.044], ['arm', [`${s}_Hand`], [`${s}_Hand`, 0.12], 0.036],
+    ['arm', [`${s}_UpperArm`], [`${s}_Forearm`], 0.055], ['arm', [`${s}_Forearm`], [`${s}_Hand`], 0.044], ['arm', [`${s}_Hand`], [`${s}_Hand`, 0.13], 0.045],
     ['leg', [`${s}_Thigh`, 0.06], [`${s}_Calf`], 0.08], ['leg', [`${s}_Calf`], [`${s}_Foot`], 0.058], ['leg', [`${s}_Foot`, 0.03], [`${s}_Toe0`, 0.02], 0.042],
   ]),
 ];
 export const makeCapsules = (): Capsule[] => CAPS.map(([zone, [bone], , r]) => ({
-  zone, side: zone === 'arm' || zone === 'leg' ? (bone.startsWith('L_') ? 'L' : 'R') : undefined,
+  zone, side: zone === 'arm' || zone === 'leg' ? (bone.startsWith('L_') ? 'L' : 'R') : undefined, bone: zone === 'arm' || zone === 'leg' ? bone : undefined,
   a: new THREE.Vector3(), b: new THREE.Vector3(), r,
 }));
 export function updateCapsules(caps: Capsule[], bones: BoneMap, scale: number): void {

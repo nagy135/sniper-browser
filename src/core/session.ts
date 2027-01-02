@@ -10,7 +10,7 @@ import { windFactor } from './hold';
 import { DEG, bearingToVector, bearingToYaw, clamp, noise1, vectorToBearing } from './math';
 import { Player, type PlayerWorld } from './player';
 import { Rifle } from './rifle';
-import { lethal, score } from './score';
+import { effect, lethal, score, tornPart } from './score';
 import { Shot, type ShotHit } from './shot';
 import { Tape } from './tape';
 import type {
@@ -65,6 +65,9 @@ interface Kill {
   still: number;
 }
 
+/** The target lost an arm and is losing blood: on their feet for a few more seconds */
+interface Bleeding extends Omit<Kill, 'fell' | 'watched' | 'still' | 'carrier'> { record: ShotRecord; falls: number }
+
 const FORWARD = new THREE.Vector3(0, 0, -1);
 const HEARING_MASK = 0.5;
 
@@ -73,6 +76,9 @@ const WATCH = { least: 2.4, most: 4, still: 0.45 };
 /** People this close to the target can appear in the replay */
 const NEARBY = 45;
 
+/** Seconds on their feet after losing a hand or an arm */
+const FAILING = { least: 3.6, most: 5 };
+const TORN_OFF: Record<string, string> = { Hand: 'Hand is gone. Target is bleeding out.', Forearm: 'Took the arm off. Target is bleeding out.', Arm: 'Took the arm off. Target is bleeding out.' };
 const CONFIRM = ['Good hit. Target down.', 'Target down. Clean work.', 'Hit confirmed. Pack up.', 'That is a kill. Get out of there.'];
 
 /** One attempt at one mission: world, player, rifle, bullets, alarm state and outcome. */
@@ -88,6 +94,7 @@ export class Session implements PlayerWorld {
   killCam: KillCam | null = null;
   private tape: Tape | null = null;
   private kill: Kill | null = null;
+  private bleeding: Bleeding | null = null;
   private broken: { object: THREE.Object3D; point: THREE.Vector3; normal: THREE.Vector3; at: number }[] = [];
   ended = false;
   /** Fixed for the whole attempt, whatever the settings screen says later */
@@ -146,7 +153,9 @@ export class Session implements PlayerWorld {
     const { d, mission } = this;
     this.actors.setGround((x, z, y) => this.groundFn(x, z, y));
     this.actors.onEvent((actor, event) => {
-      if (event === 'escaped' && actor.id === this.runtime?.targetId) this.end(false, `${mission.brief.target.name} got away.`, 0.6);
+      if (event === 'limb-fell') return d.audio.play('body-fall', { position: actor.position.clone(), volume: 0.35 });
+      if (event === 'escaped' && actor.id === this.runtime?.targetId && this.bleeding) this.bleeding.falls = this.time; // not far
+      else if (event === 'escaped' && actor.id === this.runtime?.targetId) this.end(false, `${mission.brief.target.name} got away.`, 0.6);
       else this.setFlag(event);
       if (event === 'fell') {
         d.audio.play('body-fall', { position: actor.position.clone(), volume: 0.6 });
@@ -368,38 +377,34 @@ export class Session implements PlayerWorld {
       const a = this.actors.get(hit.actor.actorId)!;
       record.zone = hit.actor.zone;
       record.outcome = a.spec.role;
-      this.strike(hit.actor, shot.bullet.velocity);
       const impulse = shot.bullet.velocity.clone().multiplyScalar(LOAD.massGrams / 1000);
       const isTarget = a.id === this.runtime.targetId;
-      const fatal = lethal(hit.actor.zone);
+      const fatal = effect(hit.actor) === 'dead';
+      // A passenger is carried every frame by the deck. Start the fall at rest relative to it.
+      if (fatal && a.carrier) a.velocity.set(0, 0, 0);
+      const walls = this.wallsAround(a.position);
       if (d.settings.blood && hit.actor.zone !== 'head') this.bleed(a, hit.actor, shot.bullet.velocity.clone().normalize(), fatal);
+      const torn = d.settings.blood && this.tears(hit.actor, shot.bullet.velocity.clone().normalize()) && a.sever(hit.actor, impulse, walls);
+      if (torn) record.severed = tornPart(hit.actor.bone);
+      this.strike(hit.actor, shot.bullet.velocity);
+      record.fatal = fatal;
       if (fatal) {
-        // A passenger is carried every frame by the deck. Start the fall at rest relative to it.
-        if (a.carrier) a.velocity.set(0, 0, 0);
-        a.kill(hit.actor, impulse, this.wallsAround(a.position), d.settings.blood);
-        if (d.settings.blood && hit.actor.zone === 'head') this.stainWall(a, hit.actor.point, impulse.normalize());
-      }
-      d.ui.hitMarker(isTarget && !fatal ? 'wounded' : a.spec.role);
-      if (isTarget && fatal) {
-        this.alertWitnesses(hit.actor.point);
-        this.pendingAlarm = null;
-        this.deferred = null;
-        this.radio.length = 0;
-        this.radioBusyUntil = 0;
-        d.ui.subtitle('', '', 0); // advice from before the shot
-        this.say('Overwatch', CONFIRM[Math.floor(this.time * 7) % CONFIRM.length], 1.3); // once he is down
-        this.end(true, 'Target down.', 3.4);
-        if (this.ending!.success) this.kill = { shot, target: a, hit: hit.actor, at: this.time, range: record.range, blood: d.settings.blood, carrier: a.carrier ?? this.carrierOf(a), fell: null, watched: 0, still: 0 };
-      } else if (isTarget) {
-        a.flinch(hit.actor, impulse);
-        this.raiseAlarm(origin); // empties the radio queue
-        this.say('Overwatch', 'Hit, but not down. Send another.', 0.3);
+        a.kill(hit.actor, impulse, walls, d.settings.blood);
+        if (d.settings.blood && hit.actor.zone === 'head') this.stainWall(a, hit.actor.point, impulse.clone().normalize());
+      } else a.flinch(hit.actor, impulse, true);
+      this.tape?.record(this.time, true);
+      d.ui.hitMarker(isTarget && !fatal ? 'wounded' : a.spec.role, record.severed);
+      if (isTarget) {
+        const wound = { shot, target: a, hit: hit.actor, at: this.time, range: record.range, blood: d.settings.blood };
+        if (fatal) this.settle(wound);
+        else if (!this.bleeding) {
+          this.raiseAlarm(origin); // empties the radio queue
+          this.bleeding = { ...wound, record, falls: this.time + FAILING.least + Math.random() * (FAILING.most - FAILING.least) };
+          this.say('Overwatch', record.severed ? TORN_OFF[record.severed] : 'Arm hit. Target is bleeding out.', 0.5);
+        }
       } else {
         // A wrong hit fails the contract immediately, even when the person survives.
-        if (!fatal) {
-          a.flinch(hit.actor, impulse);
-          a.alarm(origin);
-        }
+        if (!fatal) a.alarm(origin);
         this.end(false, a.spec.role === 'civilian' ? 'You shot a bystander.' : 'Wrong person. That was a guard.', 1.8, true);
       }
     } else {
@@ -416,7 +421,39 @@ export class Session implements PlayerWorld {
       this.callMiss(hit);
     }
     this.shots.push(record);
-    if (!this.ending && this.rifle.state.rounds === 0 && this.rifle.state.reserve === 0) this.end(false, 'Out of ammunition.', 2.5);
+    if (!this.ending && !this.bleeding && this.rifle.state.rounds === 0 && this.rifle.state.reserve === 0) this.end(false, 'Out of ammunition.', 2.5);
+  }
+
+  /** The contract is done: `wound` is the hit that did it */
+  private settle(wound: Omit<Kill, 'fell' | 'watched' | 'still' | 'carrier'>): void {
+    const { d } = this, { target } = wound;
+    this.bleeding = null;
+    this.alertWitnesses(wound.hit.point);
+    this.pendingAlarm = null;
+    this.deferred = null;
+    this.radio.length = 0;
+    this.radioBusyUntil = 0;
+    d.ui.subtitle('', '', 0); // advice from before the shot
+    this.say('Overwatch', CONFIRM[Math.floor(this.time * 7) % CONFIRM.length], 1.3); // once the body is down
+    this.end(true, 'Target down.', 3.4);
+    if (this.ending!.success) this.kill = { ...wound, carrier: target.carrier ?? this.carrierOf(target), fell: null, watched: 0, still: 0 };
+  }
+
+  /** Nobody stays on their feet for long without an arm */
+  private bleedOut(): void {
+    const b = this.bleeding;
+    if (!b || this.ending || this.time < b.falls) return;
+    const { target } = b;
+    b.record.fatal = true;
+    if (target.carrier) target.velocity.set(0, 0, 0);
+    target.kill({ ...b.hit, zone: 'abdomen' }, new THREE.Vector3(), this.wallsAround(target.position), false);
+    this.settle(b);
+  }
+
+  /** A hand, a forearm or a leg in the way always goes. An upper arm beside the chest only when the round meets the bone. */
+  private tears(hit: ActorHit, direction: THREE.Vector3): boolean {
+    if (!hit.bone) return false;
+    return hit.zone === 'arm' || hit.zone === 'leg' || !hit.bone.endsWith('UpperArm') || hit.normal.dot(direction) < -0.7;
   }
 
   /** A confirmed hit cancels the general alarm, but nearby people still
@@ -444,7 +481,7 @@ export class Session implements PlayerWorld {
     // Look back from behind the body to find where the round came out
     const out = this.actors.raycast(hit.point.clone().addScaledVector(direction, 0.7), hit.point);
     const exit = out?.actorId === a.id ? out.point : hit.point.clone().addScaledVector(direction, 0.2);
-    a.bleed(hit.point, exit, hit.zone);
+    a.bleed(hit.inner ?? hit.point, exit, hit.zone);
     blood.spray(hit.point, exit, direction, cast);
     if (dies) blood.pool((p) => a.zonePosition(hit.zone, p), cast);
   }
@@ -578,6 +615,11 @@ export class Session implements PlayerWorld {
 
   end(success: boolean, reason: string, delay: number, byShot = success): void {
     if (this.ending || this.ended) return;
+    // Whatever else would end it: the target is not going to make it
+    if (!byShot && this.bleeding) {
+      this.bleeding.falls = this.time;
+      return;
+    }
     // A round already in the air may still settle the contract before the failure counts.
     if (!byShot && this.flights.length > 0) {
       this.deferred ??= { reason, delay };
@@ -720,11 +762,12 @@ export class Session implements PlayerWorld {
         this.pendingAlarm = null;
         this.raiseAlarm(source);
       }
+      this.bleedOut();
       this.tape?.record(this.time);
     }
     this.watchVehicles();
     // Only a kill is worth keeping
-    if (this.tape && !this.kill && this.flights.length === 0) this.tape = null;
+    if (this.tape && !this.kill && !this.bleeding && this.flights.length === 0) this.tape = null;
     if (this.deferred && this.flights.length === 0) {
       const { reason, delay } = this.deferred;
       this.deferred = null;
@@ -890,9 +933,9 @@ export class Session implements PlayerWorld {
   }
 
   /** Dial and aim a shot that will hit `zone` given the target's present motion. Returns the predicted outcome. */
-  perfectAim(actor: Actor, zone: 'head' | 'chest' = 'chest'): { range: number; elevationMil: number; windageMil: number; time: number } {
+  perfectAim(actor: Actor, at: 'head' | 'chest' | THREE.Vector3 = 'chest'): { range: number; elevationMil: number; windageMil: number; time: number } {
     const eye = this.player.state.eye;
-    const point = actor.zonePosition(zone, new THREE.Vector3());
+    const point = typeof at === 'string' ? actor.zonePosition(at, new THREE.Vector3()) : at.clone();
     let solution = { elevationMil: 0, windageMil: 0, time: 0, speed: 0 };
     let range = point.distanceTo(eye);
     const aim = point.clone();

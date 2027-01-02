@@ -12,7 +12,7 @@ try {
   await page.waitForFunction('window.__ready', null, { timeout: 90000 });
   await page.evaluate(() => game.debug.speed(0));
   for (const [mission, at, zone, blood] of [
-    ['m01', 0.25, 'chest', true], ['m01', 4, 'head', false], ['m01', 2, 'leg', false],
+    ['m01', 0.25, 'chest', true], ['m01', 4, 'head', false], ['m01', 2, 'leg', false], ['m01', 2.3, 'L_Hand', true],
     ['m01', 84, 'head', true], ['m07', 110, 'chest', true],
   ]) {
     const report = await page.evaluate(async ({ mission, at, zone, blood }) => {
@@ -47,16 +47,30 @@ try {
       } else g.debug.autoShot(zone);
       run(() => s.shots.length, 3);
       const shot = s.shots[0];
-      check(shot.outcome === 'target' && shot.zone === zone, 'wrong hit ' + JSON.stringify(shot));
+      const limb = zone === 'L_Hand';
+      check(shot.outcome === 'target' && shot.zone === (limb ? 'arm' : zone), 'wrong hit ' + JSON.stringify(shot));
+      if (limb) {
+        check(shot.severed === 'Hand' && t.lost.length === 1 && t.limbs.length === 1, 'the hand is still on');
+        check(t.alive && t.alarmed && s.bleeding && !s.ending && !t.held.length, 'missing response to a lost hand');
+        const limbs = t.limbs[0].piece.root, place = () => limbs.children[0].getWorldPosition(t.position.clone());
+        const torn = place();
+        run(() => !t.alive, 6);
+        check(shot.fatal && s.ending.success, 'losing a hand did not stop the target');
+        check(place().distanceTo(torn) > 0.4 && place().y < torn.y - 0.5, 'the hand never fell');
+        run(() => s.killCam, 6);
+        check(!limbs.visible || !limbs.parent?.visible, 'the loose hand shows before the hit');
+        run(() => s.killCam.time - shot.flightTime >= 0.25, 12);
+        check(limbs.visible, 'no loose hand in the replay');
+        run(() => g.mode === 'debrief', 10);
+        check(s.ending.success, 'lost the result after the replay');
+        return 'hand torn off, bled out';
+      }
       if (zone === 'leg') {
-        check(t.alive && t.injury && t.alarmed && !s.kill, 'missing limb response or escape');
-        const height = pos('chest').y;
-        g.debug.skip(0.3);
-        check(pos('chest').y < height - 0.05, 'leg hit did not shift weight');
-        check(!t.cloth && !b.beads.visible, 'blood disabled on limb');
+        check(!t.alive && shot.fatal, 'a leg hit must put the target down');
+        check(!shot.severed && !t.lost.length && !t.cloth && !b.beads.visible, 'blood disabled on limb');
         run(() => g.mode === 'debrief', 35);
-        check(!s.ending.success, 'a limb hit alone completed the mission');
-        return 'stumbled and escaped';
+        check(s.ending.success, 'a leg hit must complete the mission');
+        return 'collapsed in one piece';
       }
       check(!t.alive && !s.killCam, 'fall should play live first');
       if (!blood) check(!t.burst && !t.cloth && !b.beads.visible && !t.stains.length, 'blood disabled');

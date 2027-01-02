@@ -5,7 +5,8 @@ import { underHat, type ClipMeta, type ModelAsset } from './assets';
 import { CATALOGUE } from './catalogue';
 import { Flinch } from './flinch';
 import { accessory, buildProp, sling, type PropKind } from './props';
-import { LimbMotion, Ragdoll } from './ragdoll';
+import { LimbMotion, Ragdoll, type Lost } from './ragdoll';
+import { BODY, cutAt, sever, type Severed } from './sever';
 import { Bleeding, tinted } from './wounds';
 import { cutFor, cutOpen, fragments, groundStain, skull, wallStain, type WoundKit } from './wound';
 import { basis, makeCapsules, rotateWorld, setWorldQuat, twoBone, updateCapsules, wpos, wquat, type BoneMap, type Capsule } from './rig';
@@ -44,12 +45,15 @@ export interface ActorHost {
 }
 interface Layer { key: string; action: THREE.AnimationAction; w: number; rate: number }
 interface Loose { object: THREE.Object3D; bounds?: THREE.Box3; v: THREE.Vector3; spin: THREE.Vector3; flat: THREE.Quaternion | null; t: number; /** Small scrap: no need to find its broad side */ scrap?: boolean }
+interface LostLimb extends Lost { side: 'L' | 'R'; limb: number; stump: THREE.Object3D }
+/** How fast a torn off part leaves, m/s. The lighter, the faster. */
+const THROW = { UpperArm: 4, Forearm: 5.2, Hand: 6, Thigh: 2.6, Calf: 3.8, Foot: 4.6 };
 interface Held { kind: PropKind; object: THREE.Object3D; hand: 'R' | 'L' | 'both' | 'back'; clip: boolean }
 
 export class ActorImpl implements Actor {
   readonly id: string; readonly object = new THREE.Group(); readonly position = V(); readonly velocity = V();
   readonly dropped = new THREE.Group();
-  alive = true; alarmed = false; visible = true;
+  alive = true; alarmed = false; visible = true; carrier?: THREE.Object3D;
   readonly bones: BoneMap = {}; readonly capsules: Capsule[] = makeCapsules();
   /** Angular LOD bookkeeping, driven by the system */
   lag = 0; phase = Math.random();
@@ -65,6 +69,10 @@ export class ActorImpl implements Actor {
   private duckedAt = -Infinity;
   private readonly motion = new LimbMotion();
   private cloth: Bleeding | null = null;
+  private readonly lost: LostLimb[] = [];
+  private readonly limbs: { piece: Severed; fall: Ragdoll }[] = [];
+  /** Losing blood: slower, and the pain does not pass */
+  private failing = false;
   private clothAtImpact = 0;
   private headYaw = 0; private headPitch = 0; private seed = Math.random() * 100; private time = 0; private ragdoll: Ragdoll | null = null; private falling: Loose[] = []; private walls: THREE.Plane[] = [];
   private worn: THREE.Object3D[] = []; private wound: ((since: number) => void)[] = []; private stains: { mesh: THREE.Mesh; at: number }[] = []; private pool: { mesh: THREE.Mesh; t: number } | null = null; private sinceHit = 0; private burst = false;
@@ -132,6 +140,7 @@ export class ActorImpl implements Actor {
     // An already carried cup, glass or cigarette serves the drinking clips.
     if (kind === 'cup' && this.held.some((h) => !h.clip && (h.kind === 'glass' || h.kind === 'cup'))) kind = undefined;
     if (kind && this.held.some((h) => h.kind === kind && !h.clip)) kind = undefined;
+    if (kind && this.lost.some((l) => l.limb < 2 && (TWO_HANDED.has(kind!) || l.side === (LEFT_HAND.has(kind!) ? 'L' : 'R')))) kind = undefined;
     const old = this.held.find((h) => h.clip); if (old?.kind === kind) return;
     if (old) { old.object.removeFromParent(); disposeProp(old.object); this.held.splice(this.held.indexOf(old), 1); }
     if (kind) this.hold(kind, true);
@@ -169,12 +178,15 @@ export class ActorImpl implements Actor {
     if (!this.alive || this.alarmed) return; this.alarmed = true; this.source.copy(source); this.alarmStage = 'wait'; this.alarmT = 0;
     const { role } = this.spec; this.alarmDelay = role === 'target' ? 0.12 + Math.random() * 0.1 : role === 'guard' ? 0.25 + Math.random() * 0.6 : 0.2 + Math.random() * 1.0;
   }
-  flinch(hit: ActorHit, impulse: THREE.Vector3): void {
+  flinch(hit: ActorHit, impulse: THREE.Vector3, lasting = false): void {
     if (!this.alive || !hit.side || (hit.zone !== 'arm' && hit.zone !== 'leg')) return;
-    this.injury = new Flinch(hit.zone, hit.side, impulse, this.time);
+    this.clothAtImpact = this.time; this.failing ||= lasting;
+    const torn = this.lost.find((l) => l.side === hit.side && l.limb < 2);
+    this.injury = new Flinch(hit.zone, hit.side, impulse, this.time, lasting, torn && ((out) => void wpos(torn.stump, out)));
     if (hit.zone === 'arm') {
       for (const h of [...this.held]) {
-        if (!h.object.visible || (h.hand !== hit.side && h.hand !== 'both')) continue;
+        // Nobody holds on to a briefcase after losing a hand: the other one goes to the stump
+        if (!h.object.visible || (lasting ? h.hand === 'back' : h.hand !== hit.side && h.hand !== 'both')) continue;
         // Ease out of the solved grip, otherwise a swinging arm can jump straight back to the walking clip.
         const sides = h.hand === 'both' ? ['L', 'R'] : [h.hand];
         const joints = sides.flatMap(side => ['UpperArm', 'Forearm', 'Hand'].map(part => {
@@ -192,17 +204,44 @@ export class ActorImpl implements Actor {
       }
     }
   }
+  // Head materials have their own shader, which must survive an earlier limb hit.
+  private get wounds(): Bleeding { return (this.cloth ??= new Bleeding(this.meshes.filter((m) => !/head|opacity/.test((m.material as THREE.Material).name)))); }
   bleed(entry: THREE.Vector3, exit: THREE.Vector3, zone: BodyZone): void {
     this.fresh();
-    // Head materials have their own shader, which must survive an earlier limb hit.
-    this.cloth ??= new Bleeding(this.meshes.filter((m) => !/head|opacity/.test((m.material as THREE.Material).name)));
-    const k = zone === 'neck' ? 0.7 : zone === 'arm' || zone === 'leg' ? 0.6 : 1;
-    this.cloth.hit(this.time, [{ at: entry, from: 0.028 * k, to: 0.085 * k }, { at: exit, from: 0.05 * k, to: 0.15 * k }]);
+    const limb = zone === 'arm' || zone === 'leg', k = zone === 'neck' ? 0.7 : limb ? 0.6 : 1;
+    this.wounds.hit(this.time, [{ at: entry, from: 0.028 * k, to: 0.085 * k, hole: limb ? 0 : 0.011 }, { at: exit, from: 0.06 * k, to: 0.17 * k, hole: limb ? 0 : 0.062 * k }]);
+  }
+  sever(hit: ActorHit, impulse: THREE.Vector3, walls: THREE.Plane[] = []): boolean {
+    this.fresh();
+    const cut = cutAt(this.bones, hit.bone, hit.point); if (!cut || this.lost.some((l) => l.limb === cut.limb)) return false;
+    const { cloth } = this, piece = sever(this.meshes.filter((m) => !/head|opacity/.test((m.material as THREE.Material).name)), this.bones, cut, this.host.wound.flesh);
+    if (!piece.losses.length) { piece.dispose(); return false; }
+    if (!cloth) void this.wounds; this.cloth!.cut(this.time, piece.losses); this.clothAtImpact = this.time; this.walls = walls;
+    const bone = this.bones[`${cut.side}_${cut.part}`], body = (part: keyof typeof BODY) => `${BODY[part]}${cut.side}`, at = wpos(bone, V()).add(V().copy(cut.at).applyQuaternion(wquat(bone, Q())));
+    bone.add(piece.stump); this.lost.push({ side: cut.side, limb: cut.limb, stump: piece.stump, body: body(cut.part), share: cut.share, gone: cut.gone.map(body) });
+    for (const c of this.capsules) if (c.side === cut.side && (cut.gone.some((p) => c.bone === `${cut.side}_${p}`) || (cut.share < 0.5 && c.bone === `${cut.side}_${cut.part}`))) c.gone = true;
+    // On a moving deck everything stays in the frame of the body, elsewhere it lies where it falls
+    const parent = this.carrier ? this.object : this.dropped, path = impulse.clone().normalize(), moving = this.carrier ? V() : this.velocity.clone(), part = cut.share > 0.8 ? cut.gone[0] : cut.part;
+    parent.add(piece.root); parent.updateMatrixWorld(true);
+    const fall = Ragdoll.limb(this.bones, this.scale, {
+      body: body(cut.part), share: cut.share, gone: cut.gone.map(body), bones: Object.entries(piece.bones).map(([p, b]) => ({ bone: b, from: `${cut.side}_${p}`, body: body(p as keyof typeof BODY) })),
+      velocity: path.clone().multiplyScalar(THROW[part] * (0.85 + Math.random() * 0.35)).addScaledVector(UP, 1.3 + Math.random() * 1.4).addScaledVector(V().randomDirection().setY(0), 0.7).add(moving), spin: V().randomDirection().multiplyScalar(7 + Math.random() * 8),
+    }, this.host.ground, () => this.host.emit(this, 'limb-fell'), walls);
+    this.limbs.push({ piece, fall });
+    for (const o of fragments(this.host.wound).filter((_, i) => i % 2 === 0)) {
+      o.position.copy(parent.worldToLocal(at.clone().addScaledVector(V().randomDirection(), 0.03))); o.quaternion.random(); parent.add(o);
+      this.falling.push({ object: o, v: V().randomDirection().multiplyScalar(0.7).add(path).normalize().multiplyScalar(1.5 + 7 * Math.random() ** 1.5).addScaledVector(UP, Math.random() * 2.4).add(moving), spin: V().randomDirection().multiplyScalar(18), flat: null, t: 0, scrap: true });
+    }
+    return true;
+  }
+  stump(at: THREE.Vector3, direction: THREE.Vector3): boolean {
+    const l = this.lost[this.lost.length - 1]; if (!l) return false;
+    l.stump.updateWorldMatrix(true, false); wpos(l.stump, at); direction.setFromMatrixColumn(l.stump.matrixWorld, 0).normalize(); return true;
   }
   kill(hit: ActorHit, impulse: THREE.Vector3, walls: THREE.Plane[] = [], blood = true): void {
-    if (!this.alive) return; this.walls = walls; this.clothAtImpact = this.time; this.fresh(); this.alive = false; this.overlay = null; const v = this.velocity.clone();
+    if (!this.alive) return; this.walls = walls; if (impulse.lengthSq() > 0) this.clothAtImpact = this.time; this.fresh(); this.alive = false; this.overlay = null; const v = this.velocity.clone();
     for (const m of this.meshes) m.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.6, 0), 4.5);
-    this.ragdoll = new Ragdoll(this.bones, this.rootBone, this.scale, v, impulse, hit.zone, hit.point, this.host.ground, () => this.host.emit(this, 'fell'), this.spec.model.startsWith('party-woman'), walls, this.motion);
+    this.ragdoll = new Ragdoll(this.bones, this.rootBone, this.scale, v, impulse, hit.zone, hit.point, this.host.ground, () => this.host.emit(this, 'fell'), this.spec.model.startsWith('party-woman'), walls, this.motion, this.lost);
     for (const h of this.held) if (h.object.visible) this.release(h, this.object);
     if (blood && hit.zone === 'head') this.burstHead(hit.point, impulse, v);
     this.held = []; this.velocity.set(0, 0, 0); this.host.emit(this, 'killed');
@@ -251,6 +290,7 @@ export class ActorImpl implements Actor {
   private lastHead = V();
   /** Carry the whole actor, including detached props and stains, in the deck's frame. */
   carry(by: THREE.Vector3, walls?: THREE.Plane[], turn?: THREE.Quaternion): void {
+    for (const l of this.limbs) if (l.piece.root.parent === this.object) l.fall.carry(by, walls, turn);
     if (!this.ragdoll) return;
     if (turn) {
       this.object.position.applyQuaternion(turn);
@@ -262,13 +302,13 @@ export class ActorImpl implements Actor {
     this.ragdoll.carry(by, walls, turn);
   }
   private landed: THREE.Object3D[] = [];
-  get settled(): boolean { return !!this.ragdoll?.settled && !this.falling.length; }
+  get settled(): boolean { return !!this.ragdoll?.settled && !this.falling.length && this.limbs.every((l) => l.fall.settled); }
 
   /* ------------------------------------------------------------ update */
   /** Script, movement and behaviour. Runs every frame for every actor. */
   think(dt: number): void {
     this.cloth?.show(this.time + dt);
-    this.time += dt; this.lag += dt; if (!this.alive) return;
+    this.time += dt; this.lag += dt; for (const l of this.limbs) l.fall.update(dt); if (!this.alive) return;
     if (this.falling.length) this.moveLoose(dt);
     let guard = 0; if (this.alarmStage === 'none') while (!this.done && guard++ < 8 && this.runStep(dt)); else this.react(dt);
     // Turning
@@ -306,6 +346,7 @@ export class ActorImpl implements Actor {
     const dx = x - this.position.x, dz = z - this.position.z, dist = Math.hypot(dx, dz); if (dist < (through ? 0.35 : 0.06)) return true;
     this.yawGoal = null; const want = Math.atan2(dx, dz), d = wrap(want - this.yaw); const turn = (this.alarmed ? 6.5 : 3.6) * Math.min(1, Math.abs(d) / 0.35 + 0.05);
     this.yaw = wrap(this.yaw + Math.sign(d) * Math.min(Math.abs(d), turn * dt));
+    if (this.failing) target *= 0.55;
     let v = target * Math.max(0.12, Math.cos(Math.min(Math.abs(d), 1.5))); if (!through) v = Math.min(v, Math.max(0.35, Math.sqrt(2 * 1.6 * dist)));
     this.speed = approach(this.speed, v, (target > 2.5 ? 6 : 2.4) * dt);
     // Move towards the point once roughly aligned, along the heading before that, so arrivals are exact.
@@ -386,7 +427,7 @@ export class ActorImpl implements Actor {
     bend('Neck', UP, this.headYaw * 0.45); bend('Head', UP, this.headYaw * 0.55); bend('Head', r, this.headPitch);
     const lean = W('lean'); if (lean > 0) { rotateWorld(B.Root, Q().setFromAxisAngle(r, 0.13 * lean)); this.rootBone.position.y -= 0.018 * lean; this.object.updateMatrixWorld(true); this.plantFeet(f, r, 0.2 * lean, lean); }
     // A hit replaces the generic alarm gesture, including when someone was already reacting to the shot.
-    if (this.injury && this.time - this.injury.at >= 4) this.injury = null;
+    if (this.injury?.over(this.time)) this.injury = null;
     const unhurt = this.injury ? 1 - smooth((this.time - this.injury.at) / 0.12) : 1;
     const st = W('startled') * unhurt; if (st > 0) {
       const k = st * (0.75 + 0.25 * Math.exp(-this.overlayT * 2)); this.rootBone.position.y -= 0.07 * k * S; this.object.updateMatrixWorld(true); this.plantFeet(f, r, 0, 1); bend('Spine1', r, -0.16 * k); bend('Spine2', r, -0.12 * k); bend('Head', r, 0.16 * k);
@@ -538,7 +579,7 @@ export class ActorImpl implements Actor {
   dispose(): void { this.mixer.stopAllAction(); this.mixer.uncacheRoot(this.mixer.getRoot()); this.object.removeFromParent();
     this.dropped.removeFromParent(); disposeProp(this.dropped);
     disposeProp(this.object); for (const m of this.cutMaterials) m.dispose();
-    this.cloth?.dispose();
+    this.cloth?.dispose(); for (const l of this.limbs) l.piece.dispose();
     for (const m of this.meshes) { m.skeleton.dispose(); if (this.spec.tint) (m.material as THREE.Material).dispose(); }
   }
 }

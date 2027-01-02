@@ -485,7 +485,7 @@ class GameUi implements Ui {
     window.setTimeout(() => t.remove(), 3400);
   }
 
-  hitMarker(kind: Parameters<Ui['hitMarker']>[0]): void { this.hudView.hit(kind); }
+  hitMarker(...hit: Parameters<Ui['hitMarker']>): void { this.hudView.hit(...hit); }
 
   killCam(data: Parameters<Ui['killCam']>[0]): void {
     if (this.current !== 'hud') data = null; // the game may still be running the shot behind the debrief

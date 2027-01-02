@@ -19,6 +19,7 @@ export interface ModelAsset {
 }
 
 const HAND_BONES = /Hand|Finger|Neck|Head|Blink|Jaw/;
+const LIMB_BONES = [/_L_(UpperArm|Forearm|Hand|Finger)/, /_R_(UpperArm|Forearm|Hand|Finger)/, /_L_(Thigh|Calf|Foot|Toe)/, /_R_(Thigh|Calf|Foot|Toe)/];
 /** Hip height of the skeletons the clips were captured on. */
 const CLIP_HIP = { m: 0.8952, f: 0.9194 };
 
@@ -106,6 +107,13 @@ export class ActorAssets {
       cloth[i] = head || hair ? 0 : w > 0.5 ? 1 : 0;
     }
     g.setAttribute('aCloth', new THREE.BufferAttribute(cloth, 1));
+    // How far each vertex belongs to the left arm, right arm, left leg and right leg: a limb can be torn off
+    const limb = mesh.skeleton.bones.map((b) => LIMB_BONES.findIndex((r) => r.test(b.name))), limbs = new Uint8Array(si.count * 4);
+    for (let i = 0; i < si.count; i++) {
+      const sum = [0, 0, 0, 0]; for (let k = 0; k < 4; k++) { const l = limb[si.getComponent(i, k)]; if (l >= 0) sum[l] += sw.getComponent(i, k); }
+      for (let l = 0; l < 4; l++) limbs[i * 4 + l] = Math.round(Math.min(1, sum[l]) * 255);
+    }
+    g.setAttribute('aLimb', new THREE.BufferAttribute(limbs, 4, true));
   }
 }
 

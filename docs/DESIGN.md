@@ -23,8 +23,13 @@ After the live fall (2.4 to 4 s), the optional replay follows the shot. Click or
 The replay uses recorded movement (`core/tape.ts`). Its camera tests views against the pose at impact, during the fall and at rest.
 The rigid-body simulation (`actors/ragdoll.ts`) inherits the last two animated poses so a swinging hand or foot can carry through the hit.
 
-Arm and leg hits on the target layer a side-specific response over the live animation and escape script. A struck hand can
-drop its prop. On a fatal hit, the body inherits the actor’s motion relative to any moving deck. The recording includes
+This is a full-power rifle round, and it shows. A hit on a hand, a forearm or a leg takes it off where the round struck (`actors/sever.ts`):
+the body's shader stops drawing the vertices beyond the cut (`actors/wounds.ts`), a stump closes the opening and the limb falls as a small
+ragdoll of its own, along the path of the bullet. The torso gets a small entry hole and a large exit hole. Losing a leg kills at once. Losing
+an arm leaves 3.6 to 5 seconds: the target drops everything, doubles over, clutches the stump (`actors/flinch.ts`), tries to run and then
+falls. That counts as a kill, also if the target gets to the end of the escape route first. With Blood off nothing is torn off; the rules stay the same.
+
+On a fatal hit, the body inherits the actor’s motion relative to any moving deck. The recording includes
 dropped props and restores the timing of clothing and ground stains. Disabling Blood leaves the motion intact.
 
 Head shots (`actors/wound.ts`): the head materials are cut open in the shader along the real path of the bullet, `skull()` fills the opening, and

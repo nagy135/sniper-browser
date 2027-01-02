@@ -246,8 +246,8 @@ export class Hud {
     }));
   }
 
-  hit(kind: 'target' | 'wounded' | 'civilian' | 'guard' | 'miss'): void {
-    this.marker.textContent = { target: 'Target down', wounded: 'Hit, still moving', civilian: 'Civilian hit', guard: 'Guard hit', miss: 'Miss' }[kind];
+  hit(kind: 'target' | 'wounded' | 'civilian' | 'guard' | 'miss', part?: string): void {
+    this.marker.textContent = { target: 'Target down', wounded: part ? `${part} torn off` : 'Hit, still moving', civilian: 'Civilian hit', guard: 'Guard hit', miss: 'Miss' }[kind];
     this.marker.className = 'marker';
     void this.marker.offsetWidth; // restart the animation; happens once per shot
     this.marker.className = `marker on ${kind}`;

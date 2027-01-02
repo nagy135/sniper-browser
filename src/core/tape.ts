@@ -37,9 +37,10 @@ export class Tape {
     return this.frames[this.frames.length - 1]?.time ?? 0;
   }
 
-  record(time: number): void {
+  /** `always`: something just happened that must not wait for the next regular frame */
+  record(time: number, always = false): void {
     const last = this.frames[this.frames.length - 1];
-    if (last && time - last.time < SPACING) return;
+    if (last && (time <= last.time || (!always && time - last.time < SPACING))) return;
     let nodes: THREE.Object3D[] = [...this.flat];
     for (const root of this.deep) {
       if (root.visible) root.traverse((o) => void nodes.push(o));

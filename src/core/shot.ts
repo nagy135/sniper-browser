@@ -129,7 +129,7 @@ export class Shot {
     for (let d = 0.06; d < 0.5; d += 0.06) {
       const next = this.actors.raycast(hit.point.clone().addScaledVector(dir, d), end);
       if (!next || next.actorId !== hit.actorId) return hit;
-      if (next.zone !== 'arm' && next.zone !== 'leg') return { ...hit, zone: next.zone };
+      if (next.zone !== 'arm' && next.zone !== 'leg') return { ...hit, zone: next.zone, inner: next.point };
     }
     return hit;
   }

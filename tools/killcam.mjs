@@ -1,5 +1,5 @@
 // Films one kill step by step: the fall as the player sees it through the scope, then the replay. Needs `npm run dev`.
-//   node tools/killcam.mjs m03 [seconds into the mission = 20] [chest|head]      Writes shots/killcam-m03.png
+//   node tools/killcam.mjs m03 [seconds into the mission = 20] [chest|head|R_Hand|L_Calf|...]      Writes shots/killcam-m03.png (with the limb in the name)
 import { chromium } from 'playwright-core';
 import sharp from 'sharp';
 import { mkdirSync } from 'node:fs';
@@ -32,8 +32,13 @@ const film = async (label, when) => {
   await page.waitForTimeout(80);
   tiles.push(await sharp(await page.screenshot()).resize(640).toBuffer());
 };
+const limb = zone.includes('_'), name = `killcam-${mission}${limb ? `-${zone}` : ''}`;
 try {
-  await film('hit', '!t.alive');
+  if (limb) {
+    await film('hit', 's.shots.length > 0');
+    for (const s of [0.1, 0.25, 0.5, 0.9]) await film(`${s} s after the hit`, `s.time >= ${s} + (window.hitAt ??= s.time)`);
+    await film('down', '!t.alive');
+  } else await film('hit', '!t.alive');
   for (const s of [0.3, 0.6, 0.9, 1.5]) await film(`${s} s after the hit`, `s.kill.watched >= ${s}`);
   await film('replay', 's.killCam');
   await film('flight', 's.killCam.progress > 0.5');
@@ -43,7 +48,7 @@ try {
 if (tiles.length) {
   mkdirSync('shots', { recursive: true });
   await sharp({ create: { width: 1920, height: Math.ceil(tiles.length / 3) * 360, channels: 3, background: '#111' } })
-    .composite(tiles.map((input, i) => ({ input, left: (i % 3) * 640, top: Math.floor(i / 3) * 360 }))).png().toFile(`shots/killcam-${mission}.png`);
-  console.log(`shots/killcam-${mission}.png`);
+    .composite(tiles.map((input, i) => ({ input, left: (i % 3) * 640, top: Math.floor(i / 3) * 360 }))).png().toFile(`shots/${name}.png`);
+  console.log(`shots/${name}.png`);
 }
 await browser.close();

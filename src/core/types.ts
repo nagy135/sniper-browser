@@ -175,6 +175,10 @@ export interface ActorSpec {
 
 export interface ActorHit {
   side?: 'L' | 'R';
+  /** Bone of the arm or leg the round met first, such as "L_Hand". With a zone on the trunk it went on into the body. */
+  bone?: string;
+  /** Where such a round entered the trunk */
+  inner?: THREE.Vector3;
   actorId: string;
   role: ActorRole;
   zone: BodyZone;
@@ -202,9 +206,13 @@ export interface Actor {
   zonePosition(zone: BodyZone, out: THREE.Vector3): THREE.Vector3;
   setScript(steps: ActorStep[], loop?: boolean): void;
   alarm(source: THREE.Vector3): void;
-  /** A nonfatal limb hit interrupts the animation while the target escapes. */
-  flinch(hit: ActorHit, impulse: THREE.Vector3): void;
-  /** Stains the clothes and skin where a round went in and came out. Call before `kill`. */
+  /** A hit in the arm: the animation goes on around it. `lasting`: the wound will kill, the other hand stays on it. */
+  flinch(hit: ActorHit, impulse: THREE.Vector3, lasting?: boolean): void;
+  /** Tears the limb off where the round struck it. False when there is nothing to tear. Call before `flinch` or `kill`. */
+  sever(hit: ActorHit, impulse: THREE.Vector3, walls?: THREE.Plane[]): boolean;
+  /** The end of the last torn limb on the body, and the direction it points in */
+  stump(at: THREE.Vector3, direction: THREE.Vector3): boolean;
+  /** Stains the clothes and skin where a round went in and came out, and tears the trunk open there. Call before `kill`. */
   bleed(entry: THREE.Vector3, exit: THREE.Vector3, zone: BodyZone): void;
   /** `walls`: upright surfaces nearby that the falling body must stay in front of */
   kill(hit: ActorHit, impulse: THREE.Vector3, walls?: THREE.Plane[], blood?: boolean): void;
@@ -403,6 +411,10 @@ export interface ShotRecord {
   /** Where a missed round went, in words */
   miss?: string;
   zone?: BodyZone;
+  /** The limb it tore off, in words */
+  severed?: string;
+  /** It ended the contract, at once or by loss of blood. Hits in the trunk always do. */
+  fatal?: boolean;
   outcome: 'target' | 'civilian' | 'guard' | 'miss';
 }
 
@@ -540,7 +552,8 @@ export interface Ui {
   /** A timestamp also saves this transmission in the current mission’s radio log. */
   subtitle(speaker: string, text: string, seconds: number, at?: number): void;
   toast(text: string, tone?: 'neutral' | 'good' | 'bad'): void;
-  hitMarker(kind: 'target' | 'wounded' | 'civilian' | 'guard' | 'miss'): void;
+  /** `part`: what the round took off someone who is still on their feet */
+  hitMarker(kind: 'target' | 'wounded' | 'civilian' | 'guard' | 'miss', part?: string): void;
   /** Kill-cam letterbox and data read-out; null hides it */
   killCam(data: { range: number; speed: number; elapsed: number; zone?: BodyZone } | null): void;
   fade(to: number, seconds: number): Promise<void>;

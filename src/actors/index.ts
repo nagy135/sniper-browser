@@ -44,7 +44,7 @@ export function createActorSystem(options: ActorSystemOptions = {}): ActorSystem
         if (!a.visible) continue; const reach = a.alive ? 1.5 : 4;
         c.copy(a.position); c.y += a.alive ? 0.95 : 0.3; const t = THREE.MathUtils.clamp(o.subVectors(c, from).dot(d), 0, len); if (o.copy(from).addScaledVector(d, t).distanceToSquared(c) > reach * reach) continue;
         a.fresh();
-        for (const cap of a.capsules) { const h = rayCapsule(from, d, cap); if (h <= limit) { limit = h; const point = from.clone().addScaledVector(d, h); best = { actorId: a.id, role: a.spec.role, zone: cap.zone, side: cap.side, point, normal: capsuleNormal(point, cap, new THREE.Vector3()), distance: h }; } }
+        for (const cap of a.capsules) { if (cap.gone) continue; const h = rayCapsule(from, d, cap); if (h <= limit) { limit = h; const point = from.clone().addScaledVector(d, h); best = { actorId: a.id, role: a.spec.role, zone: cap.zone, side: cap.side, bone: cap.bone, point, normal: capsuleNormal(point, cap, new THREE.Vector3()), distance: h }; } }
       }
       return best;
     },

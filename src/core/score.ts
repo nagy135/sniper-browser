@@ -25,10 +25,21 @@ export function outcomeOf(role: ActorRole): ShotRecord['outcome'] {
   return role;
 }
 
+const TORN: Record<string, string> = { UpperArm: 'Arm', Forearm: 'Forearm', Hand: 'Hand', Thigh: 'Leg', Calf: 'Lower leg', Foot: 'Foot' };
+/** What a round that struck this bone takes off, in words */
+export const tornPart = (bone: string | undefined): string | undefined => (bone ? TORN[bone.slice(2)] : undefined);
+
+/** What a hit does. A lost leg puts anyone on the ground at once; a lost arm leaves a few seconds on their feet. */
+export function effect(hit: { zone: BodyZone }): 'dead' | 'bleeding' {
+  return hit.zone === 'arm' ? 'bleeding' : 'dead';
+}
+
+const settles = (s: ShotRecord): boolean => s.outcome === 'target' && (s.fatal ?? (s.zone !== undefined && lethal(s.zone)));
+
 /** Shots are recorded in arrival order. A previous miss can land after the winning hit. */
 export function reportShot({ success, shots }: Pick<MissionResult, 'success' | 'shots'>): ShotRecord | undefined {
   if (!success) return shots.at(-1);
-  return shots.find((s) => s.outcome === 'target' && s.zone && lethal(s.zone)) ?? shots.at(-1);
+  return shots.find(settles) ?? shots.at(-1);
 }
 
 export function score(i: ScoreInput): MissionResult {
@@ -46,7 +57,7 @@ export function score(i: ScoreInput): MissionResult {
     add('Range', `${Math.round(last.range)} m`, Math.round(last.range * 1.2));
     const first = i.shotsFired === 1;
     add('Rounds used', first ? 'One' : String(i.shotsFired), first ? 800 : Math.max(0, 300 - i.shotsFired * 100));
-    if (last.zone) add('Placement', ZONE_NAME[last.zone], ZONE_POINTS[last.zone]);
+    if (last.zone) add('Placement', last.severed && !lethal(last.zone) ? `${last.severed} torn off` : ZONE_NAME[last.zone], ZONE_POINTS[last.zone]);
     add('Shot heard', i.detected ? 'Yes' : 'No', i.detected ? 0 : 400);
     const pace = Math.max(0, Math.round(300 - i.time / 2));
     add('Time', `${Math.floor(i.time / 60)}:${String(Math.floor(i.time % 60)).padStart(2, '0')}`, pace);
