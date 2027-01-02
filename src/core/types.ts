@@ -4,6 +4,7 @@
  * Compass bearings: 0 = -Z (north), 90 = +X (east), clockwise. Wind direction is where the wind blows TO.
  */
 import type * as THREE from 'three';
+import type { Solid } from './solid';
 
 export type Quality = 'low' | 'medium' | 'high' | 'ultra';
 export type Difficulty = 'recruit' | 'marksman' | 'ghost';
@@ -162,6 +163,8 @@ export interface ActorSpec {
   position: [number, number, number];
   face: number; // compass bearing
   script: ActorStep[];
+  /** Furniture the body and detached limbs can land on. */
+  solids?: Solid[];
   loop?: boolean; // default true: restart the script when it ends
   /** What the actor does when alarmed. Default: civilians cower/run, guards ready weapons, target runs `escape`. */
   escape?: ActorStep[];

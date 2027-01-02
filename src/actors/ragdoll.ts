@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { Solid } from '../core/solid';
 import type { BodyZone } from '../core/types';
 import { basis, wpos, wquat, type BoneMap } from './rig';
 
@@ -15,8 +16,11 @@ const GRAVITY = 9.81;
 const FRICTION = 0.62;
 const HEAD_UP = 0.1; // centre of the skull above the head bone
 
-/** A sphere on a body that touches the ground and the walls */
-interface Ball { at: Vec; r: number; grip: number; ground: number; normal: Vec; age: number; contact: Vec | null; speed: number; now: Vec }
+/** A sphere on a body that touches the ground, walls and furniture */
+interface Ball { at: Vec; r: number; grip: number; ground: number; normal: Vec; solid?: Vec; solidOnly: boolean; age: number; contact: Vec | null; speed: number; now: Vec }
+function ballAt(at: Vec, r: number, solidOnly = false, grip = 1, ground = -Infinity): Ball {
+  return { at, r, grip, ground, solidOnly, normal: V(0, 1, 0), age: 0, contact: null, speed: 0, now: V() };
+}
 interface Body {
   name: string; m: number; /** Inverse mass and inverse inertia along the local axes; x runs along the bone */ im: number; ii: Vec;
   x: Vec; q: Quat; v: Vec; w: Vec; px: Vec; pq: Quat; x0: Vec; q0: Quat; inv0: Quat;
@@ -159,7 +163,7 @@ export class Ragdoll {
 
   constructor(
     private readonly bones: BoneMap, private readonly root: THREE.Bone, private readonly scale: number, velocity: Vec, impulse: Vec, zone: BodyZone, hit: Vec,
-    private readonly ground: (x: number, z: number, y: number) => number, private readonly onImpact: () => void, dress = false, private walls: THREE.Plane[] = [], motion?: LimbMotion, lost: Lost[] = [], private readonly limb?: Limb,
+    private readonly ground: (x: number, z: number, y: number) => number, private readonly onImpact: () => void, dress = false, private walls: THREE.Plane[] = [], motion?: LimbMotion, lost: Lost[] = [], private readonly solids: Solid[] = [], private readonly limb?: Limb,
   ) {
     this.build(dress);
     if (limb) {
@@ -174,8 +178,8 @@ export class Ragdoll {
   }
 
   /** The fall of a torn off limb. `bones` are still those of the body it came from. */
-  static limb(bones: BoneMap, scale: number, limb: Limb, ground: (x: number, z: number, y: number) => number, onImpact: () => void, walls: THREE.Plane[] = []): Ragdoll {
-    return new Ragdoll(bones, bones.Root, scale, V(), V(), 'arm', V(), ground, onImpact, false, walls, undefined, [], limb);
+  static limb(bones: BoneMap, scale: number, limb: Limb, ground: (x: number, z: number, y: number) => number, onImpact: () => void, walls: THREE.Plane[] = [], solids?: Solid[]): Ragdoll {
+    return new Ragdoll(bones, bones.Root, scale, V(), V(), 'arm', V(), ground, onImpact, false, walls, undefined, [], solids, limb);
   }
 
   private only(keep: (b: Body) => boolean): void {
@@ -191,7 +195,7 @@ export class Ragdoll {
     const low = Math.min(a.x, e.x), high = Math.max(a.x, e.x), cut = from > 0 ? a : e;
     for (const j of this.joints) { if (j.a === b) j.la.sub(by); if (j.b === b) j.lb.sub(by); }
     b.balls = b.balls.filter((x) => x.at.x > low - 0.02 && x.at.x < high + 0.02);
-    b.balls.push({ at: cut.clone(), r: 0.04 * this.scale, grip: 1, ground: -Infinity, normal: V(0, 1, 0), age: 0, contact: null, speed: 0, now: V() });
+    b.balls.push(ballAt(cut.clone(), 0.04 * this.scale));
     for (const x of b.balls) x.at.sub(by);
     b.a.copy(a).sub(by); b.b.copy(e).sub(by);
     b.x.add(by.applyQuaternion(b.q)); b.px.copy(b.x); b.x0.copy(b.x);
@@ -259,7 +263,7 @@ export class Ragdoll {
         balls: balls.map(([p, radius, grip = 1]) => {
           const g = this.ground(p.x, p.z, p.y + 0.4);
           // Whatever already touches the ground in the pose starts exactly on it
-          return { at: local(p), r: clamp(p.y - g, 0.008, radius * s), grip, ground: g, normal: V(0, 1, 0), age: 0, contact: null, speed: 0, now: p.clone() };
+          return ballAt(local(p), clamp(p.y - g, 0.008, radius * s), false, grip, g);
         }),
       };
       this.bodies.push(made);
@@ -319,6 +323,11 @@ export class Ragdoll {
       kneeAxis.addScaledVector(thighDir, -kneeAxis.dot(thighDir)).normalize();
       const thigh = body(`thigh${S}`, 9.5, hip, knee, kneeAxis, 0.075, null, [[off(knee, thighDir, -0.01), 0.058], [mid(hip, knee, 0.5), 0.075], [mid(hip, knee, 0.2), 0.085]]);
       const calf = body(`calf${S}`, 3.7, knee, ankle, kneeAxis, 0.05, null, [[mid(knee, ankle, 0.35), 0.055], [mid(knee, ankle, 0.85), 0.042]]);
+      // A seat edge can fit between the usual contacts along a thigh or shin.
+      if (this.solids.length) {
+        for (const k of [0.35, 0.67, 0.82, 1]) thigh.balls.push(ballAt(mid(thigh.a, thigh.b, k), 0.074 * s, true));
+        for (const k of [0.16, 0.58, 0.96]) calf.balls.push(ballAt(mid(calf.a, calf.b, k), 0.052 * s, true));
+      }
       const sole = V(0, -1, 0), ahead = footDir.clone().setY(0).normalize(), across = ahead.clone().cross(sole).normalize();
       const foot = body(`foot${S}`, 1.3, off(ankle, ahead, -0.04), off(toe, ahead, 0.05), across, 0.04, null, [
         [off(off(ankle, sole, 0.05), ahead, -0.045), 0.035, 1.3], [off(off(toe, across, 0.03), ahead, 0.0), 0.03, 1.3], [off(off(toe, across, -0.03), ahead, 0.0), 0.03, 1.3], [off(toe, ahead, 0.06), 0.022, 1.2],
@@ -660,18 +669,25 @@ export class Ragdoll {
     for (const ball of b.balls) {
       const r = t1.copy(ball.at).applyQuaternion(b.q), p = ball.now.copy(r).add(b.x);
       ball.contact = null;
-      // The ground is looked up less often while the ball is well above it
-      if (--ball.age <= 0) {
-        ball.ground = this.ground(p.x, p.z, p.y + 0.4);
-        const near = p.y - ball.ground < 0.35;
-        ball.age = near ? 3 : 12;
-        if (near) this.slope(ball, p);
+      if (!ball.solidOnly) {
+        // The ground is looked up less often while the ball is well above it
+        if (--ball.age <= 0) {
+          ball.ground = this.ground(p.x, p.z, p.y + 0.4);
+          const near = p.y - ball.ground < 0.35;
+          ball.age = near ? 3 : 12;
+          if (near) this.slope(ball, p);
+        }
+        const depth = (p.y - ball.ground) * ball.normal.y - ball.r;
+        if (depth < 0) this.touch(b, ball, r, ball.normal, -depth, h);
+        for (const wall of this.walls) {
+          const gap = wall.distanceToPoint(p) - ball.r - (b.name === 'head' ? 0.06 : 0.02) * this.scale; // hats and clothes need room
+          if (gap < 0 && gap > -0.6) this.touch(b, ball, t1.copy(ball.at).applyQuaternion(b.q), wall.normal, -gap, h);
+        }
       }
-      const depth = (p.y - ball.ground) * ball.normal.y - ball.r;
-      if (depth < 0) this.touch(b, ball, r, ball.normal, -depth, h);
-      for (const wall of this.walls) {
-        const gap = wall.distanceToPoint(p) - ball.r - (b.name === 'head' ? 0.06 : 0.02) * this.scale; // hats and clothes need room
-        if (gap < 0 && gap > -0.6) this.touch(b, ball, t1.copy(ball.at).applyQuaternion(b.q), wall.normal, -gap, h);
+      for (const solid of this.solids) {
+        if (ball.contact) this.world(b, ball.at, p);
+        const overlap = solid.contact(p, ball.r, t5);
+        if (overlap > 0) this.touch(b, ball, t1.copy(ball.at).applyQuaternion(b.q), t5, overlap, h, true);
       }
     }
   }
@@ -685,13 +701,17 @@ export class Ragdoll {
   }
 
   /** Push a ball out of a surface and hold it by friction */
-  private touch(b: Body, ball: Ball, r: Vec, n: Vec, depth: number, h: number): void {
+  private touch(b: Body, ball: Ball, r: Vec, n: Vec, depth: number, h: number, solid = false): void {
     // Speed of the point into the surface in this step; anything deeper than that is resolved gently
     const before = t2.copy(ball.at).applyQuaternion(b.pq).add(b.px), moved = t3.copy(r).add(b.x).sub(before);
     const into = moved.dot(n);
     // The correction and its velocity limit must use the same surface normal.
-    if (!ball.contact) { ball.contact = n; ball.speed = into / h; }
-    const push = Math.min(depth, Math.max(0, -into) + 0.5 * h);
+    if (!ball.contact) {
+      ball.contact = solid ? (ball.solid ??= V()).copy(n) : n;
+      ball.speed = into / h;
+    }
+    // A clip may start inside furniture. Don't accelerate a ball already on its way out.
+    const push = Math.min(depth, solid ? Math.max(0, 0.5 * h - into) : Math.max(0, -into) + 0.5 * h);
     this.nudge(b, r, n, push);
     const slide = t3.addScaledVector(n, -into), length = slide.length();
     if (length > 1e-8) this.nudge(b, t1.copy(ball.at).applyQuaternion(b.q), slide.divideScalar(-length), Math.min(length, FRICTION * ball.grip * push));
@@ -715,7 +735,8 @@ export class Ragdoll {
         b.v.addScaledVector(n, l * b.im);
         b.w.addScaledVector(t4, l);
       }
-      if (this.down < 0 && (this.limb || b.name === 'pelvis' || b.name === 'chest' || b.name === 'belly') && n === ball.normal && n.y > 0.3 && b.x.y - ball.ground < 0.35 * this.scale) {
+      const supported = n.y > 0.3 && (n === ball.solid || (n === ball.normal && b.x.y - ball.ground < 0.35 * this.scale));
+      if (this.down < 0 && supported && (this.limb || b.name === 'pelvis' || b.name === 'chest' || b.name === 'belly')) {
         this.down = this.time;
         this.onImpact();
       }

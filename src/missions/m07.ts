@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { Ballistics, LOAD } from '../core/ballistics';
+import { Solid } from '../core/solid';
 import type { Actor, ActorStep, MissionDef, MissionRuntime } from '../core/types';
-import { createLaunch, smooth } from '../world';
+import { createLaunch } from '../world';
 import { BALCONY, buildLake, FLOAT, PIER } from './m07-lake';
 
 /** Where the launch lies before it leaves: centre of the hull, bow to the south */
@@ -75,19 +76,29 @@ export const mission: MissionDef = {
       new THREE.Plane(new THREE.Vector3(0, 0, 1), 4), new THREE.Plane(new THREE.Vector3(0, 0, -1), 1.65),
     ];
     const deckWalls = sides.map(w => w.clone());
+    // Stern bench, backrest and engine cover, in deck coordinates.
+    const deck = new Solid([0, 0.39, -0.88], [2.3, 0.06, 6.56]);
+    const solids = [
+      new Solid([0, 0.6675, -3.78], [1.84, 0.495, 0.54]),
+      new Solid([0, 1.05, -4.05], [1.82, 0.34, 0.1], -0.15),
+      new Solid([0, 0.6175, -2.52], [0.95, 0.395, 0.95]),
+    ];
     let stopAt = 0; for (let i = 0, best = Infinity; i <= 1200; i++) { const d = Math.abs(path.getPointAt(i / 1200, v).x - FLOAT_STOP); if (d < best) { best = d; stopAt = (i / 1200) * length; } }
     let s = 0, speed = 0, state: 'berth' | 'slow' | 'float' | 'open' = 'berth', wait = 0, fleeing = false, castOff = false, dead = false;
     const place = () => { path.getPointAt(Math.min(1, s / length), hull.position); path.getTangentAt(Math.min(1, s / length), tangent); hull.rotation.y = Math.atan2(tangent.x, tangent.z); };
     place(); hull.updateMatrixWorld(true); previousDeck.copy(launch.deck.matrixWorld);
 
-    ctx.setGround((x, z) => {
-      const dx = x - hull.position.x, dz = z - hull.position.z, c = Math.cos(hull.rotation.y), n = Math.sin(hull.rotation.y), lx = dx * c - dz * n, lz = dx * n + dz * c;
-      if (Math.abs(lx) < 1.15 && lz > -4.16 && lz < 2.4) {
-        // The narrow standing area is between the engine cover and the padded
-        // stern bench. Both must support a fall as the launch travels.
-        const cover = 0.4 * smooth(0.56, 0.44, Math.abs(lx)) * smooth(0.56, 0.44, Math.abs(lz + 2.52));
-        const bench = (0.495 + 0.3 * smooth(-3.94, -4.04, lz)) * smooth(-3.47, -3.56, lz) * smooth(1, 0.88, Math.abs(lx));
-        return launch.deckPoint('stern', v).y + Math.max(cover, bench);
+    const supports = [deck, ...solids];
+    for (const box of supports) box.place(launch.deck.matrixWorld);
+    ctx.setGround((x, z, y = Infinity) => {
+      const floor = deck.top(x, z);
+      if (floor > -Infinity) {
+        let height = floor;
+        for (const box of solids) {
+          const top = box.top(x, z);
+          if (top <= y) height = Math.max(height, top);
+        }
+        return height;
       }
       return lake.floor(x, z);
     });
@@ -97,7 +108,7 @@ export const mission: MissionDef = {
     const at = (x: number, z: number): THREE.Vector3Tuple => [x, lake.floor(x, z), z];
     const crouched: ActorStep[] = [{ do: 'play', clip: 'cower', seconds: 60 }];
     const [target, guard, driver, angler] = await Promise.all([
-      actors.spawn({ id: 'castan', model: 'elder-blazer', role: 'target', position: at(-149.6, -405.4), face: 172, script: ashore,
+      actors.spawn({ id: 'castan', model: 'elder-blazer', role: 'target', position: at(-149.6, -405.4), face: 172, script: ashore, solids,
         escape: [{ do: 'run', to: [-130.5, -409] }, { do: 'run', to: [-113.4, -409] }, { do: 'run', to: [-112.6, -389.3] }, { do: 'emit', event: 'board' }, { do: 'play', clip: 'crouch', seconds: 600 }] }),
       actors.spawn({ id: 'bodyguard', model: 'suit-black', role: 'guard', position: at(-111.6, -382.4), face: 170, accessories: ['sunglasses'], script: [{ do: 'play', clip: 'guard-stand', seconds: 14 }, { do: 'play', clip: 'look-around', seconds: 6 }] }),
       actors.spawn({ id: 'driver', model: 'man-jacket', role: 'civilian', position: at(BERTH.x, BERTH.z), face: 180, accessories: ['cap'], script: [{ do: 'play', clip: 'idle-breathe', seconds: 20 }], escape: crouched }),
@@ -116,7 +127,6 @@ export const mission: MissionDef = {
     const ride = (r: Rider, dt: number) => {
       const a = r.actor; if (!r.on) return;
       // The body travels with the deck, and so does what was torn off it
-      sides.forEach((side, i) => deckWalls[i].copy(side).applyMatrix4(launch.deck.matrixWorld));
       a.carry(delta, deckWalls, deckTurn);
       if (!a.alive) return;
       r.blend = Math.min(1, r.blend + dt / 1.1);
@@ -176,6 +186,8 @@ export const mission: MissionDef = {
         delta.setFromMatrixPosition(deckMotion);
         launch.setSpeed(speed); lake.water.setWake(hull.position.x, hull.position.z, Math.atan2(tangent.x, -tangent.z), speed);
         engine.move(hull.position); engine.volume(0.3 + Math.min(1, speed / 8) * 0.7);
+        sides.forEach((side, i) => deckWalls[i].copy(side).applyMatrix4(launch.deck.matrixWorld));
+        for (const box of supports) box.place(launch.deck.matrixWorld);
         for (const r of riders) ride(r, dt);
         if (!calledLead && state === 'slow' && !dead && !target.alarmed) {
           const { range, across } = crossing(target);

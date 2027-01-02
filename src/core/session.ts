@@ -409,6 +409,7 @@ export class Session implements PlayerWorld {
         const wound = { shot, target: a, hit: hit.actor, at: this.time, range: record.range, blood: d.settings.blood, torn };
         if (fatal) this.settle(wound);
         else if (!this.bleeding) {
+          this.setFlag('target-wounded');
           this.raiseAlarm(origin); // empties the radio queue
           this.bleeding = { ...wound, record, falls: this.time + FAILING.least + Math.random() * (FAILING.most - FAILING.least) };
           this.say('Overwatch', record.severed ? TORN_OFF[record.severed] : 'Arm hit. Target is bleeding out.', 0.5);
