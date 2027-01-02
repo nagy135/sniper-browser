@@ -50,13 +50,13 @@ try {
   await page.mouse.move(800, 450);
   await page.keyboard.press('Enter');
   await until('hud', 90000); step('next attempt runs');
-  // At 9× on a fresh attempt, Harrow stands nine mouse counts left of centre.
+  // At 11× on a fresh attempt, Harrow stands 23 mouse counts left of centre.
   await page.mouse.down({ button: 'right' });
   await page.waitForTimeout(1000);
   await page.mouse.wheel(0, -400);
   await page.keyboard.down('Shift');
   await page.waitForTimeout(1050);
-  await page.mouse.move(791, 450);
+  await page.mouse.move(777, 450);
   await page.waitForTimeout(150);
   await page.keyboard.press('KeyF'); await page.waitForTimeout(200);
   await page.keyboard.press('KeyG'); await page.waitForTimeout(200);

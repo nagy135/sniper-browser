@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Input } from './input';
-import { DEG, bearingToYaw, clamp, damp, insidePolygon, lerp, noise1 } from './math';
+import { DEG, GLASS, bearingToYaw, clamp, damp, insidePolygon, lerp, noise1 } from './math';
 import type { AudioSystem, Difficulty, PlayerState, Settings, ShooterConfig, Stance } from './types';
 
 const EYE: Record<Stance, number> = { stand: 1.66, crouch: 1.08, prone: 0.34 };
@@ -61,7 +61,7 @@ export class Player {
     s.aiming = s.holdingBreath = s.winded = s.usingSpotter = false;
     s.breath = 1;
     s.heartRate = 72;
-    s.magnification = this.zoomGoal = clamp(8, config.minMagnification, config.maxMagnification);
+    s.magnification = this.zoomGoal = clamp(10, config.minMagnification, config.maxMagnification);
     this.recoil = { pitch: 0, yaw: 0, vp: 0, vy: 0 };
     this.settle = 0;
     this.updateEye();
@@ -108,7 +108,7 @@ export class Player {
   }
 
   get spotterFov(): number {
-    return 2 * Math.atan(Math.tan((this.baseFov * DEG) / 2) / SPOTTER_MAGNIFICATION);
+    return 2 * Math.atan(GLASS / SPOTTER_MAGNIFICATION);
   }
 
   get aimYaw(): number {
@@ -173,7 +173,7 @@ export class Player {
       }
     }
     s.magnification = damp(s.magnification, this.zoomGoal, 14, dt);
-    s.scopedFov = s.usingSpotter ? this.spotterFov : 2 * Math.atan(Math.tan((this.baseFov * DEG) / 2) / s.magnification);
+    s.scopedFov = s.usingSpotter ? this.spotterFov : 2 * Math.atan(GLASS / s.magnification);
 
     /* look */
     if (controllable) {

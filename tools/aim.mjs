@@ -21,9 +21,11 @@ for (const id of a.filter((x) => !x.startsWith('--'))) {
   await page.addStyleTag({ content: '.cb { visibility: hidden !important; }' });
   const moments = await page.evaluate(async () => {
     const { holdFor, closeUp } = await import('/src/core/hold.ts');
+    const { GLASS } = await import('/src/core/math.ts');
     const g = window.game;
     g.changeSettings({ killCam: false, filmGrain: false, motionBlur: false });
     window.sight = {
+      GLASS,
       moments: g.session.mission.aim.map((m) => { const h = holdFor(g.session.mission, m); return { ...m, hold: h, field: closeUp(h, m) }; }),
       async until(t) { if (g.session.time > t) await g.debug.start(g.session.mission.id); g.debug.skip(t - g.session.time); },
       where() {
@@ -68,7 +70,7 @@ for (const id of a.filter((x) => !x.startsWith('--'))) {
         await window.sight.until(m.at - 1.5);
         const s = g.session, top = s0.mission.shooter.maxMagnification;
         // The close-up is stronger than the player's scope. The marks grow with the zoom, so they stay true.
-        const zoom = wide ? top : Math.tan((s.player.baseFov * Math.PI) / 360) / Math.tan(m.field / 1000);
+        const zoom = wide ? top : window.sight.GLASS / Math.tan(m.field / 1000);
         s.player.config = { ...s.player.config, maxMagnification: Math.max(top, zoom) };
         g.debug.scope(zoom);
         s.rifle.state.elevationMil = m.hold.dial;

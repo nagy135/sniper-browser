@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 
 export const DEG = Math.PI / 180;
+/** What 1× shows through glass, as the tangent of half the height. A screen on a desk covers about 32° of the view, not the 60° drawn
+ * without the scope; measured against those, a target at 20× would look as small as at 10× through a real scope. */
+export const GLASS = Math.tan((16 * Math.PI) / 180);
 export const clamp = (v: number, a: number, b: number): number => Math.min(b, Math.max(a, v));
 export const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
 export const smooth = (a: number, b: number, v: number): number => {

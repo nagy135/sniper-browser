@@ -1,6 +1,7 @@
 /** "Where to aim": pictures through the scope with the place for the target's chest marked. */
 import type { MissionDef, Settings } from '../core/types';
 import { closeUp, holdFor } from '../core/hold';
+import { GLASS } from '../core/math';
 import { assetUrl, esc } from './util';
 
 const shown = (v: number): string => Math.abs(v).toFixed(1);
@@ -21,7 +22,7 @@ export function aimHint(m: MissionDef, index: number, difficulty: Settings['diff
   const h = holdFor(m, moment);
   const field = closeUp(h, moment);
   const { x, y } = h;
-  const full = (Math.tan(Math.PI / 6) / m.shooter.maxMagnification) * 1000; // the same for the whole view at full zoom, 60° without the scope
+  const full = (GLASS / m.shooter.maxMagnification) * 1000; // the same for the whole view at full zoom
   const range = Math.round(moment.range);
   const picture = (wide: string): string => assetUrl(`assets/ui/aim-${m.id}-${index + 1}${wide}.webp`);
 
