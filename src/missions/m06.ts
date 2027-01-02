@@ -1,4 +1,6 @@
 /** M06 "Glasshouse": one shot through a curtain wall into a working office. */
+import * as THREE from 'three';
+import { Solid } from '../core/solid';
 import type { ActorSpec, ActorStep, MissionDef, MissionRuntime } from '../core/types';
 import { createRain, setWetness } from '../world';
 import { traffic } from './city-traffic';
@@ -6,6 +8,7 @@ import { buildCity06, materials06, SLAB, TOWER } from './m06-city';
 import { buildOffice, spot, STAIRS } from './m06-office';
 
 const U = TOWER.upper, L = TOWER.lower;
+const SEAT: [number, number] = [4.2, -5.54];
 const go = (x: number, z: number, speed?: number): ActorStep => ({ do: 'walk', to: spot(x, z), ...(speed ? { speed } : {}) });
 const run = (x: number, z: number, speed?: number): ActorStep => ({ do: 'run', to: spot(x, z), ...(speed ? { speed } : {}) });
 const play = (clip: string, seconds: number, face?: number): ActorStep => ({ do: 'play', clip, seconds, ...(face === undefined ? {} : { face }) });
@@ -16,7 +19,7 @@ const pos = (x: number, z: number, y: number): [number, number, number] => [TOWE
 const round: ActorStep[] = [
   play('sit-table', 9, 180), emit('up'), go(6.2, -5.4), go(6.2, -2.6), go(5.37, -1.8), emit('window'), play('phone', 9, 184), go(8.4, -2.1),
   go(20.7, -2.1), emit('coffee'), play('drink', 5, 215), play('talk-2', 4, 240), go(32.2, -2.1), go(33, -3.4), emit('meeting'), play('present', 5, 120), play('talk-3', 7, 105),
-  go(32.2, -2.1), go(8.6, -2.1, 1.5), go(5.37, -1.9), emit('back'), play('thoughtful', 7, 178), go(6.2, -2.6), go(6.2, -5.35), go(4.2, -5.2),
+  go(32.2, -2.1), go(8.6, -2.1, 1.5), go(5.37, -1.9), emit('back'), play('thoughtful', 7, 178), go(6.2, -2.6), go(6.2, -5.35), go(...SEAT),
 ];
 const flight: ActorStep[] = [
   run(40.2, STAIRS.a), run(STAIRS.x0, STAIRS.a, 3.4), run(STAIRS.x1 - 0.3, STAIRS.a, 2.8), run(STAIRS.x1 - 0.3, STAIRS.b, 2.8), run(STAIRS.x0, STAIRS.b, 2.8), run(40.2, STAIRS.b), run(28.8, -3.4), run(25.2, -4.5, 3.4), emit('lift'),
@@ -77,9 +80,17 @@ export const mission: MissionDef = {
     });
     ctx.addStatic(createRain({ density: 0.3, opacity: 0.35 }).object, { collide: false, shadow: false });
     ctx.progress(0.7, 'Filling the office');
+    // The corner desk in m06-office has its swivel chair turned about five degrees.
+    const chair = new THREE.Matrix4().makeRotationY(0.094).setPosition(...pos(4.2, -5.65, U));
+    const solids = [
+      new Solid([0, 0.435, 0], [0.46, 0.09, 0.46]),
+      new Solid([0, 0.81, -0.29], [0.44, 0.52, 0.06], -0.14),
+      ...[-0.27, 0.27].map(x => new Solid([x, 0.665, 0], [0.06, 0.03, 0.24])),
+    ].map(box => box.place(chair));
+    solids.push(new Solid(pos(4.2, -4.7, U + 0.7275), [1.6, 0.035, 0.8]));
     const escape: ActorStep[] = [...flight];
     const [target] = await Promise.all([
-      ctx.actors.spawn({ id: 'rehn', model: 'business-woman-burgundy', role: 'target', position: pos(4.2, -5.2, U), face: 180, script: round, escape }),
+      ctx.actors.spawn({ id: 'rehn', model: 'business-woman-burgundy', role: 'target', position: pos(...SEAT, U), face: 180, script: round, escape, solids }),
       ...STAFF.map(({ at, ...s }) => ctx.actors.spawn({ ...s, role: s.id === 'low-5' ? 'guard' : 'civilian', position: pos(...at) })),
     ]);
     ctx.audio.ambience({ wind: 0.55, rain: 0.28, city: 0.5, music: 0.12 }, 2);

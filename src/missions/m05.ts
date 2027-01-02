@@ -1,6 +1,7 @@
 /** Long Grass: a retired general plays farmer. Two of his men walk the hillside right past the shooter. */
 import * as THREE from 'three';
 import { Ballistics, LOAD } from '../core/ballistics';
+import { Solid } from '../core/solid';
 import type { Actor, ActorStep, MissionDef } from '../core/types';
 import { createGrass, createTerrain, createVehicle, fbm, scatter, smooth, type ScatterModel } from '../world';
 import { canScatter, placeModels, texture, type Placement } from './m01-build';
@@ -87,8 +88,20 @@ export const mission: MissionDef = {
     ctx.addDynamic(truck.object);
 
     ctx.progress(0.45, 'Dressing the yard');
+    // The walk stops just short of its waypoint, on the side he approaches from.
+    const chairAt: [number, number] = [SEAT[0] + 0.06, SEAT[1] - 0.01];
+    const chairY = ground(...chairAt);
+    const chair = new THREE.Matrix4().makeRotationY(Math.PI / 4).setPosition(chairAt[0], chairY, chairAt[1]);
+    const solids = [
+      new Solid([0, 0.43, 0.025], [0.5, 0.07, 0.51]),
+      new Solid([0, 0.67, -0.26], [0.48, 0.45, 0.06], -0.2),
+      ...[-0.27, 0.27].map(x => new Solid([x, 0.65, -0.025], [0.055, 0.065, 0.38])),
+    ].map(box => box.place(chair));
+    // The near edge of the round top catches a forward slump.
+    const table = new THREE.Matrix4().makeRotationY(Math.PI / 4).setPosition(TABLE[0], ground(...TABLE), TABLE[1]);
+    solids.push(new Solid([0, 0.75, 0], [0.65, 0.04, 1.04]).place(table));
     const props: Placement[] = [
-      { model: 'round_wooden_table_01', at: TABLE, yaw: 20, scale: 0.78 }, { model: 'plastic_monobloc_chair_01', at: [SEAT[0] - 0.32, SEAT[1] - 0.32], yaw: 45 }, { model: 'plastic_monobloc_chair_01', at: [-11.6, -426.7], yaw: 200 },
+      { model: 'round_wooden_table_01', at: TABLE, yaw: 20, scale: 0.78 }, { model: 'plastic_monobloc_chair_01', at: chairAt, y: chairY, yaw: 45 }, { model: 'plastic_monobloc_chair_01', at: [-11.6, -426.7], yaw: 200 },
       { model: 'wooden_barrels_01', at: [18.9, -434.8], yaw: 10 }, { model: 'wooden_bucket_01', at: [-7.6, -412.9], yaw: 30 }, { model: 'wooden_bucket_01', at: [19.4, -433.2], yaw: 80 },
       { model: 'wooden_crate_01', at: [18.2, -432.5], yaw: 12 }, { model: 'wooden_crate_02', at: [32.3, -434.6], yaw: 95 }, { model: 'plastic_crate_01', at: [32.2, -433.4], yaw: 20 },
       { model: 'metal_jerrycan_green', at: [10.8, -429.4], yaw: 40 }, { model: 'old_tyre', at: [-48.6, -430.5], tilt: [0, 0, 0] }, { model: 'old_tyre', at: [-48.4, -430.4], y: 0.2 + ground(-48.4, -430.4), yaw: 30 },
@@ -165,7 +178,7 @@ export const mission: MissionDef = {
     };
     const [target, lead, second] = await Promise.all([
       ctx.actors.spawn({
-        id: TARGET, model: 'farmer-vest', tint: '#8a9ab8', accessories: ['scarf-#7a1f22'], role: 'target', position: [BARN_DOOR[0], 0, BARN_DOOR[1]], face: 262, script: routine,
+        id: TARGET, model: 'farmer-vest', tint: '#8a9ab8', accessories: ['scarf-#7a1f22'], role: 'target', position: [BARN_DOOR[0], 0, BARN_DOOR[1]], face: 262, script: routine, solids,
       }),
       ctx.actors.spawn({ id: 'patrol-1', model: 'soldier-cap', role: 'guard', position: [-70, 0, -42.6], face: 60, prop: 'rifle', script: walkPath(0, ['guard-idle', 'look-around'], 1) }),
       ctx.actors.spawn({ id: 'patrol-2', model: 'soldier-helmet', role: 'guard', position: [-73, 0, -42.6], face: 60, prop: 'rifle', script: walkPath(1.2, ['look-around-2', 'guard-idle'], 1) }),
@@ -202,6 +215,13 @@ export const mission: MissionDef = {
     ctx.say('Overwatch', 'Two men on the path, left of you, coming this way. Stay flat and do not move.', { delay: 1.5 });
     ctx.setObjective('Stay prone and still until the patrol has passed');
     ctx.onFlag('seated', () => tell('seat', 'Grey beard, pale vest, red scarf, alone at the table. That is Vane.', 1));
+    // A wounded Vane doubles over in his chair. A miss still sends him to the pickup.
+    let woundedInChair = false;
+    ctx.onFlag('target-wounded', () => {
+      if (Math.hypot(target.position.x - SEAT[0], target.position.z - SEAT[1]) > 0.1 || target.zonePosition('pelvis', step).y > chairY + 0.72) return;
+      woundedInChair = true;
+      target.spec.escape = [{ do: 'play', clip: 'sit-look', seconds: 6 }];
+    });
     ctx.onFlag('smoking', () => { if (!ctx.hasFlag('alarm')) tell('smoke', 'He has stopped in the yard for a cigarette. Check the patrol, then take your time.', 0.5); });
     ctx.onFlag('at-truck-door', () => ctx.say('Overwatch', 'He is stuck at the pickup door. Last chance.'));
     ctx.onFlag('fled', () => (carTime = 0));
@@ -259,6 +279,7 @@ export const mission: MissionDef = {
         }
       },
       onAlarm() {
+        if (woundedInChair) return;
         const { x, z } = target.position;
         // Round the nearer end of the pickup unless already on the door side.
         const approach: ActorStep[] = z < TRUCK_DOOR[1] - 0.3 ? [{ do: 'run', to: [x > TRUCK[0] ? 11.6 : 3.4, -424.4] }] : [];

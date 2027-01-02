@@ -229,7 +229,7 @@ export class ActorImpl implements Actor {
     const fall = Ragdoll.limb(this.bones, this.scale, {
       body: body(cut.part), share: cut.share, gone: cut.gone.map(body), bones: Object.entries(piece.bones).map(([p, b]) => ({ bone: b, from: `${cut.side}_${p}`, body: body(p as keyof typeof BODY) })),
       velocity: path.clone().multiplyScalar(THROW[part] * (0.85 + Math.random() * 0.35)).addScaledVector(UP, 1.3 + Math.random() * 1.4).addScaledVector(V().randomDirection().setY(0), 0.7).add(moving), spin: V().randomDirection().multiplyScalar(7 + Math.random() * 8),
-    }, this.host.ground, () => this.host.emit(this, 'limb-fell'), walls);
+    }, this.host.ground, () => this.host.emit(this, 'limb-fell'), walls, this.spec.solids);
     this.limbs.push({ piece, fall });
     for (const o of fragments(this.host.wound).filter((_, i) => i % 2 === 0)) {
       o.position.copy(parent.worldToLocal(at.clone().addScaledVector(V().randomDirection(), 0.03))); o.quaternion.random(); parent.add(o);
@@ -244,7 +244,7 @@ export class ActorImpl implements Actor {
   kill(hit: ActorHit, impulse: THREE.Vector3, walls: THREE.Plane[] = [], blood = true): void {
     if (!this.alive) return; this.walls = walls; if (impulse.lengthSq() > 0) this.clothAtImpact = this.time; this.fresh(); this.alive = false; this.overlay = null; const v = this.velocity.clone();
     for (const m of this.meshes) m.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.6, 0), 4.5);
-    this.ragdoll = new Ragdoll(this.bones, this.rootBone, this.scale, v, impulse, hit.zone, hit.point, this.host.ground, () => this.host.emit(this, 'fell'), this.spec.model.startsWith('party-woman'), walls, this.motion, this.lost);
+    this.ragdoll = new Ragdoll(this.bones, this.rootBone, this.scale, v, impulse, hit.zone, hit.point, this.host.ground, () => this.host.emit(this, 'fell'), this.spec.model.startsWith('party-woman'), walls, this.motion, this.lost, this.spec.solids);
     for (const h of this.held) if (h.object.visible) this.release(h, this.object);
     if (blood && hit.zone === 'head') this.burstHead(hit.point, impulse, v);
     this.held = []; this.velocity.set(0, 0, 0); this.host.emit(this, 'killed');
