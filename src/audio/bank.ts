@@ -1,6 +1,42 @@
 /** Loads recorded assets listed in the generated manifest and falls back to the procedural synth when a file is unavailable. */
 import { MANIFEST, LOOP_PAD } from './manifest.ts';
-import { SYNTH, synth } from './synth.ts';
+import { SYNTH } from './synth.ts';
+import type { Buf } from './dsp.ts';
+import { render, type Job, type Samples } from './render.ts';
+
+let worker: Worker | null | undefined;
+const queue: ((s: Samples | undefined) => void)[] = [];
+
+// The worker renders one job at a time and returns its channels in order.
+export async function prepare(job: Job): Promise<Samples> {
+  if (worker === undefined) {
+    try {
+      worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+      worker.onmessage = ({ data }: MessageEvent<Samples>) => queue.shift()!(data);
+      worker.onerror = () => {
+        worker?.terminate();
+        worker = null;
+        for (const resolve of queue.splice(0)) resolve(undefined);
+      };
+    } catch { worker = null; }
+  }
+  if (worker) {
+    const result = await new Promise<Samples | undefined>((resolve) => {
+      queue.push(resolve);
+      worker!.postMessage(job);
+    });
+    if (result !== undefined) return result;
+  }
+  // Fall back to one task per clip if the browser blocks workers.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  return render(job);
+}
+
+export function toBuffer(channels: Buf[], sampleRate: number): AudioBuffer {
+  const buffer = new AudioBuffer({ length: channels[0]!.length, numberOfChannels: channels.length, sampleRate });
+  channels.forEach((c, i) => buffer.copyToChannel(c, i));
+  return buffer;
+}
 
 export interface Clip {
   buffer: AudioBuffer;
@@ -45,7 +81,7 @@ export class Bank {
     return p;
   }
 
-  /** Load many ids with limited concurrency. Synth fallbacks are rendered one per task so the main thread stays responsive. */
+  /** Load many ids with limited concurrency. Synthesis runs alongside file decodes. */
   async preload(ids: string[]): Promise<void> {
     const jobs = ids.flatMap((id) => Array.from({ length: this.variants(id) }, (_, v) => [id, v] as const));
     let i = 0;
@@ -70,11 +106,9 @@ export class Bank {
         console.info(`audio: ${file} unavailable (${String(e)}), using synth`);
       }
     }
-    await new Promise((r) => setTimeout(r, 0));
-    const s = synth(id, variant);
+    const s = await prepare({ id, variant });
     if (!s) return null;
-    const buffer = new AudioBuffer({ length: s.channels[0]!.length, numberOfChannels: s.channels.length, sampleRate: 48000 });
-    s.channels.forEach((c, i) => buffer.copyToChannel(c, i));
+    const buffer = toBuffer(s.channels, 48000);
     return { buffer, loopStart: 0, loopEnd: s.loop ? buffer.duration : 0, source: 'synth' };
   }
 }

@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { AmbienceConfig, AudioSystem, OneShot, SurfaceKind } from '../core/types.ts';
-import { Bank, type Clip } from './bank.ts';
-import { impulse, type Space } from './dsp.ts';
+import { Bank, prepare, toBuffer, type Clip } from './bank.ts';
+import type { Space } from './dsp.ts';
+import { render, type Samples } from './render.ts';
 
 export type LoopName = Parameters<AudioSystem['loop']>[0];
 type PlayOptions = NonNullable<Parameters<AudioSystem['play']>[1]>;
@@ -115,11 +116,13 @@ const ACCENTS: Partial<Record<BedName, [string, number, number, number, number][
   water: [['accent-splash', 9, 0.3, 12, 50]],
 };
 
-const CORE = ['shot-body', 'tail-open', 'tail-urban', 'tail-valley', 'tail-indoor', 'shot-suppressed', 'bolt-open', 'bolt-close', 'bolt-cycle', 'mag-out', 'mag-in', 'dry-fire', 'turret-click', 'zoom', 'cloth', 'crawl',
-  'casing-hard', 'casing-metal', 'casing-wood', 'casing-soft', 'breath-in', 'breath-out', 'breath-gasp', 'heartbeat', 'radio-open', 'radio-close', 'radio-bed', 'range-beep', 'glass-break', 'bullet-crack', 'bullet-fly', 'body-fall',
-  'ui-hover', 'ui-click', 'ui-confirm', 'ui-back', 'success', 'fail', 'step-dirt', 'step-grass', 'step-sand', 'step-snow', 'step-rock', 'step-metal', 'step-wood', 'step-water',
-  'impact-soft', 'impact-snow', 'impact-stone', 'impact-metal', 'impact-wood', 'impact-water', 'impact-flesh', 'flesh-hit', 'limb-torn', 'gore-drop', 'crowd-panic', 'alarm', 'dog-bark', 'ship-horn', 'thunder'];
 const UI_FIRST = ['ui-hover', 'ui-click', 'ui-confirm', 'ui-back'];
+const SHOT = ['flesh-hit', 'limb-torn', 'gore-drop', 'shot-body', 'tail-open', 'tail-urban', 'tail-valley', 'tail-indoor', 'shot-suppressed', 'glass-break', 'bullet-crack', 'bullet-fly', 'body-fall',
+  'impact-soft', 'impact-snow', 'impact-stone', 'impact-metal', 'impact-wood', 'impact-water', 'impact-flesh'];
+const CORE = ['bolt-open', 'bolt-close', 'bolt-cycle', 'mag-out', 'mag-in', 'dry-fire', 'turret-click', 'zoom', 'cloth', 'crawl',
+  'casing-hard', 'casing-metal', 'casing-wood', 'casing-soft', 'breath-in', 'breath-out', 'breath-gasp', 'heartbeat', 'radio-open', 'radio-close',
+  'radio-bed', 'range-beep', 'success', 'fail', 'step-dirt', 'step-grass', 'step-sand', 'step-snow', 'step-rock', 'step-metal', 'step-wood', 'step-water',
+  'crowd-panic', 'alarm', 'dog-bark', 'ship-horn', 'thunder'];
 
 interface Voice {
   name: string;
@@ -217,7 +220,8 @@ export function createAudioSystem(testContext?: OfflineAudioContext): GameAudio 
   const accentAt = new Map<string, number>();
   const ear = new THREE.Vector3(), forward = new THREE.Vector3(0, 0, -1), up = new THREE.Vector3(0, 1, 0), tmp = new THREE.Vector3();
 
-  const ready = bank.preload(UI_FIRST).then(() => bank.preload(CORE));
+  // Start the synthesized hits alongside the first downloads.
+  const ready = bank.preload([...UI_FIRST, ...SHOT, ...CORE]);
 
   /* ------------------------------------------------------------ context */
   const running = (): boolean => !!g && (!!testContext || live?.state === 'running');
@@ -229,6 +233,7 @@ export function createAudioSystem(testContext?: OfflineAudioContext): GameAudio 
     g = buildGraph(ctx);
     applyVolumes(0);
     applyFocus(0);
+    reverb(space);
     for (const l of loops) void startLoop(l);
     for (const k of beds.keys()) void startBed(k);
     return g;
@@ -283,20 +288,17 @@ export function createAudioSystem(testContext?: OfflineAudioContext): GameAudio 
   function reverb(s: Space): GainNode {
     const gr = g!, have = gr.reverbIn[s];
     if (have) return have;
-    const ctx = gr.ctx, input = ctx.createGain(), conv = ctx.createConvolver(), ir = impulse(s);
-    const b = new AudioBuffer({ length: ir[0].length, numberOfChannels: 2, sampleRate: 48000 });
-    b.copyToChannel(ir[0], 0); b.copyToChannel(ir[1], 1);
-    let buffer = b;
-    if (ctx.sampleRate !== 48000) { // ConvolverNode insists on the context rate
-      buffer = new AudioBuffer({ length: Math.floor((b.length * ctx.sampleRate) / 48000), numberOfChannels: 2, sampleRate: ctx.sampleRate });
-      for (let c = 0; c < 2; c++) {
-        const src = b.getChannelData(c), dst = buffer.getChannelData(c);
-        for (let i = 0; i < dst.length; i++) { const p = (i * 48000) / ctx.sampleRate, j = Math.floor(p); dst[i] = src[j]! + ((src[j + 1] ?? 0) - src[j]!) * (p - j); }
-      }
-    }
-    conv.buffer = buffer;
-    input.connect(conv).connect(gr.bus.world);
+    const input = gr.ctx.createGain(), job = { space: s, sampleRate: gr.ctx.sampleRate };
     gr.reverbIn[s] = input;
+    const connect = (ir: Samples): void => {
+      if (!ir) return;
+      const conv = gr.ctx.createConvolver();
+      conv.buffer = toBuffer(ir.channels, job.sampleRate);
+      input.connect(conv).connect(gr.bus.world);
+    };
+    // Offline renders can finish before a worker replies.
+    if (testContext) connect(render(job));
+    else void prepare(job).then(connect);
     return input;
   }
 
@@ -507,7 +509,7 @@ export function createAudioSystem(testContext?: OfflineAudioContext): GameAudio 
     b.loading = true;
     const clip = await bank.load(`bed-${k}`, 0);
     b.loading = false;
-    if (!g || !clip || b.node || b.target <= 0) return;
+    if (!g || !clip || b.node || beds.get(k) !== b) return;
     const ctx = g.ctx, src = ctx.createBufferSource(), gain = ctx.createGain(), lp = ctx.createBiquadFilter();
     src.buffer = clip.buffer; src.loop = true; src.loopStart = clip.loopStart; src.loopEnd = clip.loopEnd;
     src.playbackRate.value = pitch();
@@ -519,6 +521,14 @@ export function createAudioSystem(testContext?: OfflineAudioContext): GameAudio 
     b.node = { src, gain, lp };
   }
 
+  function stopBed(k: BedName, b: BedState, seconds: number): void {
+    beds.delete(k);
+    if (!b.node || !g) return;
+    // The menu stops calling update(), so the audio clock must finish the fade.
+    glideTo(b.node.gain.gain, 0, seconds / 5);
+    b.node.src.stop(g.ctx.currentTime + seconds);
+  }
+
   function updateBeds(dt: number): void {
     const now = g!.ctx.currentTime;
     // Slow, never repeating gusts from incommensurate sines
@@ -526,7 +536,7 @@ export function createAudioSystem(testContext?: OfflineAudioContext): GameAudio 
     for (const [k, b] of beds) {
       const step = dt / Math.max(b.fade, 0.05);
       b.current += clamp(b.target - b.current, -step, step);
-      if (!b.node) { if (b.target > 0) void startBed(k); continue; }
+      if (!b.node) { void startBed(k); continue; }
       let level = b.current ** 1.25 * BEDS[k];
       if (k === 'wind') {
         level *= 0.45 + 0.75 * gust;
@@ -535,7 +545,6 @@ export function createAudioSystem(testContext?: OfflineAudioContext): GameAudio 
       if (k === 'rain') level *= 0.92 + 0.12 * gust;
       if (k === 'music') level *= 1 + 0.35 * focusAmount;
       b.node.gain.gain.setTargetAtTime(level, now, 0.12);
-      if (b.target <= 0 && b.current <= 0) { b.node.src.stop(now + 0.6); b.node = null; }
     }
     if (scale < 0.9) return;
     for (const [k, list] of Object.entries(ACCENTS) as [BedName, [string, number, number, number, number][]][]) {
@@ -557,7 +566,7 @@ export function createAudioSystem(testContext?: OfflineAudioContext): GameAudio 
     ready,
     get state() { return testContext ? 'running' : live?.state ?? 'idle'; },
     resume,
-    setSpace(s) { space = s; },
+    setSpace(s) { space = s; if (g) reverb(s); },
     setPaused(p) {
       open = p ? 0 : 1; applyFocus(0.12);
       // Hold every world sound where it is: a horn that covers the shot must not run out behind the menu
@@ -573,13 +582,16 @@ export function createAudioSystem(testContext?: OfflineAudioContext): GameAudio 
     ambience(config, fadeSeconds = 2.5) {
       for (const k of Object.keys(BEDS) as BedName[]) {
         const target = clamp(config[k] ?? 0, 0, 1), have = beds.get(k);
-        if (!have && target <= 0) continue;
+        if (target <= 0) {
+          if (have) stopBed(k, have, fadeSeconds);
+          continue;
+        }
         const b = have ?? { target: 0, current: 0, fade: 1, node: null, loading: false };
         // `fade` is seconds per unit of level, so every bed arrives together
         b.fade = Math.max(fadeSeconds, 0.05) / Math.max(Math.abs(target - b.current), 0.001);
         b.target = target;
         beds.set(k, b);
-        if (target > 0) void (g ? startBed(k) : bank.load(`bed-${k}`, 0));
+        void (g ? startBed(k) : bank.load(`bed-${k}`, 0));
       }
     },
     loop(name, o = {}) {
@@ -654,7 +666,8 @@ export function createAudioSystem(testContext?: OfflineAudioContext): GameAudio 
       pending.clear();
       for (const l of [...loops]) stopLoop(l, fadeSeconds);
       if (g) for (const v of [...voices]) if (v.scaled) release(v, fadeSeconds);
-      for (const b of beds.values()) { b.target = 0; b.fade = fadeSeconds / Math.max(b.current, 0.001); }
+      for (const [k, b] of beds) stopBed(k, b, fadeSeconds);
+      accentAt.clear();
       focusAmount = 0; scale = 1; open = 1;
       applyFocus(0.1);
     },
