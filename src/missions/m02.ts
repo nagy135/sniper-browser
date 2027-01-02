@@ -84,7 +84,7 @@ function party(ctx: MissionContext): { update(dt: number): void } {
 
 /** Champagne glasses in the guests' hands: kept level unless they are at the lips, and bright enough to be read from the tower */
 function glasses(ctx: MissionContext): { host(held: boolean): void; update(): void } {
-  const all: { glass: THREE.Object3D; head: THREE.Object3D | null; host: boolean; owner: Actor }[] = [];
+  const all: { glass: THREE.Object3D; grip: THREE.Object3D | null; head: THREE.Object3D | null; host: boolean; owner: Actor }[] = [];
   for (const a of ctx.actors.all()) {
     let head: THREE.Object3D | null = null;
     a.object.traverse((o) => { if ((o as THREE.Bone).isBone && /head$/i.test(o.name)) head = o; });
@@ -93,7 +93,7 @@ function glasses(ctx: MissionContext): { host(held: boolean): void; update(): vo
       if (wine?.color?.getHex() !== 0xd9b25a) return;
       o.scale.setScalar(1.18); wine.transparent = false; wine.color.set('#c98a24'); wine.emissive.set('#d08a20'); wine.emissiveIntensity = 1.2;
       for (const i of [0, 2]) { const m = (o.children[i] as THREE.Mesh).material as THREE.MeshStandardMaterial; m.opacity = i ? 0.5 : 0.2; m.depthWrite = false; }
-      all.push({ glass: o, head, host: a.id === 'host', owner: a });
+      all.push({ glass: o, grip: o.parent, head, host: a.id === 'host', owner: a });
     });
   }
   let held = false;
@@ -102,7 +102,7 @@ function glasses(ctx: MissionContext): { host(held: boolean): void; update(): vo
     host: (v) => { held = v; },
     update() {
       for (const g of all) {
-        if (!g.owner.alive) continue;
+        if (!g.owner.alive || g.glass.parent !== g.grip) continue;
         if (g.host) g.glass.visible = held;
         if (!g.glass.visible || !g.glass.parent || !g.head) continue;
         g.glass.parent.updateWorldMatrix(true, false); g.glass.parent.getWorldQuaternion(parent); g.glass.getWorldPosition(p); g.head.getWorldPosition(h);
@@ -186,7 +186,7 @@ export const mission: MissionDef = {
     return {
       targetId: 'host',
       update(dt) { update(dt); glass.update(); },
-      onAlarm() { alarmed = true; glass.host(false); music.volume(0); ctx.audio.play('crowd-panic', { position: new THREE.Vector3(PARTY.x, TERRACE + 1.5, PARTY.z), volume: 0.8, delay: 0.4 }); ctx.setObjective('Stop Dorn before he gets off the roof'); ctx.say('Overwatch', 'He is running. East stair, then the lower roof.', { delay: 0.4 }); },
+      onAlarm() { alarmed = true; music.volume(0); ctx.audio.play('crowd-panic', { position: new THREE.Vector3(PARTY.x, TERRACE + 1.5, PARTY.z), volume: 0.8, delay: 0.4 }); ctx.setObjective('Stop Dorn before he gets off the roof'); ctx.say('Overwatch', 'He is running. East stair, then the lower roof.', { delay: 0.4 }); },
       debrief: () => [{ label: 'Toasts given', value: toasts ? String(toasts) : 'None' }, { label: 'Doubles', value: ctx.actors.get('double-1')?.alive !== false && ctx.actors.get('double-2')?.alive !== false ? 'Both unharmed' : 'One was shot' }, { label: 'Terrace', value: alarmed || GUESTS.some((g) => ctx.actors.get(g.spec.id)?.alive === false) ? 'Cleared in panic' : ctx.actors.get('host')?.alive === false ? 'Never saw it coming' : 'The party goes on' }],
       dispose() { music.stop(); },
     };
