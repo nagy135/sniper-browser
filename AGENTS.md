@@ -29,7 +29,8 @@ anything loads, play the live copy too: `node tools/journey.mjs https://html.inf
   and `node tools/playtest.mjs m03` checks the shots and frame times of a mission. Stop the server afterwards.
 - After changing a mission's target route, wind, zero or position, update its `aim` entry, retake the hint pictures with
   `node tools/aim.mjs m03` and prove them with `node tools/aim.mjs --check m03`.
-- After changing falls or the kill cam: `node tools/killcam.mjs m03` films a kill in the scope and in the replay.
+- After changing falls or the kill cam: `node tools/killcam.mjs m03` films a kill in the scope and in the replay (`m01 2.3 L_Hand` for a limb),
+  `node tools/flight.mjs m01` the round in flight, and `node tools/impacts.mjs` checks the hits, limbs and replays.
 - `node tools/shot.mjs --url '/?mission=range' --ready window.__ready --eval "$(cat tools/regress.js)" --out shots/regress.png`
   checks the session rules.
 - Changes to touchpad controls must leave mouse handling as it is.

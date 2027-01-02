@@ -17,6 +17,12 @@ The first unfinished contract opens in the hide. One gesture captures the pointe
 available from Missions. B opens the briefing before taking the rifle. During play, Tab pauses for the briefing and the last four radio transmissions, even with subtitles off. H shows identification details while you keep aiming.
 First Light opens with Harrow beside the car, with a second stationary opportunity during his phone call.
 
+## The round in flight
+Every shot can be seen: a bright tracer head and a vapour trail that drifts with the wind (`core/tracer.ts`), in the scope and from the hip,
+also on a miss. The replay follows the spinning bullet into the target and then cuts to the fall (`core/killcam.ts`).
+The scope is drawn against the 32° a screen covers on a desk, not the 60° of the view without it (`GLASS` in `core/math.ts`), so a person at
+200 m fills about a third of the glass at 20×. Anything new that appears with a shot has to be drawn once in `Effects.warm()`.
+
 ## After the hit
 The shot takes nothing out of the player's hands. The round flies in real time, the target falls in the scope, and the player can keep aiming.
 After the live fall (2.4 to 4 s), the optional replay follows the shot. Click or press Space to skip. When the OS requests reduced motion, new profiles start with replay and motion blur off. Both options remain available in Settings.
