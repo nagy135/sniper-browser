@@ -1,11 +1,12 @@
 /**
  * The look inside the body in the replay. The moment the round touches the target, time stops: clothes and skin turn to glass
- * from the point of contact outwards, and the round crosses the organs. What it meets is pushed aside, torn and bleeds.
+ * from the point of contact outwards, and the round crosses the organs. What it meets swells, breaks into pieces (shatter.ts) and bleeds.
  */
 import * as THREE from 'three';
 import { across, crossing, KINDS, type Anatomy, type Kind, type Part, type Pierced } from '../actors/anatomy';
 import { SEE_THROUGH } from '../actors/wounds';
 import { clamp, smooth } from './math';
+import { MAX_CELLS, Shatter } from './shatter';
 import type { ActorHit } from './types';
 
 type Vec = THREE.Vector3;
@@ -15,7 +16,7 @@ const V = (x = 0, y = 0, z = 0): Vec => new THREE.Vector3(x, y, z);
 const ORDER = 1000;
 /** Steps in the table of when the round passes a place */
 const STEPS = 32;
-const BITS = 620;
+const BITS = 1500;
 /** How far the glass reaches when it is open, metres */
 const REACH = 2.6;
 
@@ -91,45 +92,73 @@ const STUDIO = /* glsl */ `
     return c + gloss * open * ( vec3( 1.0, 0.96, 0.9 ) * 1.5 * shine( n, v, key, a ) + vec3( 0.7, 0.85, 1.0 ) * ( 0.8 * shine( n, v, rim, a ) + 0.3 * shine( n, v, fill, a ) + 0.25 * edge ) );
   }`;
 
-/** How far each tissue is pushed aside (metres), how wide it stays torn, roughness and wetness */
-const TISSUE: Record<Kind, [give: number, tear: number, rough: number, gloss: number]> = {
-  bone: [0, 0.009, 0.5, 0.3], cartilage: [0.006, 0.008, 0.4, 0.4], brain: [0.036, 0.013, 0.42, 0.5], organ: [0.042, 0.012, 0.4, 0.55], heart: [0.044, 0.018, 0.36, 0.7],
-  lung: [0.03, 0.013, 0.55, 0.22], liver: [0.046, 0.019, 0.33, 0.7], bowel: [0.042, 0.011, 0.36, 0.6], artery: [0.026, 0.005, 0.36, 0.6], vein: [0.026, 0.005, 0.38, 0.5], airway: [0.018, 0.006, 0.5, 0.35], nerve: [0.01, 0.004, 0.5, 0.3],
+/** How far each tissue is pushed aside (metres), how far out it bruises, roughness and wetness */
+const TISSUE: Record<Kind, [give: number, bruise: number, rough: number, gloss: number]> = {
+  bone: [0, 0.02, 0.5, 0.3], cartilage: [0.006, 0.02, 0.4, 0.4], brain: [0.042, 0.05, 0.42, 0.5], organ: [0.052, 0.03, 0.4, 0.55], heart: [0.056, 0.03, 0.36, 0.7],
+  lung: [0.036, 0.065, 0.55, 0.22], liver: [0.058, 0.045, 0.33, 0.7], bowel: [0.05, 0.048, 0.36, 0.6], artery: [0.03, 0.015, 0.36, 0.6], vein: [0.03, 0.015, 0.38, 0.5], airway: [0.02, 0.015, 0.5, 0.35], nerve: [0.014, 0.01, 0.5, 0.3],
 };
 
+const TURN = /* glsl */ `
+  mat3 turn( vec3 a, float t ) { float c = cos( t ), s = sin( t ); vec3 k = a * ( 1.0 - c ); return mat3( k.x * a.x + c, k.x * a.y + s * a.z, k.x * a.z - s * a.y, k.y * a.x - s * a.z, k.y * a.y + c, k.y * a.z + s * a.x, k.z * a.x + s * a.y, k.z * a.y - s * a.x, k.z * a.z + c ); }`;
+
+/** With SHARDS it draws the pieces of the organs that were hit, else everything that is still whole */
 const ORGAN_VERTEX = /* glsl */ `
   attribute vec4 color; attribute vec4 aInfo;
-  varying vec4 vColor; varying vec4 vInfo; varying vec3 vSeat, vAt, vN, vView;
-  uniform float uGive[ 12 ]; uniform vec4 uBeat;
-  ${COMMON}
-  float push( float age ) { return age <= 0.0 ? 0.0 : ( 1.0 - exp( - age / 0.09 ) ) * ( 0.3 + 0.7 * exp( - age * age / 0.3 ) + 0.1 * sin( age * 15.0 ) * exp( - age * 2.6 ) ); }
-  void main() {
-    vSeat = position; vInfo = aInfo; vColor = color;
-    int kind = int( aInfo.x * 255.0 + 0.5 );
-    vec3 p = position, n = normal;
-    if ( kind == 4 ) { vec3 q = p - uBeat.xyz; p = uBeat.xyz + q * ( 1.0 - 0.055 * uBeat.w * smoothstep( 0.06, 0.0, abs( q.y + 0.03 ) ) ); }
+  varying vec4 vColor; varying vec4 vInfo; varying vec3 vSeat, vAt, vN, vView; varying vec3 vPiece;
+  uniform float uGive[ 12 ]; uniform vec4 uBeat; uniform float uSag;
+  #ifdef SHARDS
+    attribute vec4 aShard; uniform highp sampler2D uCells;
+  #endif
+  ${COMMON}${TURN}
+  // The temporary cavity: swells at once, falls back and trembles
+  float push( float age ) { return age <= 0.0 ? 0.0 : ( 1.0 - exp( - age / 0.08 ) ) * ( 0.24 + 0.94 * exp( - age * age / 0.2 ) + 0.13 * sin( age * 15.0 ) * exp( - age * 2.8 ) ); }
+  void shove( inout vec3 p, inout vec3 n, float give ) {
     float s = dot( p, uDir ); vec3 aside = p - uDir * s; float r = max( length( aside ), 1e-5 );
     float window = smoothstep( uBody.x - 0.01, uBody.x + 0.045, s ) * smoothstep( uBody.y + 0.01, uBody.y - 0.03, s );
-    float R = uGive[ kind ] * push( since( s ) ) * window * ( 0.75 + 0.5 * n3( vec3( s * 24.0, aside / r * 1.6 ) ) ) * ( aInfo.y > 0.5 ? 1.0 : 0.8 );
+    float R = give * push( since( s ) ) * window * ( 0.75 + 0.5 * n3( vec3( s * 24.0, aside / r * 1.6 ) ) );
     float wide = sqrt( r * r + R * R * exp( - r / 0.09 ) );
     p += aside / r * ( wide - r );
     float g = clamp( r / wide, 0.25, 1.0 ), nr = dot( n, aside / r );
     n = normalize( ( n - aside / r * nr ) * g + aside / r * nr / g );
+  }
+  void main() {
+    vSeat = position; vInfo = aInfo; vColor = color; vPiece = vec3( 0.0 );
+    int kind = int( aInfo.x * 255.0 + 0.5 ); float give = uGive[ kind ] * ( aInfo.y > 0.5 ? 1.0 : 0.7 );
+    vec3 p = position, n = normal;
+    if ( kind == 4 ) { vec3 q = p - uBeat.xyz; p = uBeat.xyz + q * ( 1.0 - 0.055 * uBeat.w * smoothstep( 0.06, 0.0, abs( q.y + 0.03 ) ) ); }
+    // A lung that was opened shrinks towards its root
+    if ( kind == 5 && aInfo.y > 0.5 ) p = uBeat.xyz + ( p - uBeat.xyz ) * ( 1.0 - uSag );
+    #ifdef SHARDS
+      int cell = int( aShard.x + 0.5 ); vec4 at = texelFetch( uCells, ivec2( 0, cell ), 0 ), way = texelFetch( uCells, ivec2( 1, cell ), 0 ), spin = texelFetch( uCells, ivec2( 2, cell ), 0 );
+      float age = max( since( dot( at.xyz, uDir ) ), 0.0 ), sharp = length( spin.xyz );
+      vPiece = vec3( aShard.y, aShard.z, max( way.w, aShard.w ) );
+      if ( way.w > 0.5 ) {
+        float run = ( 1.0 - exp( - 4.2 * age ) ) / 4.2; mat3 m = turn( spin.xyz / max( sharp, 1e-5 ), sharp * run );
+        vec3 from = at.xyz, none = n, rest = m * ( p - at.xyz ) * ( 1.0 - spin.w * smoothstep( 0.0, 0.1, age ) );
+        shove( from, none, give * 0.8 );
+        p = mix( p, from + rest + way.xyz * run - vec3( 0.0, kind == 2 ? 0.012 : 0.05, 0.0 ) * age * age / ( 1.0 + 0.5 * age * age ), step( 1e-5, age ) ); n = m * n;
+      } else {
+        shove( p, n, give );
+        p += way.xyz * aShard.w * ( 1.0 - exp( - age / 0.07 ) ) * ( 1.0 + 0.9 * exp( - age * age / 0.16 ) + 0.12 * sin( age * 13.0 ) * exp( - age * 2.4 ) );
+      }
+    #else
+      shove( p, n, give );
+    #endif
     vAt = p; vN = normalize( mat3( viewMatrix ) * n );
     vec4 view = viewMatrix * vec4( p + modelMatrix[ 3 ].xyz, 1.0 );
     vView = view.xyz; gl_Position = projectionMatrix * view;
   }`;
 
 const ORGAN_FRAGMENT = /* glsl */ `
-  varying vec4 vColor; varying vec4 vInfo; varying vec3 vSeat, vAt, vN, vView;
-  uniform float uTear[ 12 ]; uniform vec2 uWet[ 12 ]; uniform vec3 uAside; uniform float uFocus, uSolid, uClear;
+  varying vec4 vColor; varying vec4 vInfo; varying vec3 vSeat, vAt, vN, vView; varying vec3 vPiece;
+  uniform float uBruise[ 12 ]; uniform vec2 uWet[ 12 ]; uniform vec3 uAside; uniform float uFocus, uSolid, uClear;
   ${COMMON}${STUDIO}
   void main() {
     float d = length( vAt ) + 0.05 * ( n3( vAt * 22.0 ) - 0.5 );
     if ( d > uWave ) discard;
     // The arms hang in front of the chest: only their bones stay, as a hint
     int kind = int( vInfo.x * 255.0 + 0.5 ); bool hard = kind < 2; if ( vInfo.z < 0.5 && ( ! hard || uSolid > 0.5 ) ) discard; float hit = step( 0.5, vInfo.y );
-    float s = dot( vSeat, uDir ); vec3 aside = vSeat - uDir * s; float r = length( aside ), age = since( s ), torn = 1.0;
+    float s = dot( vSeat, uDir ); vec3 aside = vSeat - uDir * s; float r = length( aside ), age = since( s );
     // Whatever stands between the camera and the path, and was not hit itself, makes way
     float window = 0.0;
     if ( hit < 0.5 || ( kind == 5 && vInfo.w < 0.2 ) ) {
@@ -139,41 +168,53 @@ const ORGAN_FRAGMENT = /* glsl */ `
       if ( hard && uSolid > 0.5 && window > 0.3 ) discard;
     }
     float grain = n3( vSeat * 60.0 ), fine = n3( vSeat * 210.0 );
-    if ( hit > 0.5 && age > 0.0 ) {
-      // A ragged hole where the round went through, and a tear along its path on the side that faces the camera
-      float open = 1.0 - exp( - age / 0.09 ), edge = 0.5 + 0.75 * n3( vSeat * 95.0 ) + 0.35 * n3( vSeat * 260.0 );
-      float deep = smoothstep( uBody.x, uBody.y, s );
-      float hole = uTear[ kind ] * open * edge * mix( 0.8, hard ? 1.5 : 1.25, deep );
-      float gap = r - hole;
-      if ( ! hard ) {
-        vec3 across = cross( uDir, uAside );
-        float front = dot( aside, uAside ), off = abs( dot( aside, across ) + 0.012 * ( n3( vec3( s * 42.0, 3.0, 1.0 ) ) - 0.5 ) );
-        float slit = uTear[ kind ] * open * 0.95 * edge * ( 0.55 + 0.9 * n3( vec3( s * 30.0, 7.0, 2.0 ) ) );
-        if ( front > 0.0 ) gap = min( gap, off - slit );
-      }
-      if ( gap < 0.0 ) discard;
-      torn = smoothstep( 0.0, hard ? 0.006 : 0.011, gap );
-    }
+    // A cut shows the tissue inside: within the wall of a hollow organ, or under the surface of a solid one
+    if ( vPiece.y > 1.5 && vPiece.x < 0.3 ) discard; // no room for an inner side here
+    bool cut = vPiece.y > 0.5 && vPiece.y < 1.5, lining = vPiece.y > 1.5, hollow = kind == 4 || kind >= 7 && kind <= 10;
+    if ( cut && ( vPiece.x < 0.0 || ( hollow && vPiece.x > 1.0 + 0.3 * ( n3( vSeat * 160.0 ) - 0.5 ) ) ) ) discard;
     vec3 v = normalize( - vView ), n = normalize( vN ); bool inner = ! gl_FrontFacing; if ( inner ) n = - n;
     vec3 albedo = vColor.rgb; float open = vColor.a, rough = uWet[ kind ].x, gloss = uWet[ kind ].y;
     albedo *= 0.8 + 0.4 * grain * 0.6 + 0.16 * fine;
     if ( kind == 5 ) albedo = mix( albedo, albedo * vec3( 0.62, 0.5, 0.55 ), smoothstep( 0.55, 0.8, n3( vSeat * 130.0 ) ) * 0.6 );
     if ( kind == 2 || kind == 7 || kind == 3 ) { float vein = abs( n3( vSeat * 48.0 ) - 0.5 ); albedo = mix( albedo, vec3( 0.32, 0.035, 0.03 ), smoothstep( 0.035, 0.0, vein ) * 0.5 ); }
-    float blood = hit * ( 1.0 - torn );
+    float blood = 0.0, rim = 1.0 - smoothstep( 0.0, 0.25, vPiece.x );
+    if ( cut || lining ) {
+      float coarse = n3( vSeat * 38.0 ), streak = n3( vec3( vSeat.x * 260.0, vSeat.y * 45.0 + 2.0 * coarse, vSeat.z * 260.0 ) );
+      open = 0.66; gloss = 0.7; rough = 0.34; inner = false;
+      if ( kind == 0 ) { albedo = mix( mix( vec3( 0.3, 0.035, 0.02 ), vec3( 0.55, 0.2, 0.12 ), smoothstep( 0.35, 0.7, fine ) ), vec3( 0.72, 0.6, 0.42 ), smoothstep( 0.45, 0.25, vPiece.x ) ); gloss = 0.4; }
+      else if ( kind == 1 ) albedo = vec3( 0.56, 0.6, 0.57 );
+      else if ( kind == 2 ) { albedo = mix( vec3( 0.66, 0.45, 0.36 ), vec3( 0.44, 0.17, 0.14 ), smoothstep( 0.62, 0.3, vPiece.x + 0.5 * ( coarse - 0.5 ) ) ); albedo = mix( albedo, vec3( 0.34, 0.03, 0.025 ), 0.75 * smoothstep( 0.45, 0.85, n3( vSeat * 420.0 ) * 0.6 + 0.5 * coarse ) ); }
+      else if ( kind == 4 ) albedo = lining ? mix( vec3( 0.3, 0.05, 0.04 ), vec3( 0.48, 0.16, 0.12 ), streak ) : mix( vec3( 0.2, 0.012, 0.01 ), vec3( 0.42, 0.05, 0.035 ), smoothstep( 0.25, 0.75, streak ) );
+      else if ( kind == 5 ) { albedo = mix( vec3( 0.2, 0.015, 0.015 ), vec3( 0.56, 0.2, 0.18 ), smoothstep( 0.35, 0.62, fine ) ); gloss = 0.5; }
+      else if ( kind == 6 ) { albedo = mix( vec3( 0.14, 0.012, 0.008 ), vec3( 0.3, 0.045, 0.025 ), smoothstep( 0.3, 0.7, 0.5 * fine + 0.5 * grain ) ); albedo = mix( albedo, vec3( 0.02, 0.0, 0.0 ), smoothstep( 0.73, 0.8, n3( vSeat * 120.0 ) ) ); }
+      else if ( kind == 7 || kind == 3 ) albedo = lining ? mix( vec3( 0.42, 0.17, 0.1 ), vec3( 0.58, 0.32, 0.2 ), n3( vSeat * vec3( 60.0, 220.0, 60.0 ) ) ) : mix( vec3( 0.5, 0.2, 0.16 ), vec3( 0.36, 0.05, 0.04 ), coarse );
+      else if ( kind == 11 ) albedo = vec3( 0.66, 0.56, 0.4 );
+      else albedo = lining ? vec3( 0.34, 0.03, 0.025 ) : vec3( 0.66, 0.42, 0.34 );
+      albedo = mix( albedo, albedo * 1.5 + 0.03, cut && kind != 0 ? rim * 0.5 : 0.0 );
+      blood = smoothstep( 0.8, 0.25, n3( vSeat * 52.0 + 4.0 ) + 0.3 * ( fine - 0.5 ) ) * ( kind == 0 ? 0.6 : kind == 2 ? 0.55 : 0.75 ) * ( 1.0 - exp( - max( age, 0.0 ) / 0.25 ) );
+    }
     if ( hit > 0.5 && age > 0.0 ) {
+      float ooze = 1.0 - exp( - age / 0.35 ), far = uBruise[ kind ];
       if ( hard ) {
-        // Cracks run out from the hole
-        float ring = atan( dot( aside, uAside ), dot( aside, cross( uDir, uAside ) ) ), crack = abs( fract( ring * 1.9 + 1.7 * n3( vSeat * 55.0 ) ) - 0.5 );
-        float reach = smoothstep( 0.05, 0.008, r ) * ( 1.0 - exp( - age / 0.05 ) );
-        albedo *= 1.0 - 0.8 * smoothstep( 0.07, 0.015, crack ) * reach;
-        blood = max( blood, 0.55 * smoothstep( 0.03, 0.006, r + 0.02 * grain ) );
-      } else blood = max( blood, ( 1.0 - exp( - age / 0.35 ) ) * smoothstep( 0.045, 0.01, r + 0.035 * ( grain - 0.4 ) ) * 0.8 );
+        // Cracks run on from the broken edge
+        float ring = atan( dot( aside, uAside ), dot( aside, cross( uDir, uAside ) ) ), crack = abs( fract( ring * 1.1 + 1.1 * n3( vSeat * 34.0 ) ) - 0.5 ) * r;
+        albedo *= 1.0 - 0.85 * smoothstep( 0.0011, 0.0004, crack ) * smoothstep( 0.1, 0.03, r ) * ( 1.0 - exp( - age / 0.05 ) );
+        blood = max( blood, 0.6 * smoothstep( far, 0.006, r + 0.02 * grain ) );
+      } else {
+        float near = smoothstep( far, far * 0.25, r + far * 0.8 * ( grain - 0.45 ) );
+        if ( kind == 5 ) albedo = mix( albedo, vec3( 0.16, 0.008, 0.014 ), ooze * near * 0.85 ); // bruised
+        blood = max( blood, ooze * near * ( kind == 2 ? 0.55 : 0.8 ) );
+      }
+      // It runs down from the wound
+      vec3 low = vec3( 0.0, - 1.0, 0.0 ) - uDir * dot( vec3( 0.0, - 1.0, 0.0 ), uDir ); float fell = dot( aside, normalize( low + 1e-5 ) ), strand = n3( vec3( vSeat.x * 110.0, vSeat.y * 9.0, vSeat.z * 110.0 ) );
+      blood = max( blood, ( hard ? 0.7 : 0.9 ) * smoothstep( 0.4, 0.68, strand + 0.15 * ( fine - 0.5 ) ) * smoothstep( 0.0, 0.01, fell ) * smoothstep( 0.0, 0.012, 0.012 + 0.1 * age * strand * strand * 2.0 - fell ) * smoothstep( 0.05, 0.035, r - max( fell, 0.0 ) * 0.8 ) );
     }
     if ( inner ) { albedo = mix( vec3( 0.2, 0.012, 0.01 ), vec3( 0.36, 0.055, 0.04 ), smoothstep( 0.45, 0.75, grain ) ); open = 0.45; gloss = 1.0; rough = 0.25; if ( hard ) albedo = vec3( 0.34, 0.16, 0.1 ); }
-    albedo = mix( albedo, mix( vec3( 0.25, 0.006, 0.005 ), vec3( 0.42, 0.03, 0.02 ), fine ), clamp( blood, 0.0, 1.0 ) * ( inner ? 0.3 : 1.0 ) );
+    albedo = mix( albedo, mix( vec3( 0.15, 0.004, 0.004 ), vec3( 0.33, 0.018, 0.013 ), fine ), clamp( blood, 0.0, 1.0 ) * ( inner ? 0.3 : 1.0 ) );
     gloss = mix( gloss, 1.2, blood ); rough = mix( rough, 0.2, blood );
     // Fine relief keeps large organs from looking like plastic
     float bump = ( hard ? 0.0005 : kind == 5 || kind == 6 ? 0.00025 : 0.0006 ) * ( n3( vSeat * 150.0 ) + 0.5 * n3( vSeat * 340.0 ) + blood * n3( vSeat * 90.0 ) );
+    if ( cut || lining ) bump += ( kind == 0 ? 0.0006 : 0.0022 ) * n3( vSeat * 105.0 ) + ( kind == 5 || kind == 0 ? 0.0012 : 0.0007 ) * n3( vSeat * 260.0 );
     vec3 sx = dFdx( vView ), sy = dFdy( vView ), r1 = cross( sy, n ), r2 = cross( n, sx ); float det = dot( sx, r1 );
     n = normalize( abs( det ) * n - sign( det ) * ( dFdx( bump ) * r1 + dFdy( bump ) * r2 ) );
     vec3 c = studio( albedo, n, v, rough, gloss, open, hard ? 0.1 : 0.35 );
@@ -181,8 +222,10 @@ const ORGAN_FRAGMENT = /* glsl */ `
     float facing = abs( dot( normalize( vN ), v ) ), alpha = 1.0;
     if ( hard ) alpha = mix( mix( 0.85, 0.16, pow( facing, 1.3 ) ), 0.97, vInfo.w );
     else if ( kind == 5 ) alpha = mix( mix( 0.6, 0.07, pow( facing, 0.8 ) ), 0.92, vInfo.w );
+    if ( cut || lining ) alpha = max( alpha, kind == 5 ? 0.55 : 0.96 );
+    if ( hard ) alpha = max( alpha, 0.95 * smoothstep( 0.4, 0.9, vPiece.z ) * step( 1e-4, age ) );
     alpha = mix( alpha, 1.0, blood * ( hard ? 0.8 : 0.6 ) ) * vInfo.z;
-    c += vec3( 0.5, 0.07, 0.03 ) * hit * ( age > 0.0 ? exp( - age * 2.2 ) : 0.0 ) * ( 0.25 + 0.75 * pow( 1.0 - facing, 2.0 ) ) * ( hard ? 0.3 : 1.0 );
+    c += vec3( 0.34, 0.045, 0.02 ) * hit * ( age > 0.0 ? exp( - age * 2.2 ) : 0.0 ) * ( 0.25 + 0.75 * pow( 1.0 - facing, 2.0 ) ) * ( hard ? 0.3 : 1.0 );
     alpha *= 1.0 - 0.88 * window;
     c += vec3( 0.35, 0.75, 1.0 ) * smoothstep( 0.05, 0.0, uWave - d );
     gl_FragColor = vec4( c * uLight, alpha );
@@ -224,19 +267,19 @@ const SHELL_FRAGMENT = /* glsl */ `
   }`;
 
 const BITS_VERTEX = /* glsl */ `
-  attribute vec4 aBorn; attribute vec3 aMove; attribute vec3 aTint;
+  attribute vec4 aBorn; attribute vec4 aFrom; attribute vec3 aMove; attribute vec3 aTint;
   varying vec3 vN, vView, vTint; varying float vHard;
-  ${COMMON}
-  mat3 turn( vec3 a, float t ) { float c = cos( t ), s = sin( t ); vec3 k = a * ( 1.0 - c ); return mat3( k.x * a.x + c, k.x * a.y + s * a.z, k.x * a.z - s * a.y, k.y * a.x - s * a.z, k.y * a.y + c, k.y * a.z + s * a.x, k.z * a.x + s * a.y, k.z * a.y - s * a.x, k.z * a.z + c ); }
+  ${COMMON}${TURN}
   void main() {
-    // x = place on the path, y = size, z = seed, w = 1 for bone
-    float age = since( aBorn.x ), drag = mix( 5.5, 4.0, aBorn.w ), gone = max( age, 0.0 ), run = ( 1.0 - exp( - drag * gone ) ) / drag;
-    vec3 speed = aMove * exp( - drag * gone ), at = uDir * aBorn.x + aMove * run; at.y -= 0.035 * gone * gone;
+    // x = place on the path, y = size, z = seed, w = 0 drop, 1 splinter, 2 bubble, 3 from a jet. aFrom = way off the path and delay
+    bool bone = aBorn.w == 1.0, bubble = aBorn.w == 2.0, jet = aBorn.w == 3.0;
+    float age = since( aBorn.x ) - aFrom.w, drag = bone ? 4.0 : jet ? 2.2 : bubble ? 3.0 : 5.5, gone = max( age, 0.0 ), run = ( 1.0 - exp( - drag * gone ) ) / drag;
+    vec3 speed = aMove * exp( - drag * gone ), at = uDir * aBorn.x + aFrom.xyz + aMove * run; at.y -= ( jet ? 0.16 : bubble ? 0.004 : 0.035 ) * gone * gone;
     vec3 p = position;
-    if ( aBorn.w > 0.5 ) p *= ( 0.35 + 1.1 * n3( position * 1.9 + aBorn.z * 11.0 ) ) * vec3( 1.5, 0.4 + 0.6 * fract( aBorn.z * 7.3 ), 0.22 + 0.25 * fract( aBorn.z * 3.1 ) );
-    else { float l = length( speed ); vec3 t = l > 1e-4 ? speed / l : vec3( 0, 1, 0 ); p += t * dot( p, t ) * min( l * 2.2, 2.4 ); p *= 0.75 + 0.5 * n3( position * 2.0 + aBorn.z * 9.0 ); }
-    mat3 spin = aBorn.w > 0.5 ? turn( normalize( vec3( sin( aBorn.z * 5.0 ), cos( aBorn.z * 9.0 ), sin( aBorn.z * 13.0 ) ) ), aBorn.z * 6.0 + run * 30.0 ) : mat3( 1.0 );
-    float size = age <= 0.0 ? 0.0 : aBorn.y * smoothstep( 0.0, 0.06, age );
+    if ( bone ) p *= ( 0.35 + 1.1 * n3( position * 1.9 + aBorn.z * 11.0 ) ) * vec3( 1.5, 0.4 + 0.6 * fract( aBorn.z * 7.3 ), 0.22 + 0.25 * fract( aBorn.z * 3.1 ) );
+    else if ( ! bubble ) { float l = length( speed ); vec3 t = l > 1e-4 ? speed / l : vec3( 0, 1, 0 ); p += t * dot( p, t ) * min( l * ( jet ? 5.0 : 2.2 ), 3.2 ); p *= ( jet ? 0.75 : 0.35 ) + ( jet ? 0.5 : 1.25 ) * n3( position * 1.7 + aBorn.z * 9.0 ); p.y *= 0.55 + 0.45 * fract( aBorn.z * 5.7 ); }
+    mat3 spin = bone ? turn( normalize( vec3( sin( aBorn.z * 5.0 ), cos( aBorn.z * 9.0 ), sin( aBorn.z * 13.0 ) ) ), aBorn.z * 6.0 + run * 30.0 ) : mat3( 1.0 );
+    float size = age <= 0.0 ? 0.0 : aBorn.y * smoothstep( 0.0, bubble ? 0.5 : 0.06, age );
     vec4 view = viewMatrix * vec4( at + spin * p * size + modelMatrix[ 3 ].xyz, 1.0 );
     vN = mat3( viewMatrix ) * spin * normal; vView = view.xyz; vTint = aTint; vHard = aBorn.w; gl_Position = projectionMatrix * view;
   }`;
@@ -244,8 +287,11 @@ const BITS_FRAGMENT = /* glsl */ `
   varying vec3 vN, vView, vTint; varying float vHard;
   ${COMMON}${STUDIO}
   void main() {
-    vec3 v = normalize( - vView ), n = normalize( vHard > 0.5 ? cross( dFdx( vView ), dFdy( vView ) ) : vN );
-    gl_FragColor = vec4( studio( vTint, n, v, vHard > 0.5 ? 0.55 : 0.42, vHard > 0.5 ? 0.2 : 0.14, 1.0, 0.3 ) * uLight, smoothstep( uWave, uWave - 0.1, 0.35 ) );
+    bool bone = vHard == 1.0, bubble = vHard == 2.0;
+    vec3 v = normalize( - vView ), n = normalize( bone ? cross( dFdx( vView ), dFdy( vView ) ) : vN );
+    vec3 c = studio( vTint, n, v, bone ? 0.55 : bubble ? 0.15 : 0.36, bone ? 0.2 : bubble ? 0.9 : 0.3, 1.0, 0.3 );
+    float thin = bubble ? 0.25 + 0.6 * pow( 1.0 - abs( dot( n, v ) ), 1.5 ) : 1.0;
+    gl_FragColor = vec4( c * uLight, thin * smoothstep( uWave, uWave - 0.1, 0.35 ) );
   }`;
 const TRAIL_VERTEX = /* glsl */ `varying vec3 vAt; void main() { vAt = position; gl_Position = projectionMatrix * viewMatrix * vec4( position + modelMatrix[ 3 ].xyz, 1.0 ); }`;
 const TRAIL_FRAGMENT = /* glsl */ `
@@ -271,8 +317,8 @@ export class XRay {
   private readonly info: THREE.BufferAttribute;
   private readonly uniforms = {
     uDir: { value: this.dir }, uTime: { value: 0 }, uBody: { value: new THREE.Vector2(0, 0.3) }, uRound: { value: 0 }, uPass: { value: new Float32Array(STEPS) }, uWave: { value: 0 }, uLight: { value: 1 },
-    uGive: { value: KINDS.map((k) => TISSUE[k][0]) }, uTear: { value: KINDS.map((k) => TISSUE[k][1]) }, uWet: { value: KINDS.map((k) => new THREE.Vector2(TISSUE[k][2], TISSUE[k][3])) },
-    uAside: { value: V(0, 1, 0) }, uFocus: { value: 0 }, uClear: { value: 1 }, uBeat: { value: new THREE.Vector4() }, uOrigin: { value: this.origin },
+    uGive: { value: KINDS.map((k) => TISSUE[k][0]) }, uBruise: { value: KINDS.map((k) => TISSUE[k][1]) }, uWet: { value: KINDS.map((k) => new THREE.Vector2(TISSUE[k][2], TISSUE[k][3])) },
+    uAside: { value: V(0, 1, 0) }, uFocus: { value: 0 }, uClear: { value: 1 }, uBeat: { value: new THREE.Vector4() }, uSag: { value: 0 }, uCells: { value: null as THREE.DataTexture | null }, uOrigin: { value: this.origin },
   };
   private readonly dark: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private readonly shells = new THREE.Group();
@@ -283,6 +329,14 @@ export class XRay {
   private hidden: THREE.Object3D[] = [];
   private bystanders: THREE.Object3D[] = [];
   private hiding = false;
+  private readonly shatter: Shatter;
+  /** The pieces: their own surface, and which part of it each of the three groups draws */
+  private readonly shards: THREE.BufferGeometry[] = [];
+  /** Where the triangles of a part lie in the index of its group */
+  private readonly slots = new Map<Part, { index: THREE.BufferAttribute; at: number }>();
+  private readonly broken = new Set<Part>();
+  private work: Generator<void> | null = null;
+  private pierced: Pierced[] = [];
 
   constructor(private readonly anatomy: Anatomy, bullet: THREE.Object3D) {
     this.blank.needsUpdate = true;
@@ -294,10 +348,12 @@ export class XRay {
     this.info = dynamic(new Uint8Array(anatomy.count * 4), 4, true);
     // Organs are solid; lungs and bones are drawn over them, each as one clear layer
     const group = (test: (k: Kind) => boolean) => {
-      const g = new THREE.BufferGeometry(), index: number[] = [];
-      for (const p of anatomy.parts) if (test(p.kind)) for (let i = p.from; i < p.to; i++) index.push(anatomy.index[i]);
+      const g = new THREE.BufferGeometry(), index: number[] = [], slots: [Part, number][] = [];
+      for (const p of anatomy.parts) if (test(p.kind)) { slots.push([p, index.length]); for (let i = p.from; i < p.to; i++) index.push(anatomy.index[i]); }
       g.setAttribute('position', this.position); g.setAttribute('normal', this.normal); g.setAttribute('aInfo', this.info); g.setAttribute('color', anatomy.color);
-      g.setIndex(new THREE.BufferAttribute(Uint32Array.from(index), 1));
+      const list = new THREE.BufferAttribute(Uint32Array.from(index), 1);
+      list.setUsage(THREE.DynamicDrawUsage); g.setIndex(list);
+      for (const [p, at] of slots) this.slots.set(p, { index: list, at });
       return g;
     };
     const hard = (k: Kind) => k === 'bone' || k === 'cartilage';
@@ -314,10 +370,21 @@ export class XRay {
       fragmentShader: 'varying vec2 vAt; uniform float uDark; void main() { gl_FragColor = vec4( 0.0, 0.0, 0.0, uDark * mix( 0.972, 0.994, smoothstep( 0.2, 1.2, length( vAt ) ) ) ); }',
       transparent: true, depthTest: false, depthWrite: false,
     }), 0) as typeof this.dark;
-    add(this.geometry[0], organ(), 1);
-    for (const [g, order] of [[this.geometry[1], 2], [this.geometry[2], 4]] as const) {
-      add(g, organ({ colorWrite: false }), order);
-      add(g, organ({ depthFunc: THREE.LessEqualDepth, depthWrite: false }), order + 1);
+    const shatter = this.shatter = new Shatter(anatomy), parts = { position: dynamic(shatter.position, 3), normal: dynamic(shatter.normal, 3), color: dynamic(shatter.color, 4, true), aInfo: dynamic(shatter.info, 4, true), aShard: dynamic(shatter.shard, 4) }, index = dynamic(shatter.index as unknown as Uint8Array, 1);
+    for (let i = 0; i < 3; i++) {
+      const g = new THREE.BufferGeometry();
+      for (const [name, a] of Object.entries(parts)) g.setAttribute(name, a);
+      g.setIndex(index); g.setDrawRange(0, 0);
+      this.shards.push(g);
+    }
+    const cells = this.uniforms.uCells.value = new THREE.DataTexture(shatter.cells, 3, MAX_CELLS, THREE.RGBAFormat, THREE.FloatType);
+    cells.needsUpdate = true;
+    const defines = { SHARDS: 1 };
+    add(this.geometry[0], organ(), 1); add(this.shards[0], organ({ defines }), 1);
+    for (const [i, order] of [[1, 2], [2, 4]] as const) for (const o of [{}, { defines }]) {
+      const g = 'defines' in o ? this.shards[i] : this.geometry[i];
+      add(g, organ({ colorWrite: false, ...o }), order);
+      add(g, organ({ depthFunc: THREE.LessEqualDepth, depthWrite: false, ...o }), order + 1);
     }
     this.bits = add(this.scatter(), new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: BITS_VERTEX, fragmentShader: BITS_FRAGMENT, transparent: true }), 1);
     this.trail = add(new THREE.CylinderGeometry(0.0011, 0.0011, 1, 6, 1, true), new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: TRAIL_VERTEX, fragmentShader: TRAIL_FRAGMENT, transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending }), 7);
@@ -344,6 +411,7 @@ export class XRay {
     const ball = new THREE.IcosahedronGeometry(1, 1), g = new THREE.InstancedBufferGeometry();
     g.setAttribute('position', ball.attributes.position); g.setAttribute('normal', ball.attributes.normal);
     g.setAttribute('aBorn', new THREE.InstancedBufferAttribute(new Float32Array(BITS * 4), 4));
+    g.setAttribute('aFrom', new THREE.InstancedBufferAttribute(new Float32Array(BITS * 4), 4));
     g.setAttribute('aMove', new THREE.InstancedBufferAttribute(new Float32Array(BITS * 3), 3));
     g.setAttribute('aTint', new THREE.InstancedBufferAttribute(new Float32Array(BITS * 3), 3));
     g.instanceCount = 0;
@@ -393,7 +461,7 @@ export class XRay {
       const ghost = limb || (struck.has(p) && p.seg !== 'head') ? 1 : outer && hit.zone !== 'pelvis' ? 0.22 : girdle ? 0.4 : p.seg === 'head' && p.kind === 'bone' ? 0.55 : 1;
       const k = KINDS.indexOf(p.kind), hitMark = struck.has(p) ? 255 : 0;
       // Lungs and skull stay clear when something in or behind them was hit
-      const solid = !struck.has(p) ? 0 : p.kind === 'lung' ? (deeper ? 20 : 150) : p.seg === 'head' && p.kind === 'bone' ? 0 : 235;
+      const solid = !struck.has(p) ? 0 : p.kind === 'lung' ? (deeper ? 20 : 225) : p.seg === 'head' && p.kind === 'bone' ? 0 : 235;
       for (let i = p.from; i < p.to; i++) { const v = anatomy.index[i] * 4; info[v] = k; info[v + 1] = hitMark; info[v + 2] = Math.round(ghost * 255); info[v + 3] = solid; }
     });
     this.position.needsUpdate = this.normal.needsUpdate = this.info.needsUpdate = true;
@@ -403,7 +471,7 @@ export class XRay {
     for (let i = heart.from; i < heart.to; i++) middle.add(new THREE.Vector3().fromArray(position, anatomy.index[i] * 3));
     middle.divideScalar(heart.to - heart.from);
     this.uniforms.uBeat.value.set(middle.x, middle.y, middle.z, 0);
-    this.fill(pierced, from, to);
+    this.pierced = pierced;
 
     for (const o of this.root.children) if (o !== this.shells && o !== this.round && o !== this.dark) o.position.copy(this.origin);
     this.trail.scale.set(1, 1, 1);
@@ -455,47 +523,124 @@ export class XRay {
   }
 
   private fill(pierced: Pierced[], from: number, to: number): void {
-    const g = this.bits.geometry as THREE.InstancedBufferGeometry, born = g.attributes.aBorn, move = g.attributes.aMove, tint = g.attributes.aTint;
-    const { side, up } = across(this.dir), colour = new THREE.Color(), v = V();
+    const g = this.bits.geometry as THREE.InstancedBufferGeometry, { aBorn: born, aFrom: off, aMove: move, aTint: tint } = g.attributes;
+    const { side, up } = across(this.dir), eye = this.uniforms.uAside.value, colour = new THREE.Color(), v = V(), none = V();
     let n = 0;
-    const r = (a: number, b: number) => a + Math.random() * (b - a);
-    const bit = (s: number, size: number, out: number, on: number, hex: number, bone: boolean) => {
+    const r = (a: number, b: number) => a + Math.random() * (b - a), one = (...list: number[]) => list[Math.floor(Math.random() * list.length)];
+    const DROP = 0, SPLINTER = 1, BUBBLE = 2, JET = 3;
+    const put = (s: number, size: number, speed: Vec, hex: number, sort: number, at = none, delay = 0) => {
       if (n >= BITS) return;
-      const t = Math.random() * Math.PI * 2, k = Math.sqrt(Math.random());
-      v.set(0, 0, 0).addScaledVector(side, Math.cos(t) * out * k).addScaledVector(up, Math.sin(t) * out * k).addScaledVector(this.dir, on);
-      born.setXYZW(n, s, size, Math.random() * 10, bone ? 1 : 0); move.setXYZ(n, v.x, v.y, v.z);
+      born.setXYZW(n, s, size, Math.random() * 10, sort); off.setXYZW(n, at.x, at.y, at.z, delay); move.setXYZ(n, speed.x, speed.y, speed.z);
       colour.setHex(hex); tint.setXYZ(n, colour.r, colour.g, colour.b); n++;
     };
-    const room = BITS - 110;
-    const weights = pierced.map((p) => (p.part.kind === 'bone' ? 70 : p.part.kind === 'cartilage' ? 30 : p.part.kind === 'lung' ? 60 : 90)), sum = weights.reduce((a, b) => a + b, 0) || 1;
-    pierced.forEach((p, i) => {
-      const many = Math.round(weights[i] * Math.min(1, room / sum)), bone = p.part.kind === 'bone' || p.part.kind === 'cartilage';
-      const walls = p.to - p.from > 0.03 && bone ? [p.from, p.to] : null;
-      for (let k = 0; k < many; k++) {
-        const s = clamp(walls ? walls[k % 2] + r(0, 0.008) : r(p.from, p.to + 0.002), from, to);
-        if (bone && k % 3) bit(s, r(0.0008, 0.0026) * (Math.random() < 0.1 ? 1.6 : 1), r(0.05, 0.3), r(0.03, 0.55), Math.random() < 0.3 ? 0x8a4a34 : 0xd9c7a2, true);
-        else bit(s, r(0.0006, 0.0023) * (Math.random() < 0.1 ? 1.8 : 1), r(0.04, 0.26), r(-0.05, 0.4), Math.random() < 0.25 && p.part.kind === 'brain' ? 0xb98378 : Math.random() < 0.5 ? 0x6a0504 : 0x3f0302, false);
-      }
-    });
+    const bit = (s: number, size: number, out: number, on: number, hex: number, sort: number, delay = 0) => {
+      const t = Math.random() * Math.PI * 2, k = Math.sqrt(Math.random());
+      put(s, size, v.set(0, 0, 0).addScaledVector(side, Math.cos(t) * out * k).addScaledVector(up, Math.sin(t) * out * k).addScaledVector(this.dir, on), hex, sort, none, delay);
+    };
     // In and out through the skin
-    for (let k = 0; k < 30; k++) bit(from, r(0.0004, 0.0011), r(0.05, 0.25), r(-0.5, -0.05), 0x6a0504, false);
-    for (let k = 0; k < 80; k++) bit(to, r(0.0005, 0.0018), r(0.05, 0.4), r(0.3, 1.5), Math.random() < 0.5 ? 0x6a0504 : 0x3f0302, false);
+    for (let k = 0; k < 40; k++) bit(from, r(0.0004, 0.0012), r(0.05, 0.25), r(-0.5, -0.05), 0x6a0504, DROP);
+    for (let k = 0; k < 120; k++) bit(to, r(0.0005, 0.002), r(0.05, 0.4), r(0.3, 1.5), one(0x6a0504, 0x3f0302), DROP);
+    // Severed vessels and the heart bleed in pulses
+    const jets = pierced.filter((p) => p.part.kind === 'artery' || p.part.kind === 'heart' || /^(pulmonary|vena_cava)/.test(p.part.name)).slice(0, 3);
+    for (const p of jets) {
+      const axis = this.axis(p.part, (p.from + p.to) / 2), big = /^(aorta|heart|pulmonary)/.test(p.part.name), vein = p.part.kind === 'vein', many = big ? 190 : 110, at = V();
+      for (let k = 0; k < many; k++) {
+        const end = k % 3 ? 1 : -1, beat = Math.floor(r(0, 4)), delay = vein ? r(0.05, 1.7) : beat * 0.42 + 0.07 + 0.2 * Math.random() ** 2, strong = (vein ? 0.35 : 1 - beat * 0.17) * (big ? 1 : 0.75);
+        at.copy(axis).multiplyScalar(end * 0.012).add(v.set(r(-1, 1), r(-1, 1), r(-1, 1)).multiplyScalar(0.0025));
+        v.copy(axis).multiplyScalar(-end * 0.16).addScaledVector(eye, 0.17).addScaledVector(side, 0.05 * end).add(none).multiplyScalar(strong * r(0.75, 1.15));
+        v.x += r(-0.025, 0.025); v.y += r(-0.02, 0.06); v.z += r(-0.025, 0.025);
+        put((p.from + p.to) / 2, r(0.0011, 0.0028), v, one(0x7a0605, 0x5c0403, 0x8c0a07), JET, at, delay);
+      }
+    }
+    const weigh = (k: Kind) => (k === 'bone' ? 90 : k === 'cartilage' ? 30 : k === 'lung' ? 110 : 120), sum = pierced.reduce((a, p) => a + weigh(p.part.kind), 0) || 1, room = BITS - n;
+    for (const p of pierced) {
+      const { kind, name } = p.part, many = Math.round(weigh(kind) * Math.min(1, room / sum)), bone = kind === 'bone' || kind === 'cartilage', gut = kind === 'bowel' || name === 'stomach';
+      const walls = p.to - p.from > 0.03 && bone ? [p.from, p.to] : null, at = V();
+      for (let k = 0; k < many; k++) {
+        const s = clamp(walls ? walls[k % 2] + r(0, 0.008) : r(p.from, p.to + 0.002), from, to), blood = one(0x6a0504, 0x3f0302, 0x570403);
+        if (bone && k % 3) bit(s, r(0.0008, 0.0028) * (Math.random() < 0.15 ? 1.8 : 1), r(0.05, 0.3), r(0.03, 0.55), one(0x8a4a34, 0xd9c7a2, 0xcdb68c), SPLINTER);
+        else if (kind === 'lung' && k % 3) {
+          // Froth gathers in the channel
+          at.set(0, 0, 0).addScaledVector(side, r(-1, 1) * 0.012).addScaledVector(up, r(-1, 1) * 0.012).addScaledVector(eye, r(0, 0.03));
+          put(s, r(0.001, 0.0032), v.set(r(-1, 1), r(-0.6, 1), r(-1, 1)).multiplyScalar(0.012), one(0xb8403c, 0xd0706a, 0x93201e), BUBBLE, at, r(0.15, 1.1));
+        } else if (gut && k % 2) {
+          // What was in it runs out
+          at.set(0, 0, 0).addScaledVector(side, r(-1, 1) * 0.01).addScaledVector(eye, r(0, 0.02));
+          put(s, r(0.0014, 0.0042), v.set(r(-1, 1), r(-1, 0.6), r(-1, 1)).multiplyScalar(0.05).addScaledVector(eye, r(0.02, 0.1)), name === 'stomach' ? one(0x6e6128, 0x857338, 0x54451c) : one(0x5b4215, 0x6f5520, 0x46330f), JET, at, r(0, 1.2));
+        } else bit(s, r(0.0006, 0.0024) * (Math.random() < 0.14 ? 2 : 1), r(0.04, 0.28), r(-0.05, 0.4), kind === 'brain' && Math.random() < 0.35 ? 0xb98378 : blood, DROP, k % 4 ? 0 : r(0, 0.9));
+      }
+    }
     g.instanceCount = n;
-    born.needsUpdate = move.needsUpdate = tint.needsUpdate = true;
+    for (const a of [born, off, move, tint]) a.needsUpdate = true;
   }
 
-  /** From the side the camera will look from: the tear faces it */
+  /** Which way a vessel runs where the round cuts it */
+  private axis(part: Part, s: number): Vec {
+    const p = V(), at = V().copy(this.dir).multiplyScalar(s), far = V(), position = this.position.array as Float32Array;
+    let most = 0;
+    for (let t = part.from; t < part.to; t += 3) {
+      const l = p.fromArray(position, this.anatomy.index[t] * 3).sub(at).length();
+      if (l > most && l < 0.045) { most = l; far.copy(p); }
+    }
+    return most ? far.divideScalar(most) : far.set(0, 1, 0);
+  }
+
+  /** From the side the camera will look from: the wounds open towards it. The organs are then broken up by `prepare`. */
   face(eye: Vec): void {
-    const a = this.uniforms.uAside.value.copy(eye).sub(this.origin);
+    const a = this.uniforms.uAside.value.copy(eye).sub(this.origin), { passage, pierced } = this;
     a.addScaledVector(this.dir, -a.dot(this.dir));
     if (a.lengthSq() < 1e-6) a.set(0, 1, 0);
     a.normalize();
+    if (!passage) return;
+    this.restore();
+    this.shatter.reset();
+    const position = this.position.array as Float32Array;
+    this.work = this.shatter.run(pierced, position, this.normal.array as Float32Array, this.info.array as Uint8Array, this.dir, a, (part, t) => {
+      const { index, at } = this.slots.get(part)!, o = at + t - part.from, list = index.array as Uint32Array;
+      list[o] = list[o + 1] = list[o + 2] = 0;
+      this.broken.add(part);
+    });
+    this.fill(pierced, passage.from, passage.to);
+  }
+
+  /** Breaks up the organs, a few milliseconds at a time while the round is still on its way. `most`: milliseconds, or all that is left. */
+  prepare(most = Infinity): void {
+    const until = performance.now() + most;
+    while (this.work) {
+      if (this.work.next().done) { this.work = null; this.upload(); }
+      if (performance.now() >= until) return;
+    }
+  }
+
+  private upload(): void {
+    const { shatter, shards, uniforms } = this, { count } = shatter;
+    for (const a of Object.values(shards[0].attributes) as THREE.BufferAttribute[]) { a.clearUpdateRanges(); a.addUpdateRange(0, Math.max(1, count) * a.itemSize); a.needsUpdate = true; }
+    const index = shards[0].index!, [from, n] = shatter.ranges[2];
+    index.clearUpdateRanges(); index.addUpdateRange(0, Math.max(1, from + n)); index.needsUpdate = true;
+    shards.forEach((g, i) => g.setDrawRange(...shatter.ranges[i]));
+    uniforms.uCells.value!.needsUpdate = true;
+    for (const p of this.broken) this.touch(p);
+  }
+
+  /** Sends the triangles of one part again */
+  private touch(part: Part): void {
+    const { index, at } = this.slots.get(part)!;
+    index.addUpdateRange(at, part.to - part.from); index.needsUpdate = true;
+  }
+
+  /** Makes the organs whole again */
+  private restore(): void {
+    this.work = null;
+    for (const p of this.broken) { const { index, at } = this.slots.get(p)!; (index.array as Uint32Array).set(this.anatomy.index.subarray(p.from, p.to), at); this.touch(p); }
+    this.broken.clear();
+    for (const g of this.shards) g.setDrawRange(0, 0);
   }
 
   /** `t`: seconds since the round touched the body */
   show(t: number, camera: THREE.Camera, spin: number): void {
     const { passage, uniforms } = this;
     if (!passage) return;
+    this.prepare();
     camera.updateMatrixWorld();
     const closing = passage.total - SCAN.close, open = smooth(0.08, SCAN.open + 0.1, t) * (1 - smooth(closing, passage.total - 0.04, t));
     this.root.visible = open > 0;
@@ -506,6 +651,8 @@ export class XRay {
     // Two beats, and none once the round has been
     const reached = this.found.find((f) => f.label === 'Heart'), phase = (t * 1.25) % 1;
     uniforms.uBeat.value.w = reached && t > reached.when - 0.12 ? 0 : Math.exp(-(((phase - 0.2) / 0.09) ** 2)) + 0.55 * Math.exp(-(((phase - 0.48) / 0.08) ** 2));
+    const lung = this.pierced.find((p) => p.part.kind === 'lung');
+    uniforms.uSag.value = lung ? 0.15 * smooth(0, 1.6, t - passage.when(lung.from)) : 0;
     const s = passage.at(t);
     uniforms.uRound.value = s;
     this.round.visible = s < passage.to + 0.9;
@@ -525,6 +672,8 @@ export class XRay {
 
   end(): void {
     this.hide(false);
+    this.restore();
+    this.pierced = [];
     this.hidden = []; this.bystanders = [];
     SEE_THROUGH.value.set(0, 0, 0, 0);
     this.root.visible = false;
@@ -532,4 +681,10 @@ export class XRay {
     for (const m of [...this.shells.children] as THREE.Mesh[]) { m.removeFromParent(); (m.material as THREE.Material).dispose(); }
   }
 
+  /** What the clean-up of the scene does not find: textures that only a uniform holds */
+  dispose(): void {
+    this.end();
+    this.uniforms.uCells.value?.dispose();
+    this.blank.dispose();
+  }
 }

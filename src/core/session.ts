@@ -912,6 +912,7 @@ export class Session implements PlayerWorld {
       const inside = cam.inside, through = this.xray?.passage;
       kill.target.showWound(inside === null ? sinceHit : -1e-3);
       if (through) {
+        if (!cam.landed) this.xray!.prepare(4 / steps);
         if (inside !== null) {
           this.xray!.show(inside, d.camera, cam.spinTime);
           if (looked < SCAN.open && inside >= SCAN.open) d.audio.play('flesh-hit', { volume: 0.8, rate: 0.55 });
@@ -1006,6 +1007,7 @@ export class Session implements PlayerWorld {
     const from = camera.getWorldPosition(new THREE.Vector3()), at = body.zonePosition('chest', new THREE.Vector3());
     body.object.updateWorldMatrix(true, true);
     this.xray.begin(body.object, { zone: 'chest' }, at, at.clone().sub(from), [], 1);
+    this.xray.face(from);
     this.xray.show(1.4, camera, 0);
     return () => this.xray!.end();
   }
@@ -1077,6 +1079,7 @@ export class Session implements PlayerWorld {
     if (this.disposed) return;
     this.disposed = true;
     this.runtime?.dispose?.();
+    this.xray?.dispose();
     this.actors.dispose();
     this.collision.clear();
     this.d.effects.clear();

@@ -31,6 +31,8 @@ anything loads, play the live copy too: `node tools/journey.mjs https://html.inf
   `node tools/aim.mjs m03` and prove them with `node tools/aim.mjs --check m03`.
 - After changing falls or the kill cam: `node tools/killcam.mjs m03` films a kill in the scope and in the replay (`m01 2.3 L_Hand` for a limb),
   with the look inside the body, `node tools/flight.mjs m01` the round in flight, and `node tools/impacts.mjs` checks the hits, limbs and replays.
+- `node tools/inside.mjs m03 20 head` films only the look inside the body, closer. `SHIFT=-0.07,0.1` with `abdomen` aims beside the middle,
+  `CLIP=1` adds a video, `PERF=1` measures what the broken organs cost per picture.
 - `node tools/shot.mjs --url '/?mission=range' --ready window.__ready --eval "$(cat tools/regress.js)" --out shots/regress.png`
   checks the session rules.
 - Changes to touchpad controls must leave mouse handling as it is.

@@ -28,10 +28,16 @@ runs at the hit has to run once there too: the first call costs several times mo
 The shot takes nothing out of the player's hands. The round flies in real time, the target falls in the scope, and the player can keep aiming.
 After the live fall (2.4 to 4 s), the optional replay follows the shot. Click or press Space to skip. When the OS requests reduced motion, new profiles start with replay and motion blur off. Both options remain available in Settings.
 When the round touches the body, time stops and the replay looks inside (`core/xray.ts`): clothes and skin turn to glass, the round crosses
-the organs in slow motion, and every organ it pierces tears, bleeds and gets its name. The bottom line keeps the names during the fall. One
+the organs in slow motion, and every organ it pierces breaks apart, bleeds and gets its name. The bottom line keeps the names during the fall. One
 anatomical model (`actors/anatomy.ts`, built by `tools/anatomy`) is fitted to each character and posed once per replay. What is named is what
 the line of the round really meets. The capsules of the hit test are wider than the body, so a round that only grazes it is led up to 12 cm
 aside, into the nearest organ or bone. With Blood off the replay skips this look.
+`core/shatter.ts` breaks each organ into cells around the path: it cuts the real surface along them, builds the walls of the cuts with the tissue
+inside and gives hollow organs an inner side. Crushed cells vanish, loose ones fly off, and the outer ones stay joined and gape, widest towards
+the camera. `TISSUES` there says how each tissue fails: the heart bursts, liver, spleen and kidneys shatter, lungs keep a narrow bruised channel
+with froth and sag, bowel and stomach spill, severed arteries spurt in pulses, and bone splinters fly on. The shader in `core/xray.ts` moves
+the pieces. The work starts once the camera's side is known and runs in steps of a few milliseconds while the round is still in flight
+(`XRay.prepare`), so keep a `yield` in every long loop.
 The replay uses recorded movement (`core/tape.ts`). Its camera tests views against the pose at impact, during the fall and at rest.
 After a limb hit it stays on the limb first, then hurries through the seconds the target keeps going and slows down for the collapse.
 The rigid-body simulation (`actors/ragdoll.ts`) inherits the last two animated poses so a swinging hand or foot can carry through the hit.
