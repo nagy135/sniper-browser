@@ -26,7 +26,7 @@ export class Hud {
   private readonly prompts: HTMLElement;
   private readonly objective: HTMLElement;
   private readonly objectiveText: HTMLElement;
-  private readonly marker: HTMLElement;
+  private marker: HTMLElement;
   private readonly rangeLabel: HTMLElement;
   private readonly c: Record<'reserve' | 'wind' | 'heart' | 'range' | 'incline' | 'elev' | 'wdg' | 'solElev' | 'solWdg' | 'zoom' | 'time' | 'escape' | 'fps' | 'spotRange' | 'spotIncline' | 'spotBearing', Cell>;
   private readonly f: Record<'breath' | 'breathLow' | 'range' | 'dial' | 'solution' | 'solOk' | 'stale' | 'time' | 'timeLow' | 'suspicious' | 'alarmed' | 'escape' | 'masked' | 'fps' | 'spotEmpty' | 'reserve' | 'objective' | 'rested', Flag>;
@@ -88,7 +88,7 @@ export class Hud {
     this.breathBar = q('.bar i'); this.noticeBar = q('.notice-bar i'); this.breathArc = pick<SVGElement>(this.root, '.breath-arc .fill');
     this.prompts = q('.prompts'); this.objective = q('.objective'); this.objectiveText = q('.objective p');
     this.marker = q('.marker'); this.rangeLabel = q('.range-label');
-    this.marker.addEventListener('animationend', () => { this.marker.className = 'marker'; });
+    q('.status-line').addEventListener('animationend', (e) => { if (e.target === this.marker) this.marker.className = 'marker'; });
     const incline = (k: number): string => (k === 0 ? 'Level' : `${Math.abs(k)}° ${k > 0 ? 'up' : 'down'}`);
     const dist = (k: number): string => `${k.toLocaleString('en-US')} m`;
     this.c = {
@@ -247,10 +247,12 @@ export class Hud {
   }
 
   hit(kind: 'target' | 'wounded' | 'civilian' | 'guard' | 'miss', part?: string): void {
-    this.marker.textContent = { target: 'Target down', wounded: part ? `${part} torn off` : 'Hit, still moving', civilian: 'Civilian hit', guard: 'Guard hit', miss: 'Miss' }[kind];
-    this.marker.className = 'marker';
-    void this.marker.offsetWidth; // restart the animation; happens once per shot
-    this.marker.className = `marker on ${kind}`;
+    // A new element restarts the animation without a forced layout, which took 2 ms of the frame of the hit
+    const marker = document.createElement('p');
+    marker.textContent = { target: 'Target down', wounded: part ? `${part} torn off` : 'Hit, still moving', civilian: 'Civilian hit', guard: 'Guard hit', miss: 'Miss' }[kind];
+    marker.className = `marker on ${kind}`;
+    this.marker.replaceWith(marker);
+    this.marker = marker;
   }
 }
 

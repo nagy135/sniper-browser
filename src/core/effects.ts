@@ -170,15 +170,22 @@ export class Effects {
 
   /** Everything a hit or a miss can show, once in front of the camera while the loading screen is up */
   warm(camera: THREE.Camera, scene: THREE.Object3D): () => void {
+    // Run the code too: its first call costs several times more than the ones after it
+    const ahead = new THREE.Vector3(0, 0, -2).applyMatrix4(camera.matrixWorld), away = camera.getWorldDirection(new THREE.Vector3());
+    for (let i = 0; i < 6; i++) {
+      this.blood.spray(ahead, ahead, away, () => null);
+      this.blood.burst(ahead, away, 'limb');
+      this.blood.update(1 / 60);
+      this.blood.clear();
+    }
     const cool = this.blood.warm(camera, scene);
     this.tracer.warm();
-    const ahead = new THREE.Vector3(0, 0, -2).applyMatrix4(camera.matrixWorld);
     const hole = new THREE.Mesh(new THREE.PlaneGeometry(0.001, 0.001), this.decalMaterial);
     hole.position.copy(ahead);
     hole.frustumCulled = false;
     hole.userData.noCollide = true;
     scene.add(hole);
-    this.showBullet(ahead, camera.getWorldDirection(new THREE.Vector3()), 0);
+    this.showBullet(ahead, away, 0);
     return () => {
       cool();
       this.tracer.clear();
