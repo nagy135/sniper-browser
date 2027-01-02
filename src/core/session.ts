@@ -283,7 +283,7 @@ export class Session implements PlayerWorld {
   }
 
   raiseAlarm(source: THREE.Vector3): void {
-    if (this.alarm === 'alarmed' || this.ending) return;
+    if (this.alarm === 'alarmed' || this.ending || this.kill) return;
     this.alarm = 'alarmed';
     this.alarmAt = this.time;
     this.detected = true;
@@ -300,7 +300,7 @@ export class Session implements PlayerWorld {
   /* Shooting                                                          */
   /* ---------------------------------------------------------------- */
   fire(): void {
-    if (this.ending || this.deferred) return;
+    if (this.ending || this.deferred || this.kill) return;
     if (!this.rifle.tryFire()) return;
     const { d, player, rifle } = this;
     const p = player.state;
@@ -378,11 +378,13 @@ export class Session implements PlayerWorld {
     record.windDrift = end.clone().sub(ideal).dot(crossRight) - along * flight.windage;
     record.high = (end.y - ideal.y) / Math.max(0.2, Math.cos(Math.asin(clamp(shot.sightLine.y, -1, 1))));
     record.drop = along * Math.tan(flight.bore) - record.high;
+    this.shots.push(record);
 
     if (hit.kind === 'actor') {
       const a = this.actors.get(hit.actor.actorId)!;
       record.zone = hit.actor.zone;
       record.outcome = a.spec.role;
+      if (!a.alive) return; // a second round committed to the same target
       const impulse = shot.bullet.velocity.clone().multiplyScalar(LOAD.massGrams / 1000);
       const isTarget = a.id === this.runtime.targetId;
       const fatal = effect(hit.actor) === 'dead';
@@ -415,6 +417,7 @@ export class Session implements PlayerWorld {
         }
       } else {
         // A wrong hit fails the contract immediately, even when the person survives.
+        this.kill = null;
         if (!fatal) a.alarm(origin);
         this.alertWitnesses(hit.actor.point);
         this.end(false, a.spec.role === 'civilian' ? 'You shot a bystander.' : 'Wrong person. That was a guard.', 1.8, true);
@@ -432,7 +435,6 @@ export class Session implements PlayerWorld {
       record.miss = this.describeMiss(hit, origin);
       this.callMiss(hit);
     }
-    this.shots.push(record);
     if (!this.ending && !this.bleeding && this.rifle.state.rounds === 0 && this.rifle.state.reserve === 0) this.end(false, 'Out of ammunition.', 2.5);
   }
 
@@ -441,8 +443,9 @@ export class Session implements PlayerWorld {
   /** When the last round struck something */
   private landed = -Infinity;
 
-  /** The contract is done: `wound` is the hit that did it */
+  /** Watch the fall now, but another round can still hit the wrong person. */
   private settle(wound: Omit<Kill, 'fell' | 'watched' | 'still' | 'carrier'>): void {
+    if (this.ending) return;
     const { d } = this, { target } = wound;
     this.bleeding = null;
     this.alertWitnesses(wound.hit.point);
@@ -451,9 +454,7 @@ export class Session implements PlayerWorld {
     this.radio.length = 0;
     this.radioBusyUntil = 0;
     d.ui.subtitle('', '', 0); // advice from before the shot
-    this.say('Overwatch', CONFIRM[Math.floor(this.time * 7) % CONFIRM.length], 1.3); // once the body is down
-    this.end(true, 'Target down.', 3.4);
-    if (this.ending!.success) this.kill = { ...wound, carrier: target.carrier ?? this.carrierOf(target), fell: null, watched: 0, still: 0 };
+    this.kill = { ...wound, carrier: target.carrier ?? this.carrierOf(target), fell: null, watched: 0, still: 0 };
   }
 
   /** Nobody stays on their feet for long without an arm */
@@ -612,7 +613,7 @@ export class Session implements PlayerWorld {
 
   /** Spotter correction after a miss, in mils from the target's chest */
   private callMiss(hit: ShotHit): void {
-    if (this.ending || (this.alarm === 'alarmed' && this.radio.length > 0)) return; // something more urgent is waiting
+    if (this.kill || this.ending || (this.alarm === 'alarmed' && this.radio.length > 0)) return; // something more urgent is waiting
     const target = this.actors.get(this.runtime.targetId);
     if (!target || hit.kind !== 'world' || this.difficulty === 'ghost') {
       this.say('Overwatch', 'Miss.', 0.4);
@@ -636,7 +637,7 @@ export class Session implements PlayerWorld {
   }
 
   end(success: boolean, reason: string, delay: number, byShot = success): void {
-    if (this.ending || this.ended) return;
+    if (this.ending || this.ended || (!byShot && this.kill)) return;
     // Whatever else would end it: the target is not going to make it
     if (!byShot && this.bleeding) {
       this.bleeding.falls = this.time;
@@ -787,6 +788,10 @@ export class Session implements PlayerWorld {
         this.raiseAlarm(source);
       }
       this.bleedOut();
+      if (this.kill && !this.ending && this.flights.length === 0) {
+        this.say('Overwatch', CONFIRM[Math.floor(this.time * 7) % CONFIRM.length], Math.max(0, 1.3 - this.kill.watched));
+        this.end(true, 'Target down.', 3.4 - this.kill.watched);
+      }
       this.tape?.record(this.time);
     }
     this.watchVehicles();
@@ -812,9 +817,11 @@ export class Session implements PlayerWorld {
     }
     this.updateCamera(realDt);
     d.effects.tracer.update(dt, this.windVector, d.camera, d.renderer.domElement.height);
+    const watched = this.kill && this.watched(realDt, this.kill);
+    if (!this.ending || this.flights.length > 0) return;
     if (this.kill && this.tape) {
-      if (this.watched(realDt, this.kill)) this.startReplay(this.kill, this.tape);
-    } else if (this.ending && (this.ending.success || this.flights.length === 0) && (this.ending.in -= realDt) <= 0) this.finish();
+      if (watched) this.startReplay(this.kill, this.tape);
+    } else if ((this.ending.in -= realDt) <= 0) this.finish();
   }
 
   /** Has the player seen the whole fall? */
@@ -828,7 +835,6 @@ export class Session implements PlayerWorld {
     const { shot, target, hit, at, range } = kill;
     const firedAt = at - shot.hit!.time;
     this.d.ui.subtitle('', '', 0);
-    this.flights.length = 0; // a late second round has nothing left to decide
     this.d.effects.tracer.clear();
     this.killCam = new KillCam(shot, tape, firedAt, target, hit.zone, this.collision, range,
       this.actors.all().filter((o) => o !== target && o.visible), kill.carrier, kill.fell);
