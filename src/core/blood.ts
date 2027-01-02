@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, rng } from './math';
 import type { SurfaceKind } from './types';
 
@@ -175,9 +176,9 @@ export class Blood {
       const radial = this.at.set(rand() - 0.5, rand() - 0.5, rand() - 0.5);
       radial.addScaledVector(axis, -axis.dot(radial)).normalize();
       const v = this.velocity.copy(radial).multiplyScalar(0.8 + rand() * 3.5).addScaledVector(axis, rand() * 7 - 0.6).multiplyScalar(force);
-      const width = (0.006 + rand() * 0.015) * (bone ? 0.56 : 1);
+      const width = (0.004 + 0.011 * rand() ** 2) * (bone ? 0.7 : 1);
       const origin = radial.multiplyScalar(rand() * 0.066).add(at);
-      this.add(origin, v, flight, cloth ? CLOTH : bone ? BONE : TISSUE, width, 1.2 + rand() * 1.7, 0, 9 + rand() * 25);
+      this.add(origin, v, flight, cloth ? CLOTH : bone ? BONE : TISSUE, width, 1.1 + rand() * 1.3, 0, 9 + rand() * 25);
     }
   }
 
@@ -464,7 +465,7 @@ function beadMaterial(): THREE.MeshStandardMaterial {
 
 /** Round at the leading end, narrowing to a bent tail. */
 function beadGeometry(): THREE.BufferGeometry {
-  const g = new THREE.SphereGeometry(1, 8, 6), p = g.attributes.position;
+  const g = new THREE.SphereGeometry(1, 14, 10), p = g.attributes.position;
   for (let i = 0; i < p.count; i++) {
     const y = p.getY(i), taper = 0.86 + 0.53 * y;
     p.setX(i, p.getX(i) * taper + 0.17 * (1 - y) ** 2);
@@ -475,10 +476,15 @@ function beadGeometry(): THREE.BufferGeometry {
 }
 
 function scrapGeometry(): THREE.BufferGeometry {
-  const g = new THREE.IcosahedronGeometry(1), p = g.attributes.position;
+  // Welded, so that the replay shows torn tissue from close up and not the faces of a crystal
+  const round = new THREE.IcosahedronGeometry(1, 3);
+  round.deleteAttribute('normal');
+  round.deleteAttribute('uv');
+  const g = mergeVertices(round, 1e-3), p = g.attributes.position;
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    p.setXYZ(i, x * (1 - 0.42 * y) + 0.24 * z, y + 0.3 * x * z, z + 0.44 * Math.abs(x));
+    const rough = 1 + 0.2 * Math.sin(5.1 * x + 3.7 * y) * Math.sin(4.3 * z - 2.9 * x + 1) + 0.1 * Math.sin(11 * y + 7 * x) * Math.sin(9 * z + 2);
+    p.setXYZ(i, rough * (x * (1 - 0.42 * y) + 0.24 * z), rough * (y + 0.3 * x * z), rough * (z + 0.44 * Math.abs(x)));
   }
   g.computeVertexNormals();
   return g;
