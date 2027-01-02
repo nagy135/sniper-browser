@@ -230,7 +230,7 @@ export class Game implements UiActions {
     const p = session.player.state;
     const breathe = () => new Promise((r) => setTimeout(r, 0));
     const lens = { distance: 1, range: 1, bokeh: 2 };
-    const cool = this.effects.blood.warm(this.camera, this.scene);
+    const cool = this.effects.warm(this.camera, this.scene);
     for (const view of ['hip', 'scope', 'spotter', 'kill', 'hip'] as const) {
       p.usingSpotter = view === 'spotter';
       p.aimBlend = view === 'scope' || view === 'spotter' ? 1 : 0;

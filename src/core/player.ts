@@ -92,8 +92,12 @@ export class Player {
   kick(): void {
     const s = this.state;
     const support = s.stance === 'prone' ? 0.55 : s.stance === 'crouch' ? 0.8 : 1;
-    this.recoil.vp += (s.rested ? 0.75 : 1) * support * 0.62;
-    this.recoil.vy += (Math.random() - 0.35) * 0.16 * support;
+    const kick = (s.rested ? 0.75 : 1) * support * 0.62;
+    // The spring peaks at about 0.04 radians per unit of impulse. At high zoom
+    // leave room inside the field stop to see the round even when standing.
+    const scale = s.aimBlend > 0.85 ? Math.min(1, 8.5 * s.scopedFov / kick) : 1;
+    this.recoil.vp += kick * scale;
+    this.recoil.vy += (Math.random() - 0.35) * 0.16 * support * scale;
     this.settle = Math.min(2, this.settle + 0.7);
     s.heartRate = Math.min(150, s.heartRate + 9);
   }

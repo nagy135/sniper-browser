@@ -763,6 +763,7 @@ export class Session implements PlayerWorld {
     this.rangeCooldown = Math.max(0, this.rangeCooldown - dt);
 
     // People, script-driven movement and bullets share one timeline: short steps while a round is in the air.
+    for (const { shot } of this.flights) d.effects.tracer.follow(shot);
     const steps = this.flights.length > 0 ? Math.max(1, Math.ceil(dt * 120)) : 1;
     const h = dt / steps;
     const start = this.time - dt;
@@ -805,6 +806,7 @@ export class Session implements PlayerWorld {
       }
     }
     this.updateCamera(realDt);
+    d.effects.tracer.update(dt, this.windVector, d.camera, d.renderer.domElement.height);
     if (this.kill && this.tape) {
       if (this.watched(realDt, this.kill)) this.startReplay(this.kill, this.tape);
     } else if (this.ending && (this.ending.success || this.flights.length === 0) && (this.ending.in -= realDt) <= 0) this.finish();
@@ -822,7 +824,11 @@ export class Session implements PlayerWorld {
     const firedAt = at - shot.hit!.time;
     this.d.ui.subtitle('', '', 0);
     this.flights.length = 0; // a late second round has nothing left to decide
-    this.killCam = new KillCam(shot, tape, firedAt, target, hit.zone, this.collision, range, this.actors.all().filter((o) => o !== target && o.visible), kill.carrier);
+    this.d.effects.tracer.clear();
+    this.killCam = new KillCam(shot, tape, firedAt, target, hit.zone, this.collision, range, this.actors.all().filter((o) => o !== target && o.visible), kill.carrier,
+      // Someone who bled out was seen going down; the replay is about the hit
+      effect(hit) === 'bleeding' ? Math.min(tape.end, at + 2.8) : undefined);
+    this.killCam.sunDirection.copy(this.d.environment.sunDirection);
     this.broken = this.broken.filter((b) => b.object.userData.onMend && b.at >= firedAt);
     for (const b of this.broken) (b.object.userData.onMend as ((p: THREE.Vector3) => void) | undefined)?.(b.point);
     this.replay(0, this.killCam, false); // the first picture already comes from the new camera
@@ -848,8 +854,8 @@ export class Session implements PlayerWorld {
     if (cam.struck) this.strike(kill.hit, cam.velocity, kill.torn, kill.blood);
     if (kill.fell !== null && passed(kill.fell - firedAt)) d.audio.play('body-fall', { position: kill.target.position.clone(), volume: 0.5 });
     if (kill.torn && passed(this.limbFell - firedAt)) d.audio.play('gore-drop', { position: kill.target.position.clone() });
-    if (cam.landed) d.effects.hideBullet();
-    else d.effects.showBullet(cam.position, cam.velocity, cam.time);
+    if (cam.showBullet) d.effects.showBullet(cam.tip, cam.velocity, cam.spinTime, cam.wake);
+    else d.effects.hideBullet();
     d.environment.focus(cam.progress > 0.78 ? this.focusPoint.copy(d.camera.position) : cam.position, 14);
     this.updateRadio();
     this.windAt(player.state.eye, this.time, this.windVector);
