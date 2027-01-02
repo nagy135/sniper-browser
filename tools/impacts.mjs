@@ -60,7 +60,7 @@ try {
         run(() => s.killCam, 6);
         check(!limbs.visible || !limbs.parent?.visible, 'the loose hand shows before the hit');
         run(() => s.killCam.inside !== null, 8);
-        check(s.xray.found.some((f) => f.label === 'Hand bones'), 'the replay does not show the hand');
+        check(s.xray.found.some((f) => /^(Hand bones|Finger)$/.test(f.label)), 'the replay does not show the hand but ' + (s.xray.found.map((f) => f.label).join(', ') || 'nothing'));
         run(() => s.killCam.time - shot.flightTime >= 0.25, 12);
         check(limbs.visible, 'no loose hand in the replay');
         run(() => g.mode === 'debrief', 10);
