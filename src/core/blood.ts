@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { headLook } from '../actors/headLooks';
+import { HEAD_WOUND } from '../actors/headWound';
 import { clamp, rng } from './math';
 import type { SurfaceKind } from './types';
 
@@ -99,7 +99,7 @@ export class Blood {
   burst(point: THREE.Vector3, direction: THREE.Vector3, kind: 'head' | 'limb' | 'cloth'): void {
     const flight = { floor: point.y - 2 };
     if (kind === 'head') {
-      const exit = point.clone().addScaledVector(direction, 0.14), { force, amount, spread, back, drop } = headLook();
+      const exit = point.clone().addScaledVector(direction, 0.14), { force, amount, spread, back, drop } = HEAD_WOUND;
       this.jet(exit, direction, flight, force, amount, Math.random, spread, drop);
       this.jet(point, direction.clone().negate(), flight, 0.45, back, Math.random, 1, drop);
       this.fragments(exit, direction, flight, kind, 1, Math.random);

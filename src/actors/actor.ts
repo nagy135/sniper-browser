@@ -8,7 +8,6 @@ import { accessory, buildProp, sling, type PropKind } from './props';
 import { LimbMotion, Ragdoll, type Lost } from './ragdoll';
 import { BODY, cutAt, sever, type Severed } from './sever';
 import { Bleeding, prepareNeck, tinted } from './wounds';
-import { headLook } from './headLooks';
 import { cutFor, cutOpen, fragments, groundStain, skull, wallStain, type WoundKit } from './wound';
 import { basis, makeCapsules, rotateWorld, setWorldQuat, twoBone, updateCapsules, wpos, wquat, type BoneMap, type Capsule } from './rig';
 
@@ -256,12 +255,11 @@ export class ActorImpl implements Actor {
     const cut = cutFor(fit, head.worldToLocal(at.clone()), path.clone().applyQuaternion(wquat(head, Q()).invert()));
     const open: THREE.Mesh[] = []; for (const m of this.meshes) { const made = cutOpen(m.material as THREE.Material, cut); if (made) { m.material = made.material; this.cutMaterials.push(made.material); this.wound.push(made.show); open.push(m); } else if (/glasses/.test((m.material as THREE.Material).name)) m.visible = false; }
     // The missing part throws no shadow; the skull inside does
-    this.wound.push((since) => { for (const m of open) m.castShadow = since < 0; }); head.add(skull(fit, cut, cut.look.radius ? this.host.wound.inside : this.host.wound.flesh)); this.showWound(0);
+    this.wound.push((since) => { for (const m of open) m.castShadow = since < 0; }); head.add(skull(fit, cut, this.host.wound.inside)); this.showWound(0);
     const out = wpos(head, V()).addScaledVector(V().setFromMatrixColumn(head.matrixWorld, 0).normalize(), 0.11 * this.scale).addScaledVector(path, 0.05);
     const throwOff = (o: THREE.Object3D, speed: number, spread: number, scrap: boolean) => this.falling.push({ object: o, v: V().randomDirection().multiplyScalar(spread).add(path).normalize().multiplyScalar(speed).addScaledVector(UP, Math.random() * 1.8).add(moving), spin: V().randomDirection().multiplyScalar(scrap ? 18 : 5), flat: null, t: 0, scrap });
     for (const o of this.worn) { this.object.attach(o); throwOff(o, 1.6 + Math.random() * 1.6, 0.35, false); } this.worn = [];
-    const { pieces, piece } = headLook();
-    for (const o of fragments(this.host.wound, pieces, piece)) { o.position.copy(this.object.worldToLocal(out.clone().addScaledVector(V().randomDirection(), 0.05))); o.quaternion.random(); this.object.add(o); throwOff(o, 1.2 + 5.5 * Math.random() ** 1.6, 0.85, true); }
+    for (const o of fragments(this.host.wound)) { o.position.copy(this.object.worldToLocal(out.clone().addScaledVector(V().randomDirection(), 0.05))); o.quaternion.random(); this.object.add(o); throwOff(o, 1.2 + 5.5 * Math.random() ** 1.6, 0.85, true); }
     // Drops reach the ground a moment later
     const feet = this.position.clone(); const spray = groundStain(this.host.wound, 'spray', feet.clone().addScaledVector(V().copy(path).setY(0).normalize(), 0.12), path, 2.3, 1.7, this.host.ground); this.addStain(spray, feet.addScaledVector(V().copy(path).setY(0).normalize(), 0.12), 0.38);
   }

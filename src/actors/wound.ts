@@ -6,15 +6,15 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { HeadFit } from './assets';
-import { headLook, type HeadLook } from './headLooks';
+import { HEAD_WOUND as WOUND } from './headWound';
 
 type Vec = THREE.Vector3;
 const V = (x = 0, y = 0, z = 0): Vec => new THREE.Vector3(x, y, z);
 const { smoothstep } = THREE.MathUtils;
 export const any = (from: number, to: number): number => from + Math.random() * (to - from);
 
-/** The opening: everything inside a sphere around `at`, whose surface tears and waves make uneven. A very large sphere gives a straight cut. Same numbers in the shader and for the skull. */
-export interface Cut { at: Vec; /** Out of the opening */ normal: Vec; seed: number; /** Path of the bullet */ entry: Vec; path: Vec; radius: number; middle: Vec; look: HeadLook }
+/** The opening: everything inside a sphere around `at`, whose surface tears and waves make uneven. Same numbers in the shader and for the skull. */
+export interface Cut { at: Vec; /** Out of the opening */ normal: Vec; seed: number; /** Path of the bullet */ entry: Vec; path: Vec; radius: number; middle: Vec }
 const WAVES: [number, number, number, number][] = [[47, 61, 53, 0.0085], [-83, 71, 97, 0.006], [151, -173, 139, 0.0035]];
 const LOWEST = 0.02; // the jaw and the neck always stay
 /** Two directions across the opening, to measure angles around it */
@@ -22,10 +22,9 @@ function across(n: Vec): [Vec, Vec] { const a = V(-n.y, n.x + 1e-4, 0.3).cross(n
 
 /** How far a point lies inside the opening, negative outside */
 function beyond(p: Vec, c: Cut): number {
-  const q = p.clone().sub(c.at), { look } = c;
-  let d = c.radius - q.length();
-  if (look.tear) { const [a, b] = across(c.normal), t = Math.atan2(q.dot(b), q.dot(a)); d += look.tear * Math.max(0, Math.sin(t * look.tears + c.seed + 1.3 * Math.sin(t + c.seed * 2))) ** 4; }
-  WAVES.forEach(([x, y, z, size], i) => (d += look.rough * size * Math.sin(p.x * x + p.y * y + p.z * z + c.seed * (i + 1))));
+  const q = p.clone().sub(c.at), [a, b] = across(c.normal), t = Math.atan2(q.dot(b), q.dot(a));
+  let d = c.radius - q.length() + WOUND.tear * Math.max(0, Math.sin(t * WOUND.tears + c.seed + 1.3 * Math.sin(t + c.seed * 2))) ** 4;
+  WAVES.forEach(([x, y, z, size], i) => (d += WOUND.rough * size * Math.sin(p.x * x + p.y * y + p.z * z + c.seed * (i + 1))));
   return d;
 }
 
@@ -40,44 +39,35 @@ export function noise(x: number, y: number, z: number): number {
 const middle = (fit: HeadFit): Vec => V(0.108, (fit.front + fit.back) / 2, 0);
 
 /** `entry` and `path` in the space of the head bone */
-export function cutFor(fit: HeadFit, entry: Vec, path: Vec, look: HeadLook = headLook()): Cut {
+export function cutFor(fit: HeadFit, entry: Vec, path: Vec): Cut {
   const c = middle(fit), seed = any(0, 6);
-  if (!look.radius) {
-    // The skull gives way where the bullet leaves, and upwards, where it is thinnest
-    const normal = path.clone().multiplyScalar(0.75).add(V(0.9, 0, 0)).normalize();
-    return { at: c.clone().addScaledVector(normal, FAR + any(-0.022, -0.008)), normal, seed, entry, path, radius: FAR, middle: c, look };
-  }
   // Where the bullet leaves the skull, moved towards the crown
   const r = V(fit.top - c.x, (fit.front - fit.back) / 2, fit.halfWidth), o = entry.clone().sub(c).divide(r), d = path.clone().divide(r), a = d.lengthSq(), b = o.dot(d);
   const out = o.addScaledVector(d, (-b + Math.sqrt(Math.max(0, b * b - a * (o.lengthSq() - 1)))) / a).normalize();
-  out.lerp(V(1, any(-0.15, 0.15), any(-0.2, 0.2)), look.towardsCrown).normalize();
+  out.lerp(V(1, any(-0.15, 0.15), any(-0.2, 0.2)), WOUND.towardsCrown).normalize();
   const at = out.clone().multiply(r).add(c), normal = out.divide(r).normalize();
-  return { at: at.addScaledVector(normal, look.outside), normal, seed, entry, path, radius: look.radius * any(0.93, 1.07), middle: c, look };
+  return { at: at.addScaledVector(normal, WOUND.outside), normal, seed, entry, path, radius: WOUND.radius * any(0.93, 1.07), middle: c };
 }
-const FAR = 10;
 
 /* ---------------------------------------------------------------- shader */
-const glsl = (n: number): string => n.toFixed(4);
+const glsl = (n: number): string => n.toFixed(6);
 const HEADER = /* glsl */ `
 uniform vec4 uCutAt; uniform vec4 uCutNormal; uniform vec3 uEntry; uniform vec3 uPath; uniform vec3 uMiddle;
-uniform vec4 uOpening; // radius, length of the tears, their number, unevenness
-uniform vec4 uTorn; // flap, curl, sink, swell
-uniform float uCrack;
+uniform float uRadius;
 float around( vec3 q, vec3 n ) { vec3 a = normalize( cross( vec3( - n.y, n.x + 1e-4, 0.3 ), n ) ); return atan( dot( q, cross( n, a ) ), dot( q, a ) ); }
 float cutField( vec3 p ) {
   vec3 q = p - uCutAt.xyz;
-  float d = uOpening.x - length( q );
-  if ( uOpening.y > 0.0 ) { float t = around( q, uCutNormal.xyz ); float s = max( 0.0, sin( t * uOpening.z + uCutNormal.w + 1.3 * sin( t + uCutNormal.w * 2.0 ) ) ); d += uOpening.y * s * s * s * s; }
-${WAVES.map(([x, y, z, size], i) => `  d += uOpening.w * ${glsl(size)} * sin( dot( p, vec3( ${glsl(x)}, ${glsl(y)}, ${glsl(z)} ) ) + uCutNormal.w * ${glsl(i + 1)} );`).join('\n')}
+  float t = around( q, uCutNormal.xyz ), s = max( 0.0, sin( t * ${glsl(WOUND.tears)} + uCutNormal.w + 1.3 * sin( t + uCutNormal.w * 2.0 ) ) );
+  float d = uRadius - length( q ) + ${glsl(WOUND.tear)} * s * s * s * s;
+${WAVES.map(([x, y, z, size], i) => `  d += ${glsl(WOUND.rough * size)} * sin( dot( p, vec3( ${glsl(x)}, ${glsl(y)}, ${glsl(z)} ) ) + uCutNormal.w * ${glsl(i + 1)} );`).join('\n')}
   return d;
 }
 // Length of the scalp that still hangs on the edge here: a few torn flaps with gaps between them
 float flapAt( vec3 p ) {
-  if ( uTorn.x <= 0.0 ) return 0.0;
   float t = around( p - uCutAt.xyz, uCutNormal.xyz );
-  float petal = 0.5 + 0.5 * sin( t * ( uOpening.z + 1.0 ) + uCutNormal.w * 3.0 + 0.9 * sin( t * 2.0 + uCutNormal.w ) );
+  float petal = 0.5 + 0.5 * sin( t * ${glsl(WOUND.tears + 1)} + uCutNormal.w * 3.0 + 0.9 * sin( t * 2.0 + uCutNormal.w ) );
   float ragged = 0.7 + 0.22 * sin( dot( p, vec3( 260.0, 310.0, -280.0 ) ) ) + 0.14 * sin( dot( p, vec3( -520.0, 410.0, 610.0 ) ) );
-  return uTorn.x * smoothstep( 0.1, 0.8, petal ) * ragged * ( 1.0 - 0.8 * smoothstep( -0.01, 0.05, p.y - uMiddle.y ) );
+  return ${glsl(WOUND.flap)} * smoothstep( 0.1, 0.8, petal ) * ragged * ( 1.0 - 0.8 * smoothstep( -0.01, 0.05, p.y - uMiddle.y ) );
 }`;
 const SHAPE = /* glsl */ `
 vHead = ( uHead * vec4( position, 1.0 ) ).xyz;
@@ -88,25 +78,25 @@ if ( uCutAt.w > 0.5 ) {
   float behind = 1.0 - 0.72 * smoothstep( 0.0, 0.06, vHead.y - uMiddle.y ); // the face is held by its own bones
   // The torn edge stands open
   h += out3 * 0.009 * smoothstep( -0.03, 0.0, d ) * ( 0.5 + 0.5 * sin( dot( vHead, vec3( 190.0, 140.0, -170.0 ) ) ) );
-  if ( d > 0.0 && uTorn.x > 0.0 ) {
+  if ( d > 0.0 ) {
     // Scalp beyond the edge folds back over it
     vec3 inward = normalize( uCutAt.xyz - vHead ); inward = normalize( inward - out3 * dot( inward, out3 ) + 1e-5 );
-    float s = min( d, uTorn.x * 1.6 ), a = uTorn.y * smoothstep( 0.0, 0.8, s / uTorn.x ) * ( 0.75 + 0.35 * sin( dot( vHead, vec3( 31.0, 43.0, 37.0 ) ) + uCutNormal.w ) ) * ( 1.0 - exp( - since * 55.0 ) );
+    float s = min( d, ${glsl(WOUND.flap)} * 1.6 ), a = ${glsl(WOUND.curl)} * smoothstep( 0.0, 0.8, s / ${glsl(WOUND.flap)} ) * ( 0.75 + 0.35 * sin( dot( vHead, vec3( 31.0, 43.0, 37.0 ) ) + uCutNormal.w ) ) * ( 1.0 - exp( - since * 55.0 ) );
     h += s * ( inward * ( cos( a ) - 1.0 ) + out3 * sin( a ) );
   }
   // Broken plates sink in unevenly once the pressure is gone
   float dent = 0.35 + 0.4 * sin( dot( vHead, vec3( 38.0, 29.0, 47.0 ) ) + uCutNormal.w * 2.0 ) + 0.3 * sin( dot( vHead, vec3( -71.0, 64.0, 58.0 ) ) + uCutNormal.w );
-  h -= out3 * uTorn.z * vault * behind * dent * ( 1.0 - exp( - since * 28.0 ) );
+  h -= out3 * ${glsl(WOUND.sink)} * vault * behind * dent * ( 1.0 - exp( - since * 28.0 ) );
   float beat = since / 0.011;
-  h += out3 * uTorn.w * vault * behind * beat * exp( 1.0 - beat );
+  h += out3 * ${glsl(WOUND.swell)} * vault * behind * beat * exp( 1.0 - beat );
   transformed += inverse( mat3( uHead ) ) * ( h - vHead );
 }`;
 
 /** The fourth number of `uCutAt` is 0 while closed, and 1 plus the seconds since the hit once open */
-interface Uniforms { uHead: { value: THREE.Matrix4 }; uCutAt: { value: THREE.Vector4 }; uCutNormal: { value: THREE.Vector4 }; uEntry: { value: Vec }; uPath: { value: Vec }; uMiddle: { value: Vec }; uOpening: { value: THREE.Vector4 }; uTorn: { value: THREE.Vector4 }; uCrack: { value: number } }
+interface Uniforms { uHead: { value: THREE.Matrix4 }; uCutAt: { value: THREE.Vector4 }; uCutNormal: { value: THREE.Vector4 }; uEntry: { value: Vec }; uPath: { value: Vec }; uMiddle: { value: Vec }; uRadius: { value: number } }
 const closed = (toHead: THREE.Matrix4): Uniforms => ({
   uHead: { value: toHead }, uCutAt: { value: new THREE.Vector4(0, 0, 0, 0) }, uCutNormal: { value: new THREE.Vector4(1, 0, 0, 0) }, uEntry: { value: V() }, uPath: { value: V(0, 1, 0) },
-  uMiddle: { value: V(0.1, 0, 0) }, uOpening: { value: new THREE.Vector4() }, uTorn: { value: new THREE.Vector4() }, uCrack: { value: 0 },
+  uMiddle: { value: V(0.1, 0, 0) }, uRadius: { value: 0 },
 });
 const known = new WeakMap<THREE.Material, Uniforms>();
 
@@ -141,10 +131,10 @@ export function cuttable<T extends THREE.Material>(material: T, toHead: THREE.Ma
           vec3 off = vHead - uEntry; float along = dot( off, uPath ), aside = length( off - uPath * along );
           if ( along < 0.05 ) bloody = max( bloody, smoothstep( 0.019, 0.006, aside + 0.006 * runs ) );
           float split = 0.0;
-          if ( uCrack > 0.0 && along < 0.06 ) {
+          if ( along < 0.06 ) {
             // The skin splits over the cracks in the bone
             float t = around( off, uPath ) * 2.5 + uCutNormal.w + 0.5 * ( noise3( vHead * 90.0 ) - 0.5 ) + aside * 9.0;
-            float reach = uCrack * ( 0.1 + 0.9 * spread ) * ( 0.5 + 0.8 * hash3( vec3( floor( t / 3.14159 + 0.5 ), uCutNormal.w, 1.0 ) ) );
+            float reach = ${glsl(WOUND.crack)} * ( 0.1 + 0.9 * spread ) * ( 0.5 + 0.8 * hash3( vec3( floor( t / 3.14159 + 0.5 ), uCutNormal.w, 1.0 ) ) );
             float wide = 0.0022 * ( 1.0 - aside / reach ), gap = aside * abs( sin( t ) ) / 2.5;
             split = smoothstep( wide, wide * 0.35, gap ) * step( aside, reach );
             bloody = max( bloody, max( split, 0.8 * smoothstep( wide + 0.004, wide, gap ) * step( aside, reach ) ) );
@@ -156,9 +146,9 @@ export function cuttable<T extends THREE.Material>(material: T, toHead: THREE.Ma
           if ( ! gl_FrontFacing ) { bloody = 1.0; blood = mix( vec3( 0.09, 0.006, 0.005 ), vec3( 0.24, 0.05, 0.035 ), smoothstep( 0.35, 0.9, noise3( vHead * 160.0 ) ) ); }
           diffuseColor.rgb = mix( diffuseColor.rgb, blood, bloody * 0.94 );
         }`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix( roughnessFactor, uTorn.x > 0.0 ? 0.38 : 0.24, bloody );')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix( roughnessFactor, 0.38, bloody );')
       // Blood and tissue must not mirror the blue of the sky
-      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nif ( uTorn.x > 0.0 ) { vec3 tint = mix( vec3( 1.0 ), vec3( 0.7, 0.16, 0.13 ), bloody ); material.specularColor *= tint; material.specularColorBlended *= tint; material.specularF90 *= 1.0 - 0.75 * bloody; }');
+      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n{ vec3 tint = mix( vec3( 1.0 ), vec3( 0.7, 0.16, 0.13 ), bloody ); material.specularColor *= tint; material.specularColorBlended *= tint; material.specularF90 *= 1.0 - 0.75 * bloody; }');
   };
   material.customProgramCacheKey = () => 'actor-head';
   return material;
@@ -176,17 +166,14 @@ export function cutOpen(source: THREE.Material, cut: Cut): { material: THREE.Mat
   u.uEntry.value.copy(cut.entry);
   u.uPath.value.copy(cut.path);
   u.uMiddle.value.copy(cut.middle);
-  const { look } = cut;
-  u.uOpening.value.set(cut.radius, look.tear, look.tears, look.rough);
-  u.uTorn.value.set(look.flap, look.curl, look.sink, look.swell);
-  u.uCrack.value = look.crack;
+  u.uRadius.value = cut.radius;
   const show = (since: number) => void u.uCutAt.value.set(...cut.at.toArray(), since < 0 ? 0 : 1 + since);
   show(0);
   return { material, show };
 }
 
 /* ---------------------------------------------------------------- solid parts */
-export const BONE = new THREE.Color('#a8957a'), RAW = new THREE.Color('#4a0a08'), DARK = new THREE.Color('#170202'), SOFT = new THREE.Color('#6b2f2b');
+export const BONE = new THREE.Color('#a8957a'), RAW = new THREE.Color('#4a0a08');
 /** Inside an opening little light arrives: brighter, or it turns into a black hole */
 const DEEP = new THREE.Color('#3a0706'), FRESH = new THREE.Color('#841712'), MATTER = new THREE.Color('#b0625a');
 const wet = (): THREE.MeshPhysicalMaterial => new THREE.MeshPhysicalMaterial({ name: 'wound', vertexColors: true, roughness: 0.42, clearcoat: 0.55, clearcoatRoughness: 0.22, side: THREE.DoubleSide });
@@ -219,7 +206,7 @@ export function splinter(at: Vec, up: Vec, out: Vec, size: number): THREE.Buffer
 
 /** What the opening shows: the broken vault of the skull with its torn contents */
 export function skull(fit: HeadFit, cut: Cut, material: THREE.Material): THREE.Mesh {
-  const { look } = cut, inset = look.radius ? 0.012 + 0.5 * look.sink : 0.02;
+  const inset = 0.012 + 0.5 * WOUND.sink;
   const c = middle(fit), r = V(fit.top - c.x - inset, (fit.front - fit.back) / 2 - inset - 0.003, fit.halfWidth - inset + 0.002);
   const g = new THREE.SphereGeometry(1, 56, 40);
   g.deleteAttribute('uv');
@@ -231,7 +218,7 @@ export function skull(fit: HeadFit, cut: Cut, material: THREE.Material): THREE.M
     if (inside > 0) {
       // Hollow behind the edge, torn and uneven further in
       const lumps = noise(v.x * 75 + cut.seed, v.y * 75, v.z * 75) - 0.5 + 0.5 * (noise(v.x * 170, v.y * 170 + cut.seed, v.z * 170) - 0.5);
-      v.addScaledVector(cut.normal, -(inside + 0.004 + look.hollow * smoothstep(inside, 0.002, 0.04) + 0.03 * lumps * smoothstep(inside, 0, 0.014)));
+      v.addScaledVector(cut.normal, -(inside + 0.004 + WOUND.hollow * smoothstep(inside, 0.002, 0.04) + 0.03 * lumps * smoothstep(inside, 0, 0.014)));
     }
     p.setXYZ(i, v.x, v.y, v.z);
   }
@@ -240,20 +227,19 @@ export function skull(fit: HeadFit, cut: Cut, material: THREE.Material): THREE.M
   for (let i = 0; i < index.length; i += 3) if (Math.max(depth[index[i]], depth[index[i + 1]], depth[index[i + 2]]) > -0.012) kept.push(index[i], index[i + 1], index[i + 2]);
   g.setIndex(kept);
   g.computeVertexNormals();
-  const [dark, raw, soft] = look.radius ? [DEEP, FRESH, MATTER] : [DARK, RAW, SOFT];
   paint(g, (q, i, k) => {
     const patch = noise(q.x * 130 + cut.seed, q.y * 130, q.z * 130);
-    k.copy(dark).lerp(raw, patch).lerp(soft, 0.8 * smoothstep(depth[i], 0.012, 0.05) * smoothstep(patch, 0.5, 0.85));
+    k.copy(DEEP).lerp(FRESH, patch).lerp(MATTER, 0.8 * smoothstep(depth[i], 0.012, 0.05) * smoothstep(patch, 0.5, 0.85));
     k.lerp(BONE, 0.75 * smoothstep(depth[i], -0.007, -0.001) * (1 - smoothstep(depth[i], 0.001, 0.005)) * (0.4 + 0.6 * patch));
   });
   const parts = [g.toNonIndexed()];
   const edge: Vec[] = [];
-  for (let n = 0; n < 1200 && edge.length < look.splinters; n++) {
+  for (let n = 0; n < 1200 && edge.length < WOUND.splinters; n++) {
     const d = V().randomDirection(), q = d.clone().multiply(r).add(c);
-    if (q.x < LOWEST + 0.02 || Math.abs(beyond(q, cut)) > 0.004 || edge.some((e) => e.distanceTo(q) < (look.radius ? 0.009 : 0.02))) continue;
+    if (q.x < LOWEST + 0.02 || Math.abs(beyond(q, cut)) > 0.004 || edge.some((e) => e.distanceTo(q) < 0.009)) continue;
     edge.push(q);
     const out = d.divide(r).normalize();
-    parts.push(splinter(q, cut.normal.clone().addScaledVector(out, any(0.1, 0.9)).normalize(), out, any(0.01, 0.024) * look.splinter));
+    parts.push(splinter(q, cut.normal.clone().addScaledVector(out, any(0.1, 0.9)).normalize(), out, any(0.01, 0.024) * WOUND.splinter));
   }
   const mesh = new THREE.Mesh(mergeGeometries(parts), material);
   mesh.castShadow = mesh.receiveShadow = true;
@@ -274,7 +260,8 @@ function pieces(): THREE.BufferGeometry[] {
   });
 }
 
-export function fragments(kit: WoundKit, count = 30, size = 1): THREE.Mesh[] {
+export function fragments(kit: WoundKit): THREE.Mesh[] {
+  const { pieces: count, piece: size } = WOUND;
   return Array.from({ length: count }, (_, i) => {
     const m = new THREE.Mesh(kit.pieces[i < count * 0.4 ? i % 5 : 5 + (i % 7)], kit.inside);
     m.scale.setScalar(any(0.5, 1.4) * size);

@@ -44,11 +44,11 @@ Head shots (`actors/wound.ts`): the head materials are cut open in the shader al
 fragments, hats and glasses fly off. Spray, wall and ground stains and the pool belong to the actor, so the recording shows them too; only the
 opening itself is switched with `showWound()` when the replay starts. All its materials are drawn once while loading, so nothing compiles at the hit.
 The opening is a sphere with a torn, uneven edge around the point where the bullet leaves. Scalp flaps fold back from it, and the skull around it
-swells and sinks. `actors/headLooks.ts` holds the variants; keys 1 to 5 on the training range switch between them.
+swells and sinks. Its measures are in `actors/headWound.ts`.
 
 ## Controls
 Mouse aim · RMB scope · LMB fire · Wheel zoom · Shift hold breath · C crouch · Z prone (X = prone too) · WASD move inside the hide ·
-Q/E lean · R reload/cycle · B binocular rangefinder · F range the point under the crosshair · ↑↓ elevation turret · ←→ windage turret · Backspace zero turrets · Tab briefing · H target card · T put everyone back, 1–5 head wound (training) · Esc pause
+Q/E lean · R reload/cycle · B binocular rangefinder · F range the point under the crosshair · ↑↓ elevation turret · ←→ windage turret · Backspace zero turrets · Tab briefing · H target card · T put everyone back (training) · Esc pause
 
 ## Missions
 | # | Codename | Setting | Range | Twist |
