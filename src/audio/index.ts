@@ -75,7 +75,7 @@ const DEF: Record<OneShot, Def> = {
   'gore-drop': { gain: 0.52, vary: 0.065, ref: 95, roll: 0.43, send: 0.12, prio: 7 },
   'glass-break': { gain: 0.9, vary: 0.04, ref: 45, roll: 0.75, send: 0.25, prio: 7 },
   'bullet-crack': { gain: 0.6, vary: 0.05, ref: 6, send: 0.3, prio: 8 },
-  'bullet-fly': { gain: 0.38, bus: 'ui', prio: 9, max: 1 },
+  'bullet-fly': { gain: 0.38, bus: 'self', prio: 9, max: 1 },
   'body-fall': { gain: 0.8, vary: 0.05, ref: 30, roll: 0.8, send: 0.15, prio: 7 },
   thunder: { gain: 0.7, vary: 0.06, ref: 900, roll: 0.6, prio: 9, max: 3 },
   'ship-horn': { gain: 0.62, ref: 220, roll: 0.6, prio: 9, max: 2 },
@@ -212,6 +212,7 @@ export function createAudioSystem(testContext?: OfflineAudioContext): GameAudio 
   let focusAmount = 0, scale = 1, open = 1;
   let clock = 0;
   const voices = new Set<Voice>(), loops = new Set<LoopState>(), lastVariant = new Map<string, number>();
+  const pending = new Set<Emit>();
   const beds = new Map<BedName, BedState>();
   const accentAt = new Map<string, number>();
   const ear = new THREE.Vector3(), forward = new THREE.Vector3(0, 0, -1), up = new THREE.Vector3(0, 1, 0), tmp = new THREE.Vector3();
@@ -316,8 +317,9 @@ export function createAudioSystem(testContext?: OfflineAudioContext): GameAudio 
     voices.delete(v);
     const now = g!.ctx.currentTime;
     v.out.gain.cancelScheduledValues(now);
-    v.out.gain.setTargetAtTime(0, now, seconds / 4);
-    v.src.stop(now + seconds + 0.02);
+    if (v.started >= now) return v.src.stop(now);
+    v.out.gain.setTargetAtTime(0, now, seconds / 5);
+    v.src.stop(now + seconds);
   }
 
   function makeRoom(name: string, prio: number, max: number): boolean {
@@ -340,8 +342,12 @@ export function createAudioSystem(testContext?: OfflineAudioContext): GameAudio 
   function emit(e: Emit): void {
     if (!g || !bank.has(e.id)) return;
     const variant = pick(e.id), clip = bank.get(e.id, variant), asked = performance.now();
-    if (clip) start(e, clip, 0);
-    else void bank.load(e.id, variant).then((c) => { const late = (performance.now() - asked) / 1000; if (c && running() && late < 0.25 + (e.delay ?? 0)) start(e, c, late); });
+    if (clip) return start(e, clip, 0);
+    pending.add(e);
+    void bank.load(e.id, variant).then((c) => {
+      const late = (performance.now() - asked) / 1000;
+      if (pending.delete(e) && c && running() && late < 0.25 + (e.delay ?? 0)) start(e, c, late);
+    });
   }
 
   function start(e: Emit, clip: Clip, late: number): void {
@@ -357,7 +363,7 @@ export function createAudioSystem(testContext?: OfflineAudioContext): GameAudio 
     const src = ctx.createBufferSource(), out = ctx.createGain(), nodes: AudioNode[] = [src, out];
     src.buffer = clip.buffer;
     const scaled = e.bus !== 'ui' && e.bus !== 'radio', rate = e.rate ?? 1;
-    src.playbackRate.value = rate * (scaled ? pitch() : 1);
+    src.playbackRate.value = rate * (scaled ? open * pitch() : 1);
     const t = ctx.currentTime + Math.max(0, delay - late);
     let tail: AudioNode = src;
     const cut = Math.min(e.lowpass ?? 20000, e.position ? 700 + 19000 * Math.exp(-distance / 420) : 20000);
@@ -383,7 +389,7 @@ export function createAudioSystem(testContext?: OfflineAudioContext): GameAudio 
       end.connect(send).connect(reverb(e.space ?? space));
       nodes.push(send);
     }
-    const v: Voice = { name: e.name, prio, started: clock, rate, src, out, nodes, scaled, ended: false };
+    const v: Voice = { name: e.name, prio, started: t, rate, src, out, nodes, scaled, ended: false };
     voices.add(v);
     src.onended = () => { v.ended = true; voices.delete(v); for (const n of nodes) n.disconnect(); };
     if (clip.loopEnd && e.seconds) {
@@ -559,6 +565,11 @@ export function createAudioSystem(testContext?: OfflineAudioContext): GameAudio 
     },
     setVolumes(v) { volumes = { ...v }; applyVolumes(0.03); },
     play,
+    stop(...names) {
+      const selected = new Set<string>(names);
+      for (const e of pending) if (selected.has(e.name)) pending.delete(e);
+      for (const v of voices) if (selected.has(v.name)) release(v, 0.008);
+    },
     ambience(config, fadeSeconds = 2.5) {
       for (const k of Object.keys(BEDS) as BedName[]) {
         const target = clamp(config[k] ?? 0, 0, 1), have = beds.get(k);
@@ -602,7 +613,7 @@ export function createAudioSystem(testContext?: OfflineAudioContext): GameAudio 
       scale = v;
       applyFocus(0.06);
       if (!g) return;
-      for (const x of voices) if (x.scaled) glideTo(x.src.playbackRate, x.rate * pitch(), 0.05);
+      for (const x of voices) if (x.scaled) glideTo(x.src.playbackRate, open * x.rate * pitch(), 0.05);
       for (const b of beds.values()) if (b.node) glideTo(b.node.src.playbackRate, pitch(), 0.08);
     },
     setListener(camera) {
@@ -640,6 +651,7 @@ export function createAudioSystem(testContext?: OfflineAudioContext): GameAudio 
       }
     },
     stopAll(fadeSeconds = 0.6) {
+      pending.clear();
       for (const l of [...loops]) stopLoop(l, fadeSeconds);
       if (g) for (const v of [...voices]) if (v.scaled) release(v, fadeSeconds);
       for (const b of beds.values()) { b.target = 0; b.fade = fadeSeconds / Math.max(b.current, 0.001); }

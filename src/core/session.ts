@@ -817,18 +817,22 @@ export class Session implements PlayerWorld {
     }
     this.updateCamera(realDt);
     d.effects.tracer.update(dt, this.windVector, d.camera, d.renderer.domElement.height);
-    const watched = this.kill && this.watched(realDt, this.kill);
+    const left = this.kill ? this.watchFall(realDt, this.kill) : 0;
     if (!this.ending || this.flights.length > 0) return;
     if (this.kill && this.tape) {
-      if (watched) this.startReplay(this.kill, this.tape);
+      // Fade before the cut, then catch any last impact at the cut itself.
+      if (left < 0 || (left < 0.08 && left + realDt >= 0.08)) {
+        d.audio.stop('impact', 'glass-break', 'flesh-hit', 'limb-torn', 'gore-drop', 'body-fall');
+      }
+      if (left < 0) this.startReplay(this.kill, this.tape);
     } else if ((this.ending.in -= realDt) <= 0) this.finish();
   }
 
-  /** Has the player seen the whole fall? */
-  private watched(realDt: number, kill: Kill): boolean {
+  /** Seconds left to watch if the body stays still. */
+  private watchFall(realDt: number, kill: Kill): number {
     kill.watched += realDt;
     kill.still = kill.target.settled ? kill.still + realDt : 0;
-    return kill.watched > WATCH.most || (kill.watched > WATCH.least && kill.still > WATCH.still);
+    return Math.min(WATCH.most - kill.watched, Math.max(WATCH.least - kill.watched, WATCH.still - kill.still));
   }
 
   private startReplay(kill: Kill, tape: Tape): void {
@@ -842,6 +846,8 @@ export class Session implements PlayerWorld {
     this.broken = this.broken.filter((b) => b.object.userData.onMend && b.at >= firedAt);
     for (const b of this.broken) (b.object.userData.onMend as ((p: THREE.Vector3) => void) | undefined)?.(b.point);
     this.replay(0, this.killCam, false); // the first picture already comes from the new camera
+    // Short flights run more slowly on the tape. Keep the rush of air audible through the approach.
+    this.d.audio.play('bullet-fly', { volume: 0.35, rate: Math.min(2, 1 / Math.sqrt(shot.hit!.time)) });
   }
 
   /** The recorded shot from close up. The world around it runs on, slowed down. */
@@ -849,7 +855,10 @@ export class Session implements PlayerWorld {
     const { d, player } = this;
     const kill = this.kill!;
     const firedAt = kill.at - cam.shot.hit!.time;
-    if (controllable && cam.skippable && d.input.hit('Mouse0', 'Space', 'Enter')) return this.finish();
+    if (controllable && cam.skippable && d.input.hit('Mouse0', 'Space', 'Enter')) {
+      if (!cam.landed) d.audio.stop('bullet-fly');
+      return this.finish();
+    }
     this.timeScale = cam.timeScale();
     const dt = realDt * this.timeScale;
     this.time += dt;
@@ -866,7 +875,10 @@ export class Session implements PlayerWorld {
       const sinceHit = cam.time - cam.shot.hit!.time;
       kill.target.showWound(sinceHit);
       if (kill.blood && kill.hit.zone !== 'head') d.effects.blood.replay(sinceHit, cam.struck);
-      if (cam.struck) this.strike(kill.hit, cam.velocity, kill.torn, kill.blood);
+      if (cam.struck) {
+        d.audio.stop('bullet-fly');
+        this.strike(kill.hit, cam.velocity, kill.torn, kill.blood);
+      }
       if (kill.fell !== null && passed(kill.fell - firedAt)) {
         d.audio.play('body-fall', { position: kill.target.zonePosition('chest', new THREE.Vector3()), volume: 0.5 });
       }
