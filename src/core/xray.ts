@@ -94,7 +94,7 @@ const STUDIO = /* glsl */ `
 
 /** How far each tissue is pushed aside (metres), how far out it bruises, roughness and wetness */
 const TISSUE: Record<Kind, [give: number, bruise: number, rough: number, gloss: number]> = {
-  bone: [0, 0.02, 0.5, 0.3], cartilage: [0.006, 0.02, 0.4, 0.4], brain: [0.042, 0.05, 0.42, 0.5], organ: [0.052, 0.03, 0.4, 0.55], heart: [0.056, 0.03, 0.36, 0.7],
+  bone: [0, 0.02, 0.5, 0.3], cartilage: [0.006, 0.02, 0.4, 0.4], brain: [0.046, 0.07, 0.42, 0.5], organ: [0.052, 0.03, 0.4, 0.55], heart: [0.056, 0.03, 0.36, 0.7],
   lung: [0.036, 0.065, 0.55, 0.22], liver: [0.058, 0.045, 0.33, 0.7], bowel: [0.05, 0.048, 0.36, 0.6], artery: [0.03, 0.015, 0.36, 0.6], vein: [0.03, 0.015, 0.38, 0.5], airway: [0.02, 0.015, 0.5, 0.35], nerve: [0.014, 0.01, 0.5, 0.3],
 };
 
@@ -121,6 +121,9 @@ const ORGAN_VERTEX = /* glsl */ `
     float g = clamp( r / wide, 0.25, 1.0 ), nr = dot( n, aside / r );
     n = normalize( ( n - aside / r * nr ) * g + aside / r * nr / g );
   }
+  // A body is packed full, so nothing falls in it: what is torn off is thrown out, pushed back by what surrounds it, and stays
+  // where it then lies. 'rest': how much of the way is left.
+  float thrown( float age, float rest ) { return ( 1.0 - exp( - age / 0.07 ) ) * ( rest + ( 1.0 - rest ) * exp( - age * age / 0.14 ) + 0.1 * sin( age * 14.0 ) * exp( - age * 2.6 ) ); }
   void main() {
     vSeat = position; vInfo = aInfo; vColor = color; vPiece = vec3( 0.0 );
     int kind = int( aInfo.x * 255.0 + 0.5 ); float give = uGive[ kind ] * ( aInfo.y > 0.5 ? 1.0 : 0.7 );
@@ -133,10 +136,11 @@ const ORGAN_VERTEX = /* glsl */ `
       float age = max( since( dot( at.xyz, uDir ) ), 0.0 ), sharp = length( spin.xyz );
       vPiece = vec3( aShard.y, aShard.z, max( way.w, aShard.w ) );
       if ( way.w > 0.5 ) {
-        float run = ( 1.0 - exp( - 4.2 * age ) ) / 4.2; mat3 m = turn( spin.xyz / max( sharp, 1e-5 ), sharp * run );
+        float run = thrown( age, kind < 2 ? 0.8 : kind == 2 ? 0.58 : 0.42 ); // the brain hardly springs back
+        mat3 m = turn( spin.xyz / max( sharp, 1e-5 ), sharp * run );
         vec3 from = at.xyz, none = n, rest = m * ( p - at.xyz ) * ( 1.0 - spin.w * smoothstep( 0.0, 0.1, age ) );
         shove( from, none, give * 0.8 );
-        p = mix( p, from + rest + way.xyz * run - vec3( 0.0, kind == 2 ? 0.012 : 0.05, 0.0 ) * age * age / ( 1.0 + 0.5 * age * age ), step( 1e-5, age ) ); n = m * n;
+        p = mix( p, from + rest + way.xyz * run - vec3( 0.0, kind < 2 ? 0.001 : 0.004, 0.0 ) * ( 1.0 - exp( - age ) ), step( 1e-5, age ) ); n = m * n;
       } else {
         shove( p, n, give );
         p += way.xyz * aShard.w * ( 1.0 - exp( - age / 0.07 ) ) * ( 1.0 + 0.9 * exp( - age * age / 0.16 ) + 0.12 * sin( age * 13.0 ) * exp( - age * 2.4 ) );
@@ -203,15 +207,27 @@ const ORGAN_FRAGMENT = /* glsl */ `
       } else {
         float near = smoothstep( far, far * 0.25, r + far * 0.8 * ( grain - 0.45 ) );
         if ( kind == 5 ) albedo = mix( albedo, vec3( 0.16, 0.008, 0.014 ), ooze * near * 0.85 ); // bruised
-        blood = max( blood, ooze * near * ( kind == 2 ? 0.55 : 0.8 ) );
+        blood = max( blood, ooze * near * ( kind == 2 ? 0.7 : 0.8 ) );
       }
       // It runs down from the wound
       vec3 low = vec3( 0.0, - 1.0, 0.0 ) - uDir * dot( vec3( 0.0, - 1.0, 0.0 ), uDir ); float fell = dot( aside, normalize( low + 1e-5 ) ), strand = n3( vec3( vSeat.x * 110.0, vSeat.y * 9.0, vSeat.z * 110.0 ) );
       blood = max( blood, ( hard ? 0.7 : 0.9 ) * smoothstep( 0.4, 0.68, strand + 0.15 * ( fine - 0.5 ) ) * smoothstep( 0.0, 0.01, fell ) * smoothstep( 0.0, 0.012, 0.012 + 0.1 * age * strand * strand * 2.0 - fell ) * smoothstep( 0.05, 0.035, r - max( fell, 0.0 ) * 0.8 ) );
     }
+    #ifdef SHARDS
+      // It wells up in the wound and stands there
+      if ( age > 0.0 ) {
+        float full = uBruise[ kind ] * ( hard ? 1.2 : 0.8 ), level = mix( - full, - 0.12 * full, 1.0 - exp( - age / 0.8 ) ) + 0.006 * ( n3( vAt * 45.0 ) - 0.5 );
+        blood = max( blood, 0.96 * smoothstep( level + 0.003, level - 0.002, vAt.y - uDir.y * dot( vAt, uDir ) ) * smoothstep( full * 1.5, full, length( vAt - uDir * dot( vAt, uDir ) ) ) * ( cut || lining ? 1.0 : 0.75 ) );
+        if ( ! hard ) blood = max( blood, 0.85 * ( kind == 2 ? smoothstep( 0.05, 0.45, vPiece.z ) : smoothstep( 0.35, 0.9, vPiece.z ) ) * smoothstep( 0.62, 0.38, n3( vSeat * 75.0 + 9.0 ) ) * ( 1.0 - exp( - age / 0.3 ) ) );
+      }
+    #endif
     if ( inner ) { albedo = mix( vec3( 0.2, 0.012, 0.01 ), vec3( 0.36, 0.055, 0.04 ), smoothstep( 0.45, 0.75, grain ) ); open = 0.45; gloss = 1.0; rough = 0.25; if ( hard ) albedo = vec3( 0.34, 0.16, 0.1 ); }
     albedo = mix( albedo, mix( vec3( 0.15, 0.004, 0.004 ), vec3( 0.33, 0.018, 0.013 ), fine ), clamp( blood, 0.0, 1.0 ) * ( inner ? 0.3 : 1.0 ) );
     gloss = mix( gloss, 1.2, blood ); rough = mix( rough, 0.2, blood );
+    #ifdef SHARDS
+      // Torn tissue is pulp: a flat piece that turns must not flash like a shard of glass
+      if ( ! hard ) { float torn = smoothstep( 0.15, 0.8, vPiece.z ) * step( 1e-4, age ); gloss *= 1.0 - 0.68 * torn; rough = mix( rough, 0.5, torn * 0.8 ); }
+    #endif
     // Fine relief keeps large organs from looking like plastic
     float bump = ( hard ? 0.0005 : kind == 5 || kind == 6 ? 0.00025 : 0.0006 ) * ( n3( vSeat * 150.0 ) + 0.5 * n3( vSeat * 340.0 ) + blood * n3( vSeat * 90.0 ) );
     if ( cut || lining ) bump += ( kind == 0 ? 0.0006 : 0.0022 ) * n3( vSeat * 105.0 ) + ( kind == 5 || kind == 0 ? 0.0012 : 0.0007 ) * n3( vSeat * 260.0 );
@@ -271,15 +287,15 @@ const BITS_VERTEX = /* glsl */ `
   varying vec3 vN, vView, vTint; varying float vHard;
   ${COMMON}${TURN}
   void main() {
-    // x = place on the path, y = size, z = seed, w = 0 drop, 1 splinter, 2 bubble, 3 from a jet. aFrom = way off the path and delay
-    bool bone = aBorn.w == 1.0, bubble = aBorn.w == 2.0, jet = aBorn.w == 3.0;
-    float age = since( aBorn.x ) - aFrom.w, drag = bone ? 4.0 : jet ? 2.2 : bubble ? 3.0 : 5.5, gone = max( age, 0.0 ), run = ( 1.0 - exp( - drag * gone ) ) / drag;
-    vec3 speed = aMove * exp( - drag * gone ), at = uDir * aBorn.x + aFrom.xyz + aMove * run; at.y -= ( jet ? 0.16 : bubble ? 0.004 : 0.035 ) * gone * gone;
+    // x = place on the path, y = size, z = seed, w = 0 drop, 1 splinter, 2 bubble, 3 from a jet, 4 contents of the gut. aFrom = way off the path and delay
+    bool bone = aBorn.w == 1.0, bubble = aBorn.w == 2.0, jet = aBorn.w == 3.0, mush = aBorn.w == 4.0;
+    float age = since( aBorn.x ) - aFrom.w, drag = bone ? 5.0 : jet ? 3.6 : bubble ? 3.0 : 6.0, gone = max( age, 0.0 ), run = ( 1.0 - exp( - drag * gone ) ) / drag;
+    vec3 speed = aMove * exp( - drag * gone ), at = uDir * aBorn.x + aFrom.xyz + aMove * run; at.y -= ( jet ? 0.018 : bubble || bone ? 0.002 : 0.006 ) * ( 1.0 - exp( - 1.6 * gone ) ); // held by the tissue, see thrown()
     vec3 p = position;
     if ( bone ) p *= ( 0.35 + 1.1 * n3( position * 1.9 + aBorn.z * 11.0 ) ) * vec3( 1.5, 0.4 + 0.6 * fract( aBorn.z * 7.3 ), 0.22 + 0.25 * fract( aBorn.z * 3.1 ) );
     else if ( ! bubble ) { float l = length( speed ); vec3 t = l > 1e-4 ? speed / l : vec3( 0, 1, 0 ); p += t * dot( p, t ) * min( l * ( jet ? 5.0 : 2.2 ), 3.2 ); p *= ( jet ? 0.75 : 0.35 ) + ( jet ? 0.5 : 1.25 ) * n3( position * 1.7 + aBorn.z * 9.0 ); p.y *= 0.55 + 0.45 * fract( aBorn.z * 5.7 ); }
     mat3 spin = bone ? turn( normalize( vec3( sin( aBorn.z * 5.0 ), cos( aBorn.z * 9.0 ), sin( aBorn.z * 13.0 ) ) ), aBorn.z * 6.0 + run * 30.0 ) : mat3( 1.0 );
-    float size = age <= 0.0 ? 0.0 : aBorn.y * smoothstep( 0.0, bubble ? 0.5 : 0.06, age );
+    float size = age <= 0.0 ? 0.0 : aBorn.y * smoothstep( 0.0, bubble ? 0.5 : mush ? 0.25 : 0.06, age ) * ( jet || aBorn.w == 0.0 && aBorn.x > uBody.x && aBorn.x < uBody.y ? 1.0 - 0.9 * smoothstep( 0.35, 0.9, age ) : 1.0 ); // it ends in the blood that stands there
     vec4 view = viewMatrix * vec4( at + spin * p * size + modelMatrix[ 3 ].xyz, 1.0 );
     vN = mat3( viewMatrix ) * spin * normal; vView = view.xyz; vTint = aTint; vHard = aBorn.w; gl_Position = projectionMatrix * view;
   }`;
@@ -293,6 +309,33 @@ const BITS_FRAGMENT = /* glsl */ `
     float thin = bubble ? 0.25 + 0.6 * pow( 1.0 - abs( dot( n, v ) ), 1.5 ) : 1.0;
     gl_FragColor = vec4( c * uLight, thin * smoothstep( uWave, uWave - 0.1, 0.35 ) );
   }`;
+/** The blood that stands in the wound: a tube along the path that fills from below and stays level on top */
+const POOL_VERTEX = /* glsl */ `
+  uniform float uFill[ ${STEPS} ]; uniform vec3 uAside; varying vec3 vAt, vView; varying float vThick;
+  ${COMMON}
+  void main() {
+    float k = position.x * ${(STEPS - 1).toFixed(1)}; int i = int( min( k, ${(STEPS - 2).toFixed(1)} ) );
+    float s = mix( uBody.x, uBody.y, position.x ), R = mix( uFill[ i ], uFill[ i + 1 ], k - float( i ) ), age = max( since( s ), 0.0 ), full = 1.0 - exp( - age / 0.55 );
+    vec3 up = vec3( 0.0, 1.0, 0.0 ) - uDir * uDir.y; up = dot( up, up ) > 0.05 ? normalize( up ) : uAside; vec3 side = cross( uDir, up );
+    R *= smoothstep( 0.003, 0.011, R ); // blunt ends
+    vec2 q = position.yz * R * ( 0.3 + 1.3 * n3( vec3( s * 62.0, position.yz * 1.7 + 3.0 ) ) ) * sqrt( full );
+    q.y = min( q.y, R * mix( -0.9, 0.1, full ) + 0.006 * ( n3( vec3( s * 120.0, q.x * 160.0, 1.0 ) ) - 0.5 ) );
+    vec3 p = uDir * s + side * q.x + up * q.y; p += uAside * dot( p, uAside ) * 0.35;
+    vThick = R * full; vAt = p; vec4 view = viewMatrix * vec4( p + modelMatrix[ 3 ].xyz, 1.0 ); vView = view.xyz; gl_Position = projectionMatrix * view;
+  }`;
+const POOL_FRAGMENT = /* glsl */ `
+  varying vec3 vAt, vView; varying float vThick;
+  ${COMMON}${STUDIO}
+  void main() {
+    if ( vThick < 0.003 || length( vAt ) > uWave ) discard;
+    vec3 sx = dFdx( vView ), sy = dFdy( vView ), n = normalize( cross( sx, sy ) ), v = normalize( - vView ), r1 = cross( sy, n ), r2 = cross( n, sx );
+    float bump = 0.0035 * n3( vAt * 75.0 + uTime * 0.25 ) + 0.0012 * n3( vAt * 190.0 ), det = dot( sx, r1 ), clot = smoothstep( 0.45, 0.75, n3( vAt * 95.0 + 7.0 ) );
+    n = normalize( abs( det ) * n - sign( det ) * ( dFdx( bump ) * r1 + dFdy( bump ) * r2 ) );
+    gl_FragColor = vec4( studio( mix( vec3( 0.25, 0.008, 0.007 ), vec3( 0.1, 0.004, 0.005 ), clot ), n, v, 0.24, mix( 1.0, 0.5, clot ), 0.85, 0.3 ) * uLight, 1.0 );
+  }`;
+/** How wide the channel is that fills with blood, metres */
+const CHANNEL: Record<Kind, number> = { bone: 0, cartilage: 0, brain: 0.019, organ: 0.019, heart: 0.024, lung: 0.014, liver: 0.025, bowel: 0.016, artery: 0.014, vein: 0.014, airway: 0.004, nerve: 0 };
+
 const TRAIL_VERTEX = /* glsl */ `varying vec3 vAt; void main() { vAt = position; gl_Position = projectionMatrix * viewMatrix * vec4( position + modelMatrix[ 3 ].xyz, 1.0 ); }`;
 const TRAIL_FRAGMENT = /* glsl */ `
   varying vec3 vAt; ${COMMON}
@@ -318,7 +361,7 @@ export class XRay {
   private readonly uniforms = {
     uDir: { value: this.dir }, uTime: { value: 0 }, uBody: { value: new THREE.Vector2(0, 0.3) }, uRound: { value: 0 }, uPass: { value: new Float32Array(STEPS) }, uWave: { value: 0 }, uLight: { value: 1 },
     uGive: { value: KINDS.map((k) => TISSUE[k][0]) }, uBruise: { value: KINDS.map((k) => TISSUE[k][1]) }, uWet: { value: KINDS.map((k) => new THREE.Vector2(TISSUE[k][2], TISSUE[k][3])) },
-    uAside: { value: V(0, 1, 0) }, uFocus: { value: 0 }, uClear: { value: 1 }, uBeat: { value: new THREE.Vector4() }, uSag: { value: 0 }, uCells: { value: null as THREE.DataTexture | null }, uOrigin: { value: this.origin },
+    uAside: { value: V(0, 1, 0) }, uFocus: { value: 0 }, uClear: { value: 1 }, uBeat: { value: new THREE.Vector4() }, uSag: { value: 0 }, uCells: { value: null as THREE.DataTexture | null }, uFill: { value: new Float32Array(STEPS) }, uOrigin: { value: this.origin },
   };
   private readonly dark: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private readonly shells = new THREE.Group();
@@ -387,6 +430,9 @@ export class XRay {
       add(g, organ({ depthFunc: THREE.LessEqualDepth, depthWrite: false, ...o }), order + 1);
     }
     this.bits = add(this.scatter(), new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: BITS_VERTEX, fragmentShader: BITS_FRAGMENT, transparent: true }), 1);
+    const tube = new THREE.CylinderGeometry(1, 1, 1, 28, 72, true), ring = tube.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < ring.count; i++) ring.setXYZ(i, ring.getY(i) + 0.5, ring.getX(i), ring.getZ(i)); // along the path first
+    add(tube, new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: POOL_VERTEX, fragmentShader: POOL_FRAGMENT, transparent: true, side: THREE.DoubleSide, forceSinglePass: true }), 1);
     this.trail = add(new THREE.CylinderGeometry(0.0011, 0.0011, 1, 6, 1, true), new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: TRAIL_VERTEX, fragmentShader: TRAIL_FRAGMENT, transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending }), 7);
     this.shells.userData.noCollide = true;
     this.root.add(this.shells);
@@ -525,9 +571,11 @@ export class XRay {
   private fill(pierced: Pierced[], from: number, to: number): void {
     const g = this.bits.geometry as THREE.InstancedBufferGeometry, { aBorn: born, aFrom: off, aMove: move, aTint: tint } = g.attributes;
     const { side, up } = across(this.dir), eye = this.uniforms.uAside.value, colour = new THREE.Color(), v = V(), none = V();
+    const fills = this.uniforms.uFill.value, wide = Array.from(fills, (_, i) => { const s = from + ((to - from) * i) / (STEPS - 1); return Math.max(0, ...pierced.map((p) => CHANNEL[p.part.kind] * (1 - smooth(0, 0.006, Math.max(p.from - s, s - p.to))))); });
+    fills.forEach((_, i) => { fills[i] = i && i < STEPS - 1 ? (wide[i - 1] + 2 * wide[i] + wide[i + 1]) / 4 : 0; });
     let n = 0;
     const r = (a: number, b: number) => a + Math.random() * (b - a), one = (...list: number[]) => list[Math.floor(Math.random() * list.length)];
-    const DROP = 0, SPLINTER = 1, BUBBLE = 2, JET = 3;
+    const DROP = 0, SPLINTER = 1, BUBBLE = 2, JET = 3, MUSH = 4;
     const put = (s: number, size: number, speed: Vec, hex: number, sort: number, at = none, delay = 0) => {
       if (n >= BITS) return;
       born.setXYZW(n, s, size, Math.random() * 10, sort); off.setXYZW(n, at.x, at.y, at.z, delay); move.setXYZ(n, speed.x, speed.y, speed.z);
@@ -562,11 +610,11 @@ export class XRay {
         else if (kind === 'lung' && k % 3) {
           // Froth gathers in the channel
           at.set(0, 0, 0).addScaledVector(side, r(-1, 1) * 0.012).addScaledVector(up, r(-1, 1) * 0.012).addScaledVector(eye, r(0, 0.03));
-          put(s, r(0.001, 0.0032), v.set(r(-1, 1), r(-0.6, 1), r(-1, 1)).multiplyScalar(0.012), one(0xb8403c, 0xd0706a, 0x93201e), BUBBLE, at, r(0.15, 1.1));
+          put(s, r(0.0005, 0.0018), v.set(r(-1, 1), r(-0.6, 1), r(-1, 1)).multiplyScalar(0.012), one(0xb8403c, 0xd0706a, 0x93201e), BUBBLE, at, r(0.15, 1.1));
         } else if (gut && k % 2) {
           // What was in it runs out
           at.set(0, 0, 0).addScaledVector(side, r(-1, 1) * 0.01).addScaledVector(eye, r(0, 0.02));
-          put(s, r(0.0014, 0.0042), v.set(r(-1, 1), r(-1, 0.6), r(-1, 1)).multiplyScalar(0.05).addScaledVector(eye, r(0.02, 0.1)), name === 'stomach' ? one(0x6e6128, 0x857338, 0x54451c) : one(0x5b4215, 0x6f5520, 0x46330f), JET, at, r(0, 1.2));
+          put(s, r(0.0014, 0.0042), v.set(r(-1, 1), r(-1, 0.6), r(-1, 1)).multiplyScalar(0.05).addScaledVector(eye, r(0.02, 0.1)), name === 'stomach' ? one(0x6e6128, 0x857338, 0x54451c) : one(0x5b4215, 0x6f5520, 0x46330f), MUSH, at, r(0, 1.2));
         } else bit(s, r(0.0006, 0.0024) * (Math.random() < 0.14 ? 2 : 1), r(0.04, 0.28), r(-0.05, 0.4), kind === 'brain' && Math.random() < 0.35 ? 0xb98378 : blood, DROP, k % 4 ? 0 : r(0, 0.9));
       }
     }

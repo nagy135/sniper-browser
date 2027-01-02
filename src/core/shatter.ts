@@ -16,7 +16,7 @@ export interface Tissue {
   radius: number; chunk: number;
   /** Crushed up to here, torn off up to here */
   core: number; loose: number;
-  /** How wide the cracks gape, how fast loose pieces fly off across the path and along it (m/s on the slow clock) */
+  /** How wide the cracks gape, how far loose pieces are thrown across the path and along it before the tissue around them pushes back */
   gape: number; out: number; on: number;
   /** Thickness of the wall, 0 when solid */
   wall: number;
@@ -24,22 +24,22 @@ export interface Tissue {
   grid: number;
 }
 const TISSUES: Record<Kind, Tissue> = {
-  bone: { radius: 0.03, chunk: 0.0085, core: 0.14, loose: 0.8, gape: 0.002, out: 0.14, on: 0.28, wall: 0, grid: 0.0018 },
-  cartilage: { radius: 0.02, chunk: 0.008, core: 0.2, loose: 0.7, gape: 0.003, out: 0.1, on: 0.2, wall: 0, grid: 0.0018 },
-  brain: { radius: 0.072, chunk: 0.0165, core: 0.2, loose: 0.55, gape: 0.017, out: 0.045, on: 0.09, wall: 0, grid: 0.0036 },
-  organ: { radius: 0.045, chunk: 0.014, core: 0.2, loose: 0.45, gape: 0.014, out: 0.12, on: 0.16, wall: 0, grid: 0.003 },
-  heart: { radius: 0.058, chunk: 0.0165, core: 0.2, loose: 0.46, gape: 0.02, out: 0.17, on: 0.2, wall: 0.0095, grid: 0.003 },
-  lung: { radius: 0.036, chunk: 0.0105, core: 0.26, loose: 0.5, gape: 0.008, out: 0.05, on: 0.08, wall: 0, grid: 0.003 },
-  liver: { radius: 0.07, chunk: 0.018, core: 0.15, loose: 0.46, gape: 0.017, out: 0.13, on: 0.14, wall: 0, grid: 0.0036 },
-  bowel: { radius: 0.045, chunk: 0.014, core: 0.22, loose: 0.42, gape: 0.014, out: 0.12, on: 0.16, wall: 0.0026, grid: 0.0024 },
-  artery: { radius: 0.02, chunk: 0.007, core: 0.48, loose: 0.62, gape: 0.008, out: 0.1, on: 0.12, wall: 0.0017, grid: 0.0014 },
-  vein: { radius: 0.02, chunk: 0.007, core: 0.48, loose: 0.62, gape: 0.008, out: 0.1, on: 0.12, wall: 0.0013, grid: 0.0014 },
-  airway: { radius: 0.018, chunk: 0.007, core: 0.4, loose: 0.65, gape: 0.005, out: 0.1, on: 0.14, wall: 0.0016, grid: 0.0014 },
-  nerve: { radius: 0.014, chunk: 0.006, core: 0.45, loose: 0.6, gape: 0.004, out: 0.06, on: 0.1, wall: 0, grid: 0.0014 },
+  bone: { radius: 0.03, chunk: 0.0085, core: 0.14, loose: 0.8, gape: 0.002, out: 0.026, on: 0.05, wall: 0, grid: 0.0018 },
+  cartilage: { radius: 0.02, chunk: 0.008, core: 0.2, loose: 0.7, gape: 0.003, out: 0.018, on: 0.036, wall: 0, grid: 0.0018 },
+  brain: { radius: 0.072, chunk: 0.0165, core: 0.2, loose: 0.55, gape: 0.021, out: 0.02, on: 0.03, wall: 0, grid: 0.0036 },
+  organ: { radius: 0.045, chunk: 0.014, core: 0.2, loose: 0.45, gape: 0.014, out: 0.022, on: 0.026, wall: 0, grid: 0.003 },
+  heart: { radius: 0.058, chunk: 0.0165, core: 0.2, loose: 0.46, gape: 0.02, out: 0.03, on: 0.032, wall: 0.0095, grid: 0.003 },
+  lung: { radius: 0.036, chunk: 0.0105, core: 0.26, loose: 0.5, gape: 0.008, out: 0.011, on: 0.016, wall: 0, grid: 0.003 },
+  liver: { radius: 0.07, chunk: 0.018, core: 0.15, loose: 0.46, gape: 0.017, out: 0.026, on: 0.024, wall: 0, grid: 0.0036 },
+  bowel: { radius: 0.045, chunk: 0.014, core: 0.22, loose: 0.42, gape: 0.014, out: 0.022, on: 0.026, wall: 0.0026, grid: 0.0024 },
+  artery: { radius: 0.02, chunk: 0.007, core: 0.48, loose: 0.62, gape: 0.008, out: 0.016, on: 0.02, wall: 0.0017, grid: 0.0014 },
+  vein: { radius: 0.02, chunk: 0.007, core: 0.48, loose: 0.62, gape: 0.008, out: 0.016, on: 0.02, wall: 0.0013, grid: 0.0014 },
+  airway: { radius: 0.018, chunk: 0.007, core: 0.4, loose: 0.65, gape: 0.005, out: 0.016, on: 0.022, wall: 0.0016, grid: 0.0014 },
+  nerve: { radius: 0.014, chunk: 0.006, core: 0.45, loose: 0.6, gape: 0.004, out: 0.012, on: 0.018, wall: 0, grid: 0.0014 },
 };
 export function tissueOf(part: Pick<Part, 'name' | 'kind' | 'seg'>): Tissue {
   const t = TISSUES[part.kind];
-  if (part.name === 'skull') return { ...t, radius: 0.07, chunk: 0.018, core: 0.1, loose: 0.6, gape: 0.004, out: 0.08, on: 0.22, grid: 0.0026 };
+  if (part.name === 'skull') return { ...t, radius: 0.07, chunk: 0.018, core: 0.1, loose: 0.6, gape: 0.004, out: 0.016, on: 0.028, grid: 0.0026 };
   if (/^(stomach|bladder|gallbladder|oesophagus)/.test(part.name)) return { ...t, wall: 0.0036, grid: 0.0024 };
   if (/^(spleen|kidney)/.test(part.name)) return { ...t, radius: 0.055, chunk: 0.0145, grid: 0.0028 };
   if (/^(rib|clavicle|scapula)/.test(part.name)) return { ...t, radius: 0.024 };
@@ -161,7 +161,7 @@ export class Shatter {
   /** Cell, depth under the surface (0 to 1: through the wall, or the first centimetre), surface | cut | lining, how far the cell moves here */
   readonly shard = new Float32Array(MAX_VERTICES * 4);
   readonly index = new Uint32Array(MAX_INDEX);
-  /** Per cell: middle; way out and how loose (0 joined, 1 off); turn and whether it is crushed */
+  /** Per cell: middle; the furthest it is moved and how loose (0 joined, 1 off); how far it turns and whether it is crushed */
   readonly cells = new Float32Array(MAX_CELLS * 12);
   readonly ranges: [from: number, count: number][] = [[0, 0], [0, 0], [0, 0]];
   count = 0;
@@ -278,7 +278,7 @@ export class Shatter {
         const late = (s - from) / Math.max(to - from, 1e-3);
         way.multiplyScalar(tissue.out * jitter()).addScaledVector(dir, tissue.on * jitter() * (0.35 + 0.65 * late)).add(turn.set(random() - 0.5, random() - 0.5, random() - 0.5).multiplyScalar(tissue.out * 0.7));
       } else way.multiplyScalar(tissue.gape * jitter() * (w > 0 ? 1.45 : 1)).addScaledVector(dir, tissue.gape * 0.5 * (random() - 0.3));
-      turn.set(random() - 0.5, random() - 0.5, random() - 0.5).normalize().multiplyScalar(loose ? (bone ? 22 : 9) * jitter() : 0);
+      turn.set(random() - 0.5, random() - 0.5, random() - 0.5).normalize().multiplyScalar(loose ? (bone ? 2.6 : 1) * jitter() : 0);
       const c = new THREE.Vector3().addScaledVector(side, u).addScaledVector(eye, v).addScaledVector(dir, s);
       this.cells.set([c.x, c.y, c.z, m, way.x, way.y, way.z, loose ? 1 : 0, turn.x, turn.y, turn.z, crushed ? 1 : 0], o);
     });

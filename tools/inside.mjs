@@ -14,6 +14,11 @@ const browser = await chromium.launch({ channel: 'chrome', args: [ANGLE, '--enab
 const page = await browser.newPage({ viewport: clip ? { width: 960, height: 540 } : { width: 1280, height: 720 } });
 page.on('pageerror', (e) => { console.log(`error: ${e.message}`); process.exitCode = 1; });
 page.on('console', (m) => { if (m.type() === 'error') { console.log(m.text().slice(0, 1500)); process.exitCode = 1; } });
+// The same shot every time: the clock stops when the mission is ready, and chance starts from a fixed number there
+await page.addInitScript(() => {
+  let ready = false;
+  Object.defineProperty(window, '__ready', { get: () => ready, set: (on) => { ready = on; if (!on) return; window.game.debug.speed(0); let n = 7; Math.random = () => { n = (n + 0x6d2b79f5) | 0; let t = Math.imul(n ^ (n >>> 15), 1 | n); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; } });
+});
 await page.goto(`${process.env.BASE ?? 'http://localhost:5199'}/?mission=${mission}`);
 await page.waitForFunction('window.__ready', null, { timeout: 120000 });
 const info = await page.evaluate(([at, zone, shift]) => {
@@ -53,7 +58,7 @@ if (process.env.PERF) {
 }
 const name = `shots/inside-${mission}-${zone}`, tiles = [], frames = `${name}-frames`;
 mkdirSync(frames, { recursive: true });
-const from = 0.3, to = info.total - 0.15, n = clip ? Math.floor(info.total * 24) : +count, every = Math.max(1, Math.round(n / +count));
+const from = 0.3, to = info.total - 0.45, n = clip ? Math.floor(info.total * 24) : +count, every = Math.max(1, Math.round(n / +count));
 for (let i = 0; i < n; i++) {
   const t = clip ? i / 24 : from + ((to - from) * i) / (n - 1);
   await page.evaluate((t) => { const g = window.game, s = g.session; let k = 0; while (s.killCam?.inside !== null && s.killCam.inside < t && k++ < 600) g.step(1 / 120, false); g.step(0, true); }, t);

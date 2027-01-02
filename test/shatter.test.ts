@@ -63,6 +63,17 @@ describe('an organ that breaks', () => {
     }
   });
 
+  it('keeps torn pieces in the wound: none is thrown further than the damage reaches, and they do not sink as a whole', () => {
+    for (const kind of ['liver', 'heart', 'brain', 'lung', 'bowel', 'bone'] as const) {
+      const { s } = shatter(body([kind, kind, [0, 0, -0.1], 0.06])), t = tissueOf({ name: kind, kind, seg: 'torso' });
+      const loose = Array.from({ length: s.cellCount }, (_, i) => s.cells.subarray(i * 12, i * 12 + 12)).filter((c) => c[7] === 1);
+      expect(loose.length).toBeGreaterThan(5);
+      const far = loose.map((c) => Math.hypot(c[4], c[5], c[6]));
+      if (kind !== 'bone') expect(Math.max(...far)).toBeLessThan(t.radius * 1.1);
+      expect(Math.abs(loose.reduce((sum, c) => sum + c[5], 0) / loose.length)).toBeLessThan(t.out * 0.5);
+    }
+  });
+
   it('gives a hollow organ an inner side and a solid one none', () => {
     expect(area(shatter(body(['heart', 'heart', [0, 0, -0.1], 0.045])).s, 2)).toBeGreaterThan(0.005);
     expect(area(shatter(body(['spleen', 'liver', [0, 0, -0.1], 0.045])).s, 2)).toBe(0);

@@ -33,10 +33,11 @@ anatomical model (`actors/anatomy.ts`, built by `tools/anatomy`) is fitted to ea
 the line of the round really meets. The capsules of the hit test are wider than the body, so a round that only grazes it is led up to 12 cm
 aside, into the nearest organ or bone. With Blood off the replay skips this look.
 `core/shatter.ts` breaks each organ into cells around the path: it cuts the real surface along them, builds the walls of the cuts with the tissue
-inside and gives hollow organs an inner side. Crushed cells vanish, loose ones fly off, and the outer ones stay joined and gape, widest towards
+inside and gives hollow organs an inner side. Crushed cells vanish, loose ones are torn off, and the outer ones stay joined and gape, widest towards
 the camera. `TISSUES` there says how each tissue fails: the heart bursts, liver, spleen and kidneys shatter, lungs keep a narrow bruised channel
 with froth and sag, bowel and stomach spill, severed arteries spurt in pulses, and bone splinters fly on. The shader in `core/xray.ts` moves
-the pieces. The work starts once the camera's side is known and runs in steps of a few milliseconds while the round is still in flight
+the pieces. A body is packed full, so nothing falls inside it: torn pieces burst outwards, are pushed back (`thrown`) and stay in the wound,
+jets and drops end there too, and blood wells up along the path to a level surface (`POOL_VERTEX`, `CHANNEL`). The work starts once the camera's side is known and runs in steps of a few milliseconds while the round is still in flight
 (`XRay.prepare`), so keep a `yield` in every long loop.
 The replay uses recorded movement (`core/tape.ts`). Its camera tests views against the pose at impact, during the fall and at rest.
 After a limb hit it stays on the limb first, then hurries through the seconds the target keeps going and slows down for the collapse.
