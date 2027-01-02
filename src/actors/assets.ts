@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { CATALOGUE } from './catalogue';
-import { stainable } from './wounds';
+import { Bleeding, prepareSkin, stainable } from './wounds';
+import { BODY, cutAt, prepareLimbs, sever } from './sever';
+import { Ragdoll } from './ragdoll';
 import { cuttable } from './wound';
 
 export type ClipMeta = { duration: number; speed?: number; once?: boolean };
@@ -30,6 +32,7 @@ export function sharedAssets(base: string, anisotropy: number): ActorAssets { le
 export class ActorAssets {
   private loader = new GLTFLoader();
   private models = new Map<string, Promise<ModelAsset>>();
+  private warmed = false;
   private shared: Promise<{ m: Map<string, THREE.AnimationClip>; f: Map<string, THREE.AnimationClip>; meta: Record<string, ClipMeta> }> | null = null;
   constructor(readonly base: string, private anisotropy: number) {
     this.loader.setMeshoptDecoder(MeshoptDecoder);
@@ -113,8 +116,38 @@ export class ActorAssets {
       const sum = [0, 0, 0, 0]; for (let k = 0; k < 4; k++) { const l = limb[si.getComponent(i, k)]; if (l >= 0) sum[l] += sw.getComponent(i, k); }
       for (let l = 0; l < 4; l++) limbs[i * 4 + l] = Math.round(Math.min(1, sum[l]) * 255);
     }
-    g.setAttribute('aLimb', new THREE.BufferAttribute(limbs, 4, true));
+    const mask = new THREE.BufferAttribute(limbs, 4, true);
+    g.setAttribute('aLimb', mask);
+    if (!head && !hair) { prepareLimbs(mask); prepareSkin(mesh); }
+    if (!this.warmed && /body/.test(n)) {
+      warmCuts(mesh);
+      this.warmed = true;
+    }
   }
+}
+
+/** Warm the CPU side of the first impact during loading. Work on a copy
+ * in the bind pose, leaving the shared asset and all live actors untouched. */
+function warmCuts(source: THREE.SkinnedMesh): void {
+  const mesh = source.clone(false);
+  const bones = Object.fromEntries(mesh.skeleton.bones.map((b) => [b.name === 'Bip01' ? 'Root' : b.name.replace('Bip01_', ''), b]));
+  const cloth = new Bleeding([mesh]);
+  for (const name of ['L_Hand', 'R_Calf']) {
+    if (!bones[name]) continue;
+    const at = new THREE.Vector3().setFromMatrixPosition(bones[name].matrixWorld);
+    cloth.hit(0, [{ at, from: 0.02, to: 0.05 }, { at, from: 0.03, to: 0.1 }]);
+    const cut = cutAt(bones, name, at)!;
+    const piece = sever([mesh], bones, cut, mesh.material as THREE.Material);
+    cloth.cut(0, piece.losses);
+    const body = (p: keyof typeof BODY) => BODY[p] + cut.side;
+    Ragdoll.limb(bones, 1, {
+      body: body(cut.part), share: cut.share, gone: cut.gone.map(body),
+      bones: Object.entries(piece.bones).map(([p, bone]) => ({ bone, from: cut.side + '_' + p, body: body(p as keyof typeof BODY) })),
+      velocity: new THREE.Vector3(), spin: new THREE.Vector3(),
+    }, () => 0, () => {});
+    piece.dispose();
+  }
+  cloth.dispose();
 }
 
 function measureHead(scene: THREE.Object3D, meshes: THREE.SkinnedMesh[]): HeadFit {
