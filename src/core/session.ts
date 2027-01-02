@@ -401,6 +401,7 @@ export class Session implements PlayerWorld {
         record.severed = tornPart(hit.actor.bone);
         d.effects.blood.spurt((at, out) => a.stump(at, out), fatal ? 3.2 : FAILING.most + 1.5, this.landing);
       }
+      this.strikeSound(hit.actor, torn);
       this.strike(hit.actor, shot.bullet.velocity, torn);
       record.fatal = fatal;
       if (fatal) {
@@ -509,15 +510,17 @@ export class Session implements PlayerWorld {
     if (dies) blood.pool((p) => a.zonePosition(hit.zone, p), this.landing);
   }
 
+  /** The world audio bus applies distance, sound travel time and the replay rate. */
+  private strikeSound(hit: ActorHit, torn: boolean): void {
+    this.d.audio.play('flesh-hit', { position: hit.point.clone() });
+    if (torn) this.d.audio.play('limb-torn', { position: hit.point.clone() });
+  }
+
   /** What the round throws up where it enters a body */
   private strike(hit: ActorHit, velocity: THREE.Vector3, torn: boolean, blood = this.d.settings.blood): void {
-    const { effects, audio } = this.d;
-    // The world audio bus applies distance, sound travel time and the replay rate.
-    audio.play('flesh-hit', { position: hit.point.clone() });
-    if (torn) {
-      audio.play('limb-torn', { position: hit.point.clone() });
-      effects.sever(hit.point, velocity.clone().normalize(), blood);
-    } else if (blood && hit.zone === 'head') effects.burst(hit.point, velocity.clone().normalize());
+    const { effects } = this.d;
+    if (torn) effects.sever(hit.point, velocity.clone().normalize(), blood);
+    else if (blood && hit.zone === 'head') effects.burst(hit.point, velocity.clone().normalize());
     else effects.impact(hit.point, hit.normal, 'fabric', 1);
   }
 
@@ -879,10 +882,12 @@ export class Session implements PlayerWorld {
       const sinceHit = cam.time - cam.shot.hit!.time;
       kill.target.showWound(sinceHit);
       if (kill.blood && kill.hit.zone !== 'head') d.effects.blood.replay(sinceHit, cam.struck);
-      if (cam.struck) {
+      if (passed(cam.shot.hit!.time)) {
         d.audio.stop('bullet-fly');
-        this.strike(kill.hit, cam.velocity, kill.torn, kill.blood);
+        this.strikeSound(kill.hit, kill.torn);
       }
+      // The picture waits until the opening has been seen
+      if (cam.struck) this.strike(kill.hit, cam.velocity, kill.torn, kill.blood);
       if (kill.fell !== null && passed(kill.fell - firedAt)) {
         d.audio.play('body-fall', { position: kill.target.zonePosition('chest', new THREE.Vector3()), volume: 0.5 });
       }

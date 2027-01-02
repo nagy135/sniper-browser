@@ -37,11 +37,16 @@ export function twoBone(upper: THREE.Bone, lower: THREE.Bone, end: THREE.Bone, t
 
 /* ---------------------------------------------------------------- capsules */
 export interface Capsule { zone: BodyZone; side?: 'L' | 'R'; /** Bone of an arm or a leg */ bone?: string; /** Torn off */ gone?: boolean; a: THREE.Vector3; b: THREE.Vector3; r: number }
-type End = [bone: string, along?: number, forward?: number];
-/** Offsets: `along` = bone X axis (towards the next joint), `forward` = the actor's face direction, metres. */
+type End = [bone: string, along?: number, forward?: number, across?: number];
+/** Offsets in metres along bone X (towards the next joint), Y (forward) and Z (across). */
 const CAPS: [BodyZone, End, End, number][] = [
-  ['head', ['Head', 0.075, 0.002], ['Head', 0.118, -0.004], 0.1], ['head', ['Head', 0.02, 0.038], ['Head', 0.05, 0.042], 0.062], ['neck', ['Neck', -0.01], ['Head', 0.01], 0.062],
-  ['chest', ['Spine1', 0.02, 0.02], ['Neck', -0.07, 0.01], 0.142], ['chest', ['Spine2', 0.05, 0.01], ['L_UpperArm', -0.045], 0.08], ['chest', ['Spine2', 0.05, 0.01], ['R_UpperArm', -0.045], 0.08],
+  ['head', ['Head', 0.085, 0.002], ['Head', 0.118, -0.004], 0.1],
+  ['head', ['Head', 0.033, 0.046], ['Head', 0.055, 0.047], 0.055],
+  ['neck', ['Neck', -0.023, 0.016], ['Head', 0.005, 0.01], 0.064],
+  ['chest', ['Spine1', 0.058, 0.02], ['Neck', -0.108, 0.01], 0.142],
+  ['chest', ['Spine2', 0.05, 0.01], ['L_UpperArm', -0.045], 0.074], ['chest', ['Spine2', 0.05, 0.01], ['R_UpperArm', -0.045], 0.074],
+  // The collar rises at the back and sides of the neck.
+  ['chest', ['Neck', 0.01, -0.024, -0.052], ['Neck', 0.01, -0.024, 0.052], 0.036],
   ['abdomen', ['Spine', 0.0, 0.015], ['Spine1', 0.0, 0.02], 0.138], ['pelvis', ['L_Thigh', 0], ['R_Thigh', 0], 0.118],
   ...(['L', 'R'] as const).flatMap((s): [BodyZone, End, End, number][] => [
     ['arm', [`${s}_UpperArm`], [`${s}_Forearm`], 0.055], ['arm', [`${s}_Forearm`], [`${s}_Hand`], 0.044], ['arm', [`${s}_Hand`], [`${s}_Hand`, 0.13], 0.045],
@@ -58,6 +63,7 @@ export function updateCapsules(caps: Capsule[], bones: BoneMap, scale: number): 
     const bone = bones[e[0]]; wpos(bone, out); const m = bone.matrixWorld.elements;
     if (e[1]) out.addScaledVector(v1.set(m[0], m[1], m[2]).normalize(), e[1] * scale);
     if (e[2]) out.addScaledVector(v1.set(m[4], m[5], m[6]).normalize(), e[2] * scale);
+    if (e[3]) out.addScaledVector(v1.set(m[8], m[9], m[10]).normalize(), e[3] * scale);
   };
   CAPS.forEach(([, A, B, r], i) => { put(A, caps[i].a); put(B, caps[i].b); caps[i].r = r * scale; });
 }
