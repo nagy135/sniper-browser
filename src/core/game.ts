@@ -231,6 +231,8 @@ export class Game implements UiActions {
     const breathe = () => new Promise((r) => setTimeout(r, 0));
     const lens = { distance: 1, range: 1, bokeh: 2 };
     const cool = this.effects.blood.warm(this.camera, this.scene);
+    this.effects.tracer.warm();
+    this.effects.showBullet(new THREE.Vector3(0, 0, -2).applyMatrix4(this.camera.matrixWorld), this.camera.getWorldDirection(new THREE.Vector3()), 0);
     for (const view of ['hip', 'scope', 'spotter', 'kill', 'hip'] as const) {
       p.usingSpotter = view === 'spotter';
       p.aimBlend = view === 'scope' || view === 'spotter' ? 1 : 0;
@@ -239,6 +241,8 @@ export class Game implements UiActions {
       await breathe();
     }
     cool();
+    this.effects.hideBullet();
+    this.effects.tracer.clear();
     p.usingSpotter = false;
     p.aimBlend = 0;
     session.time = 0;

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Blood } from './blood';
+import { Tracer } from './tracer';
 import type { SurfaceKind } from './types';
 
 const MAX = 512;
@@ -58,6 +59,7 @@ export class Effects {
   readonly bullet: THREE.Group;
   private readonly trail: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   light = new THREE.Color(1, 1, 1);
+  readonly tracer = new Tracer(this.root, this.light);
   readonly blood = new Blood((p) => this.emit(p));
 
   constructor() {
@@ -122,6 +124,8 @@ export class Effects {
     this.root.add(this.bullet);
     this.trail = createTrail();
     this.bullet.add(this.trail);
+    // Always under the lens during replay. Also compile every material in the loading view.
+    this.bullet.traverse((part) => { part.frustumCulled = false; });
   }
 
   private emit(p: Partial<Particle> & { position: THREE.Vector3; velocity: THREE.Vector3; color: THREE.Color }): void {
@@ -194,12 +198,13 @@ export class Effects {
     }
   }
 
-  showBullet(position: THREE.Vector3, velocity: THREE.Vector3, time: number): void {
+  showBullet(position: THREE.Vector3, velocity: THREE.Vector3, time: number, wake = 1): void {
     this.bullet.visible = true;
     this.bullet.position.copy(position);
     this.bullet.lookAt(position.clone().add(velocity));
-    this.bullet.children[0].rotation.z = time * 420;
+    this.bullet.children[0].rotation.z = time * 13;
     this.trail.material.uniforms.time.value = time;
+    this.trail.material.uniforms.wake.value = wake;
   }
 
   hideBullet(): void {
@@ -240,6 +245,7 @@ export class Effects {
   }
 
   clear(): void {
+    this.tracer.clear();
     this.particles.length = 0;
     this.blood.clear();
     for (const d of this.decals) {
@@ -278,50 +284,107 @@ function holeTexture(): THREE.Texture {
 }
 
 function createBullet(): THREE.Group {
-  const profile: [number, number][] = [[0, 0.043], [0.0006, 0.0425], [0.0014, 0.037], [0.0025, 0.029], [0.0034, 0.021], [0.004, 0.0135], [0.0043, 0.006], [0.0043, -0.004], [0.0036, -0.0105], [0, -0.0105]];
+  const profile: [number, number][] = [
+    [0, 0.043], [0.0006, 0.0425], [0.0014, 0.037], [0.0025, 0.029], [0.0034, 0.021], [0.004, 0.0135], [0.00426, 0.0075],
+    // Crimp groove and bevel at the heel.
+    [0.00428, 0.007], [0.00409, 0.00685], [0.00409, 0.00615], [0.0043, 0.006], [0.0043, 0.0058],
+    [0.0043, -0.004], [0.0036, -0.01035], [0.00342, -0.0105], [0, -0.0105],
+  ];
   const points: THREE.Vector2[] = profile.map(([r, y]) => new THREE.Vector2(r, y)).reverse(); // bottom to top keeps the normals outward
   const geometry = new THREE.LatheGeometry(points, 64);
   geometry.rotateX(Math.PI / 2);
-  const copper = new THREE.MeshPhysicalMaterial({ color: '#b8703f', metalness: 1, roughness: 0.27, clearcoat: 0.25, envMapIntensity: 1.8 });
+  // Fine tooling marks on the jacket. The changing highlights make its rotation legible.
+  const metal = new Uint8Array(256 * 256 * 4);
+  for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
+    const grain = 205 + 19 * Math.sin(x * 47 + y * 0.2) + 13 * Math.cos(y * 4.7) + 17 * Math.sin(x * 0.2 + y * 0.17);
+    metal.fill(grain, (y * 256 + x) * 4, (y * 256 + x + 1) * 4);
+  }
+  const finish = new THREE.DataTexture(metal, 256, 256);
+  finish.generateMipmaps = true;
+  finish.minFilter = THREE.LinearMipmapLinearFilter;
+  finish.magFilter = THREE.LinearFilter;
+  finish.wrapS = THREE.RepeatWrapping;
+  finish.needsUpdate = true;
+  const copper = new THREE.MeshPhysicalMaterial({ map: finish, roughnessMap: finish, color: '#c87c44', emissive: '#351b0a', metalness: 0.94, roughness: 0.4, clearcoat: 0.12, envMapIntensity: 1.2 });
   const group = new THREE.Group();
   const body = new THREE.Group();
+  // Model origin is the tip. It reaches the recorded point on the impact frame.
+  body.position.z = -0.043;
   body.add(new THREE.Mesh(geometry, copper));
+  const tracer = new THREE.Mesh(new THREE.CircleGeometry(0.0025, 48), new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 0.62, 0.06) }));
+  tracer.rotation.y = Math.PI;
+  tracer.position.z = -0.01055;
+  body.add(tracer);
   // Rifling engraving on the bearing surface
   const groove = new THREE.MeshStandardMaterial({ color: '#5e3a22', metalness: 0.9, roughness: 0.5 });
+  const cut = new THREE.BoxGeometry(0.00078, 0.0002, 0.0095);
   for (let i = 0; i < 6; i++) {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(0.0007, 0.0002, 0.0095), groove);
+    const m = new THREE.Mesh(cut, groove);
     const a = (i / 6) * Math.PI * 2;
     m.position.set(Math.cos(a) * 0.00432, Math.sin(a) * 0.00432, 0.001);
-    m.rotation.set(0, 0.12, a + Math.PI / 2, 'ZYX');
+    m.rotation.set(0, 0.095, a + Math.PI / 2, 'ZYX');
     body.add(m);
   }
   group.add(body);
   return group;
 }
 
-/** Vapour trail and shock cone: subtle refraction-like streaks behind the bullet. */
+/** Bow shock and the turbulent wake behind the jacket, in the round's local frame. */
 function createTrail(): THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> {
-  const g = new THREE.CylinderGeometry(0.003, 0.03, 1.7, 28, 24, true);
-  g.rotateX(Math.PI / 2);
-  g.translate(0, 0, -0.86);
   const m = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.NormalBlending,
-    uniforms: { time: { value: 0 } },
-    vertexShader: 'varying vec3 vP; varying vec3 vN; varying vec3 vV; void main() { vP = position; vN = normalMatrix * normal; vec4 mv = modelViewMatrix * vec4( position, 1.0 ); vV = - mv.xyz; gl_Position = projectionMatrix * mv; }',
-    fragmentShader: /* glsl */ `
-      uniform float time; varying vec3 vP; varying vec3 vN; varying vec3 vV;
-      float h( vec2 p ) { return fract( sin( dot( p, vec2( 12.98, 78.23 ) ) ) * 43758.5 ); }
-      float vn( vec2 p ) { vec2 i = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2.0 * f ); return mix( mix( h( i ), h( i + vec2( 1, 0 ) ), f.x ), mix( h( i + vec2( 0, 1 ) ), h( i + vec2( 1, 1 ) ), f.x ), f.y ); }
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, fog: true,
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), time: { value: 0 }, wake: { value: 1 } },
+    vertexShader: /* glsl */ `
+      uniform float time;
+      varying vec3 vP, vN, vV;
+      #include <fog_pars_vertex>
       void main() {
-        float back = clamp( - vP.z / 1.7, 0.0, 1.0 );
-        float ang = atan( vP.y, vP.x );
-        float swirl = vn( vec2( ang * 2.0 + back * 26.0, back * 9.0 - time * 60.0 ) );
-        float rim = pow( 1.0 - abs( dot( normalize( vN ), normalize( vV ) ) ), 1.6 );
-        float a = rim * swirl * ( 1.0 - back ) * ( 1.0 - back ) * smoothstep( 0.02, 0.1, back ) * 0.2;
-        gl_FragColor = vec4( vec3( 0.92, 0.95, 1.0 ), a );
+        vP = position;
+        vN = normalMatrix * normal;
+        vec3 p = position;
+        float back = -p.z;
+        if (length(p.xy) < back * .25) {
+          float roll = atan(p.y,p.x) * 3. + back * 350. - time * 38.;
+          p.xy *= 1. + (.11 * sin(roll) + .07 * cos(roll * 2.)) * smoothstep(.054,.09,back);
+        }
+        vec4 mvPosition = modelViewMatrix * vec4(p, 1.);
+        vV = -mvPosition.xyz;
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform float time, wake;
+      varying vec3 vP, vN, vV;
+      #include <fog_pars_fragment>
+      void main() {
+        float back = -vP.z;
+        float angle = atan(vP.y, vP.x);
+        float edge = max(0., 1. - abs(dot(normalize(vN), normalize(vV))));
+        vec3 color = vec3(.83,.88,.92);
+        float alpha;
+        if (length(vP.xy) > back * .25) {
+          float wave = smoothstep(.001, .012, back) * (1. - smoothstep(.035, .14, back));
+          alpha = pow(edge, 6.) * wave * (.23 + .035 * sin(angle * 17. + back * 160. - time * 9.));
+        } else {
+          float phase = back * 310. - time * 29.;
+          float swirl = sin(3. * angle + phase + .6 * sin(phase * 1.7)) * .5 + .5;
+          float heat = exp(-max(0., back - .0535) * 145.);
+          color = mix(color, vec3(3.,.5,.04), heat);
+          alpha = (.035 + .26 * pow(edge, 1.8)) * (.27 + .73 * swirl) * (1. - smoothstep(.055, .31, back));
+        }
+        gl_FragColor = vec4(color, alpha * wake);
+        #include <fog_fragment>
       }`,
   });
-  const mesh = new THREE.Mesh(g, m);
-  mesh.frustumCulled = false;
-  return mesh;
+  const shell = (start: number, end: number, r0: number, r1: number) => {
+    const g = new THREE.CylinderGeometry(r0, r1, end - start, 48, start === 0 ? 1 : 84, true);
+    g.rotateX(Math.PI / 2);
+    g.translate(0, 0, -(start + end) / 2);
+    const mesh = new THREE.Mesh(g, m);
+    mesh.renderOrder = 1090; // after water and window glass
+    return mesh;
+  };
+  const cone = shell(0, 0.14, 0.0002, 0.067);
+  cone.add(shell(0.0535, 0.38, 0.003, 0.023));
+  return cone;
 }
