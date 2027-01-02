@@ -76,7 +76,13 @@ export const mission: MissionDef = {
 
     ctx.setGround((x, z) => {
       const dx = x - hull.position.x, dz = z - hull.position.z, c = Math.cos(hull.rotation.y), n = Math.sin(hull.rotation.y), lx = dx * c - dz * n, lz = dx * n + dz * c;
-      if (Math.abs(lx) < 1.15 && lz > -3.9 && lz < 2.4) return launch.deckPoint('stern', v).y + 0.4 * smooth(0.62, 0.3, Math.abs(lx)) * smooth(0.62, 0.3, Math.abs(lz + 2.58)); // engine box, with sloped sides so that a falling body slides off
+      if (Math.abs(lx) < 1.15 && lz > -4.16 && lz < 2.4) {
+        // The narrow standing area is between the engine cover and the padded
+        // stern bench. Both must support a fall as the launch travels.
+        const cover = 0.4 * smooth(0.62, 0.3, Math.abs(lx)) * smooth(0.62, 0.3, Math.abs(lz + 2.58));
+        const bench = (0.495 + 0.3 * smooth(-3.94, -4.04, lz)) * smooth(-3.47, -3.56, lz) * smooth(1, 0.88, Math.abs(lx));
+        return launch.deckPoint('stern', v).y + Math.max(cover, bench);
+      }
       return lake.floor(x, z);
     });
 
@@ -104,13 +110,14 @@ export const mission: MissionDef = {
     const ride = (r: Rider, dt: number) => {
       const a = r.actor; if (!r.on) return;
       if (!a.alive) { // the body travels with the deck
-        (a as unknown as { carry(by: THREE.Vector3, inside: (p: THREE.Vector3) => void): void }).carry(delta, (p) => {
+        a.carry(delta, (p) => {
           hull.worldToLocal(v.copy(p)); const x = THREE.MathUtils.clamp(v.x, -0.94, 0.94), z = THREE.MathUtils.clamp(v.z, -3.9, 1.6);
           if (x !== v.x || z !== v.z) { hull.localToWorld(v.set(x, v.y, z)); p.x = v.x; p.z = v.z; } // hull sides
         });
         return;
       }
       r.blend = Math.min(1, r.blend + dt / 1.1);
+      if (r.blend === 1) a.carrier = hull;
       launch.deck.localToWorld(v.copy(r.seat)); const e = r.blend * r.blend * (3 - 2 * r.blend);
       if (r.blend < 1) { v.lerpVectors(r.from, v, e); v.y += Math.sin(e * Math.PI) * 0.12; }
       const yaw = hull.rotation.y + r.turn, body = a as unknown as { yaw: number; yawGoal: number | null }; body.yawGoal = null;

@@ -5,13 +5,13 @@
  *   node tools/aim.mjs --check m01 [m02 …]  fires with the chest on the mark, turrets as the briefing says, in the wind of the moment
  */
 import { chromium } from 'playwright-core';
-import { takeSlot } from './slot.mjs';
+import { ANGLE, takeSlot } from './slot.mjs';
 import sharp from 'sharp';
 const a = process.argv.slice(2);
 const check = a.includes('--check');
 const SIZE = 1000;
 await takeSlot();
-const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--mute-audio'] });
+const browser = await chromium.launch({ channel: 'chrome', headless: true, args: [ANGLE, '--enable-gpu', '--ignore-gpu-blocklist', '--mute-audio'] });
 let failed = 0;
 for (const id of a.filter((x) => !x.startsWith('--'))) {
   const page = await browser.newPage({ viewport: { width: SIZE, height: SIZE } });

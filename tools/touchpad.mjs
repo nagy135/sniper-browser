@@ -22,11 +22,13 @@ const wait = (ms) => page.waitForTimeout(ms);
 const key = async (k, ms = 700) => { await page.keyboard.press(k); await wait(ms); return state(); };
 try {
   await page.goto(base, { timeout: 60000 });
-  await until('title');
-  await page.keyboard.press('Enter');
-  await until('briefing'); await wait(400); await snap('briefing-mouse');
-  await page.locator('label:has(input[name=pointer][value=touchpad])').click(); await wait(200); await snap('briefing');
-  await page.getByRole('button', { name: 'Deploy' }).click();
+  await until('ready', 90000); await wait(400); await snap('ready-mouse');
+  await page.keyboard.press('Tab'); await page.locator('.intel-layer .dossier').waitFor({ state: 'visible' });
+  await wait(400); await snap('briefing');
+  await page.getByRole('button', { name: 'Close briefing' }).click();
+  await page.locator('label:has(input[name=pointer][value=touchpad])').click(); await wait(200); await snap('ready');
+  check('the opening waits for a gesture', await page.evaluate(() => game.session.time === 0 && !game.input.active));
+  await page.getByRole('button', { name: 'Click to aim' }).click();
   await until('hud', 90000); await wait(800);
   let s = await key('KeyZ', 1500);
   check('the tutorial names the touchpad controls', s.objective.includes('(V)'), s.objective);
@@ -75,4 +77,5 @@ try {
   console.log(`stopped: ${e.message.split('\n')[0]}`); await snap('stopped'); process.exitCode = 1;
 }
 console.log(problems.size ? [...problems].join('\n') : 'no errors');
+if (problems.size) process.exitCode = 1;
 await browser.close();

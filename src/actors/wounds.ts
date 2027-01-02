@@ -82,7 +82,7 @@ interface Site { at: THREE.Vector3; from: number; to: number }
 /** The stains of one actor: room for two hits, each with the way in and the way out. */
 export class Bleeding {
   private readonly own: { mesh: THREE.SkinnedMesh; material: THREE.Material; wounds: Wounds }[];
-  private readonly growing: { point: THREE.Vector4; from: number; to: number; age: number }[] = [];
+  private readonly growing = new Map<THREE.Vector4, { from: number; to: number; at: number }>();
   private hits = 0;
 
   constructor(meshes: THREE.SkinnedMesh[]) {
@@ -94,9 +94,15 @@ export class Bleeding {
   }
 
   /** World matrices must be current. */
-  hit(sites: [Site, Site]): void {
+  hit(at: number, sites: [Site, Site]): void {
+    if (!this.own.length) return;
     const slot = (this.hits++ % 2) * 2;
     sites.forEach((site, s) => {
+      for (const { wounds } of this.own) {
+        const previous = wounds.points[slot + s];
+        this.growing.delete(previous);
+        previous.w = 0;
+      }
       const near = this.own.map(({ mesh }) => {
         const p = mesh.geometry.attributes.position; let best = Infinity, index = 0;
         const step = p.count > 6000 ? 2 : 1;
@@ -110,15 +116,16 @@ export class Bleeding {
         if (near[n].distance > REACH) return;
         const m = skinMatrix(mesh, near[n].index); wounds.scale.value = m.getMaxScaleOnAxis();
         v.copy(surface).applyMatrix4(m.invert()); const point = wounds.points[slot + s].set(v.x, v.y, v.z, site.from);
-        this.growing.push({ point, from: site.from, to: site.to, age: 0 });
+        this.growing.set(point, { from: site.from, to: site.to, at });
       });
     });
   }
 
-  update(dt: number): void {
-    for (let i = this.growing.length - 1; i >= 0; i--) {
-      const g = this.growing[i]; g.age += dt; g.point.w = g.from + (g.to - g.from) * (1 - Math.exp(-g.age / 1.5));
-      if (g.age > 12) this.growing.splice(i, 1);
+  /** Absolute actor time lets the replay wind back just the last hit, keeping earlier ones. */
+  show(time: number): void {
+    for (const [point, g] of this.growing) {
+      const age = time - g.at;
+      point.w = age < 0 ? 0 : g.from + (g.to - g.from) * (1 - Math.exp(-age / 1.5));
     }
   }
 

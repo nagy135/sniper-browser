@@ -12,10 +12,19 @@ a small hide and never clears rooms. Shooting anyone except the target fails the
 3. **Know who you shoot.** Several missions hide the target among other people. The briefing lists "tells" that the player must observe.
 4. **Weight.** Hits leave marks on clothing and nearby surfaces. The Blood setting disables blood and visible wounds. Fictional places, people and organisations only.
 
+## Taking the rifle
+The first unfinished contract opens in the hide. One gesture captures the pointer and starts the mission. Every contract is
+available from Missions. Tab opens the full briefing and pauses play. H keeps the live view and shows identification details.
+First Light opens with Harrow beside the car, with a second stationary opportunity during his phone call.
+
 ## After the hit
 The shot takes nothing out of the player's hands. The round flies in real time, the target falls in the scope, and the player can keep aiming.
 Once the body lies still (2.4 to 4 s) the kill cam replays the shot from close up; a click skips it. The replay shows recorded movement
 (`core/tape.ts`), so it always matches what was seen. The fall is a rigid-body simulation (`actors/ragdoll.ts`): muscles let go, gravity does the rest.
+
+Arm and leg hits on the target layer a side-specific response over the live animation and escape script. A struck hand can
+drop its prop. On a fatal hit, the body inherits the actor’s motion relative to any moving deck. The recording includes
+dropped props and restores the timing of clothing and ground stains. Disabling Blood leaves the motion intact.
 
 Head shots (`actors/wound.ts`): the head materials are cut open in the shader along the real path of the bullet, `skull()` fills the opening, and
 fragments, hats and glasses fly off. Spray, wall and ground stains and the pool belong to the actor, so the recording shows them too; only the
@@ -23,7 +32,7 @@ opening itself is switched with `showWound()` when the replay starts. All its ma
 
 ## Controls
 Mouse aim · RMB scope · LMB fire · Wheel zoom · Shift hold breath · C crouch · Z prone (X = prone too) · WASD move inside the hide ·
-Q/E lean · R reload/cycle · B binocular rangefinder · F range the point under the crosshair · ↑↓ elevation turret · ←→ windage turret · Backspace zero turrets · Tab intel · Esc pause
+Q/E lean · R reload/cycle · B binocular rangefinder · F range the point under the crosshair · ↑↓ elevation turret · ←→ windage turret · Backspace zero turrets · Tab briefing · H target card · Esc pause
 
 ## Missions
 | # | Codename | Setting | Range | Twist |

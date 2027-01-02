@@ -7,7 +7,7 @@ import { Hud, KillCam } from './hud';
 import * as S from './screens';
 import { assetUrl, el, pick, reducedMotion } from './util';
 
-const MENUS: ReadonlySet<Screen> = new Set(['title', 'missions', 'briefing', 'pause', 'debrief', 'settings', 'controls']);
+const MENUS: ReadonlySet<Screen> = new Set(['title', 'missions', 'briefing', 'ready', 'pause', 'debrief', 'settings', 'controls']);
 type ShowData = { mission?: MissionDef; result?: MissionResult; hasNext?: boolean };
 
 function webgl2(): boolean {
@@ -29,7 +29,7 @@ class GameUi implements Ui {
   private readonly hudView = new Hud();
   private readonly cam = new KillCam();
   private readonly menu = el('<main class="screen"></main>');
-  private readonly intel = el('<div class="intel-layer" inert></div>');
+  private readonly intel = el('<div class="intel-layer" role="dialog" aria-modal="true" aria-label="Target briefing" inert></div>');
   private readonly aim = el('<div class="aim-layer" inert></div>');
   private readonly subs = el('<div class="subtitles" aria-live="polite"></div>');
   private readonly toasts = el('<div class="toasts" role="status"></div>');
@@ -38,11 +38,13 @@ class GameUi implements Ui {
   private current: Screen = 'none';
   private back: Screen = 'title';
   private mission: MissionDef | undefined;
+  private readyMission: MissionDef | undefined;
   private selected = '';
   private shownAt = 0;
   private lastTip = -1;
   private blocked = false;
   private intelOpen = false;
+  private resumeAfterIntel = false;
   private aimView = -1; // which picture of the aiming hint is open
   private aimFrom: HTMLElement | null = null;
   private subTimer = 0;
@@ -67,7 +69,7 @@ class GameUi implements Ui {
     this.menu.addEventListener('submit', (e) => e.preventDefault());
     this.intel.addEventListener('click', (e) => {
       const act = (e.target as Element).closest<HTMLElement>('[data-act]')?.dataset.act;
-      if (act === 'close-intel') this.toggleIntel(false);
+      if (act === 'close-intel' || e.target === this.intel) this.closeIntel();
       else if (act === 'aim-hint') this.showAim(0);
     });
     this.aim.addEventListener('click', (e) => {
@@ -93,15 +95,18 @@ class GameUi implements Ui {
   screen(): Screen { return this.current; }
 
   show(screen: Screen, data: ShowData = {}): void {
-    if (this.blocked) { this.current = screen; return; }
+    if (this.blocked) return;
     const from = this.current;
     if (data.mission) this.mission = data.mission;
     if (data.result) this.mission = this.list.find((m) => m.id === data.result?.missionId) ?? this.mission;
-    if ((screen === 'settings' || screen === 'controls') && from !== 'settings' && from !== 'controls') this.back = from === 'pause' ? 'pause' : 'title';
+    if ((screen === 'settings' || screen === 'controls') && from !== 'settings' && from !== 'controls') this.back = from;
+    if (screen === 'ready') this.readyMission = this.mission;
+    if (screen === 'loading' || screen === 'hud') this.readyMission = undefined;
     this.current = screen;
     this.shownAt = performance.now();
     this.root.dataset.screen = screen;
     this.root.classList.toggle('at-title', screen === 'title' || ((screen === 'settings' || screen === 'controls') && this.back === 'title'));
+    this.resumeAfterIntel = false;
     this.toggleIntel(false);
     this.showAim(-1);
     this.loadBar = this.loadLabel = null;
@@ -118,6 +123,7 @@ class GameUi implements Ui {
       case 'missions': html = S.missions(this.list, this.progress); break;
       case 'briefing': if (m) html = S.briefing(m); break;
       case 'loading': html = S.loading(m); break;
+      case 'ready': if (m) html = S.ready(m); break;
       case 'pause': html = S.pause(m); break;
       case 'settings': html = S.settings(); break;
       case 'controls': html = S.controls(); break;
@@ -130,7 +136,7 @@ class GameUi implements Ui {
     if (!html) { (document.activeElement as HTMLElement | null)?.blur?.(); return; }
 
     if (screen === 'missions') this.setupMissions();
-    if ((screen === 'briefing' || screen === 'loading') && m) this.menu.prepend(this.picture(m, 1600, 900));
+    if ((screen === 'briefing' || screen === 'loading') && m && m.index > 0) this.menu.prepend(this.picture(m, 1600, 900));
     this.fillSettings();
     if (screen === 'loading') this.setupLoading();
     if (screen === 'pause' && from === 'hud' && !document.hasFocus()) { this.loseFocus(); return; }
@@ -147,7 +153,7 @@ class GameUi implements Ui {
   /* ---- navigation ---- */
   private nextUp(): MissionDef | undefined {
     const open = this.list.filter((m) => this.progress.unlocked.includes(m.id));
-    return open.find((m) => !this.progress.completed[m.id]) ?? open.at(-1) ?? this.list[0];
+    return open.find((m) => !this.progress.completed[m.id]) ?? open[0] ?? this.list[0];
   }
 
   private onClick(e: MouseEvent): void {
@@ -156,7 +162,7 @@ class GameUi implements Ui {
     if (act) { this.act(act); return; }
     const panel = target.closest<HTMLElement>('.panel');
     if (panel?.dataset.id) {
-      if (panel.dataset.id === this.selected) this.openBriefing(this.selected);
+      if (panel.dataset.id === this.selected) this.deploy(this.selected);
       else this.select(panel.dataset.id);
     }
   }
@@ -164,11 +170,12 @@ class GameUi implements Ui {
   private act(name: string): void {
     const m = this.mission;
     switch (name) {
-      case 'play': { const n = this.nextUp(); if (n) this.show('briefing', { mission: n }); break; }
-      case 'missions': this.selected = ''; this.show('missions'); break;
+      case 'play': { const n = this.nextUp(); if (n) this.deploy(n.id); break; }
+      case 'missions': this.selected = this.readyMission?.id ?? ''; this.show('missions'); break;
       case 'settings': case 'controls': this.show(name); break;
       case 'brief': this.openBriefing(this.selected); break;
-      case 'deploy': if (m) this.actions.startMission(m.id); break;
+      case 'start': this.deploy(this.selected); break;
+      case 'deploy': if (m) this.deploy(m.id); break;
       case 'resume': this.actions.resume(); break;
       case 'retry': this.actions.retry(); break;
       case 'next': this.actions.nextMission(); break;
@@ -183,7 +190,18 @@ class GameUi implements Ui {
   private goBack(): void {
     if (this.current === 'settings' || this.current === 'controls') this.show(this.back);
     else if (this.current === 'briefing') { this.selected = this.mission?.id ?? ''; this.show('missions'); }
-    else if (this.current === 'missions') this.show('title');
+    else if (this.current === 'missions') {
+      if (this.readyMission) this.show('ready', { mission: this.readyMission });
+      else this.show('title');
+    }
+  }
+
+  private deploy(id: string): void {
+    if (!this.progress.unlocked.includes(id)) return;
+    if (this.readyMission?.id === id) {
+      this.show('ready', { mission: this.readyMission });
+      this.actions.resume();
+    } else this.actions.startMission(id);
   }
 
   private openBriefing(id: string): void {
@@ -195,12 +213,17 @@ class GameUi implements Ui {
     if (this.blocked || e.ctrlKey || e.metaKey || e.altKey) return;
     const take = (): void => { e.preventDefault(); e.stopImmediatePropagation(); };
     if (this.current === 'hud') {
-      if (e.code === 'Tab') { e.preventDefault(); if (!e.repeat) this.toggleIntel(); }
+      if (e.code === 'Tab') {
+        take();
+        if (e.repeat) return;
+        this.actions.pause();
+        this.resumeAfterIntel = true;
+        this.toggleIntel(true);
+      }
       if (e.code === 'KeyH' && this.mission) {
         take();
         if (e.repeat) return;
-        if (this.intelOpen) { this.toggleIntel(false); this.hudView.showTarget(this.mission); }
-        else this.hudView.showTarget(this.hudView.targetShown ? null : this.mission);
+        this.hudView.showTarget(this.hudView.targetShown ? null : this.mission);
       }
       return;
     }
@@ -209,10 +232,18 @@ class GameUi implements Ui {
       if (e.code === 'Escape') { take(); if (!e.repeat) this.showAim(-1); }
       return;
     }
-    if (this.intelOpen && (e.code === 'Escape' || e.code === 'Tab')) { take(); this.toggleIntel(false); return; }
+    if (this.intelOpen) {
+      if (e.code === 'Escape' || e.code === 'Tab') { take(); if (!e.repeat) this.closeIntel(); }
+      if (e.code === 'Enter' && document.activeElement?.matches('.dossier')) { take(); if (!e.repeat) this.showAim(0); }
+      return;
+    }
+    if (this.current === 'ready') {
+      if (e.code === 'Tab' && !e.shiftKey) { take(); if (!e.repeat) this.toggleIntel(true); return; }
+      if (e.code === 'Enter' && document.activeElement === document.body) { take(); if (!e.repeat) this.actions.resume(); return; }
+    }
     if (e.code === 'Escape') {
       // The key press that opened the pause menu must not close it again.
-      if (e.repeat || performance.now() - this.shownAt < 250) return;
+      if (e.repeat || (this.current === 'pause' && performance.now() - this.shownAt < 250)) return;
       if (this.current === 'pause') { take(); this.actions.resume(); }
       else if (this.current !== 'title' && this.current !== 'debrief') { take(); this.goBack(); }
       return;
@@ -259,7 +290,6 @@ class GameUi implements Ui {
       p.classList.toggle('on', on);
       const hit = pick(p, '.panel-hit');
       hit.setAttribute('aria-expanded', String(on));
-      p.querySelector('.primary')?.setAttribute('tabindex', on ? '0' : '-1');
       pick(p, '.panel-info').toggleAttribute('inert', !on);
       if (on && focus) hit.focus({ preventScroll: true });
       if (on) p.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -333,17 +363,28 @@ class GameUi implements Ui {
     this.hudView.update(state);
   }
 
-  toggleIntel(open = !this.intelOpen): void {
+  private closeIntel(): void {
+    const resume = this.resumeAfterIntel;
+    this.resumeAfterIntel = false;
+    this.toggleIntel(false);
+    if (resume) this.actions.resume();
+  }
+
+  private toggleIntel(open: boolean): void {
     if (open === this.intelOpen || (open && !this.mission)) return;
     this.intelOpen = open;
     if (!open) this.showAim(-1);
     if (open && this.mission) {
-      this.intel.innerHTML = `<button class="intel-close" data-act="close-intel" aria-label="Close briefing"><kbd>Tab</kbd>Close</button>${S.dossier(this.mission)}`;
-      this.hudView.recallObjective();
+      this.intel.innerHTML = `<button class="intel-close" data-act="close-intel" aria-label="Close briefing"><kbd>Tab</kbd>${this.resumeAfterIntel ? 'Resume' : 'Close'}</button>${S.dossier(this.mission)}`;
     }
     this.intel.inert = !open;
+    this.menu.inert = open;
     this.root.classList.toggle('intel-open', open);
-    if (this.current === 'pause') (open ? this.intel : this.menu).querySelector<HTMLElement>(open ? '.aim-hint' : '[data-act="intel"]')?.focus({ preventScroll: true });
+    if (open) pick(this.intel, '.sheet').focus({ preventScroll: true });
+    else {
+      this.hudView.recallObjective();
+      this.menu.querySelector<HTMLElement>(this.current === 'ready' ? '.take-rifle' : '[data-act="intel"]')?.focus({ preventScroll: true });
+    }
   }
 
   /** The aiming hint lies on top of the briefing, before a mission or while it is paused. -1 closes it. */
@@ -358,7 +399,7 @@ class GameUi implements Ui {
       this.aim.innerHTML = aimHint(m, view, this.settings.difficulty);
     }
     this.aim.inert = !open;
-    this.menu.inert = open;
+    this.menu.inert = open || this.intelOpen;
     this.intel.inert = open || !this.intelOpen;
     this.root.classList.toggle('aim-open', open);
     if (open) this.aim.querySelector<HTMLElement>(`[data-view="${view}"], [data-act="close-aim"]`)?.focus({ preventScroll: true });

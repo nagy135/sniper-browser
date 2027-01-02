@@ -1,6 +1,6 @@
 /**
  * Every UI screen with mock data.
- *   /dev-ui.html?screen=title|missions|briefing|loading|hud|scope|spotter|killcam|intel|pause|focus|settings|controls|debrief|fail|unsupported
+ *   /dev-ui.html?screen=title|missions|briefing|loading|ready|hud|scope|spotter|killcam|intel|pause|focus|settings|controls|debrief|fail|unsupported
  *   &bg=dark|bright|snow  &alarm=suspicious|alarmed  &busy=1 (everything on)  &new=1 (fresh profile)  &live=1 (animate)
  */
 import * as THREE from 'three';
@@ -102,6 +102,7 @@ const ui = createUi();
 const log = (name: string) => (...a: unknown[]): void => { console.info('action', name, ...a); };
 ui.mount(root, {
   startMission: (id) => { log('startMission')(id); ui.show('loading', { mission: missions.find((m) => m.id === id) }); },
+  pause: () => ui.show('pause'),
   retry: log('retry'), nextMission: log('nextMission'), resume: () => { log('resume')(); ui.show('hud'); },
   quitToMenu: () => { log('quitToMenu')(); ui.show('title'); }, changeSettings: log('changeSettings'),
 }, missions, settings, progress);
@@ -126,7 +127,7 @@ const state: HudState = {
 const mission = missions[1];
 switch (screen) {
   case 'missions': case 'settings': case 'controls': case 'title': ui.show(screen); break;
-  case 'briefing': ui.show('briefing', { mission }); break;
+  case 'ready': case 'briefing': ui.show(screen, { mission }); break;
   case 'loading': ui.show('loading', { mission }); ui.loading(0.62, 'Placing the guests'); break;
   case 'debrief': ui.show('debrief', { result: result(true), hasNext: true }); break;
   case 'fail': ui.show('debrief', { result: result(false), hasNext: true }); break;

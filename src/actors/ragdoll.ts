@@ -16,7 +16,7 @@ const FRICTION = 0.62;
 const HEAD_UP = 0.1; // centre of the skull above the head bone
 
 /** A sphere on a body that touches the ground and the walls */
-interface Ball { at: Vec; r: number; grip: number; ground: number; normal: Vec; age: number; touching: boolean; speed: number; now: Vec }
+interface Ball { at: Vec; r: number; grip: number; ground: number; normal: Vec; age: number; contact: Vec | null; speed: number; now: Vec }
 interface Body {
   name: string; m: number; /** Inverse mass and inverse inertia along the local axes; x runs along the bone */ im: number; ii: Vec;
   x: Vec; q: Quat; v: Vec; w: Vec; px: Vec; pq: Quat; x0: Vec; q0: Quat; inv0: Quat;
@@ -31,6 +31,10 @@ interface Joint {
   hinge: boolean; min: number; max: number;
   /** Muscle: holds the pose of the last living moment, bent by `flex` about `axis` (parent space) while it gives way */
   rel: Quat; axis: Vec; flex: number; ramp: number; k: number; from: number; to: number; rest: number; damping: number;
+  /** A brief contraction, in parent space, before the muscle loses tone */
+  flinch?: Quat;
+  /** Passive tension returns a buckled leg to its original length on landing */
+  straighten?: boolean;
 }
 interface Pair { a: Body; b: Body; min: number }
 interface Drive { bone: THREE.Bone; body: Body; p: Vec; q: Quat; blend?: Body }
@@ -53,10 +57,8 @@ function turn(q: Quat, w: Vec, k: number): void {
  * Rigid-body ragdoll (extended position-based dynamics) seeded from the animated pose: sixteen bodies with human masses,
  * joints with anatomical limits, dry friction and no bounce.
  *
- * Nothing steers the fall. The muscles hold the last pose and let go one after the other. When the brain is hit they go
- * limp at once, or cramp for a moment so that the body topples stiffly. Otherwise one leg gives way before the other
- * while the trunk curls around the wound. Gravity does the rest, so every
- * body lies where and how it dropped.
+ * The impact loads one body. The shoulders recoil, the trunk curls and one leg loses support before the other.
+ * A head hit bypasses that reflex. Gravity, momentum and contact determine where the body comes to rest.
  */
 export class Ragdoll {
   settled = false;
@@ -75,14 +77,14 @@ export class Ragdoll {
   private quiet = 0;
   /** Brain hit: how long every muscle cramps before it goes limp, 0 when it goes limp at once */
   private brain = false;
-  private readonly cramp = Math.random() < 0.45 ? 0.16 + Math.random() * 0.22 : 0;
+  private readonly cramp = Math.random() < 0.3 ? 0.09 + Math.random() * 0.15 : 0;
 
   constructor(
     private readonly bones: BoneMap, private readonly root: THREE.Bone, private readonly scale: number, velocity: Vec, impulse: Vec, zone: BodyZone, hit: Vec,
     private readonly ground: (x: number, z: number, y: number) => number, private readonly onImpact: () => void, dress = false, private readonly walls: THREE.Plane[] = [],
   ) {
     this.build(dress);
-    this.muscles(zone);
+    this.muscles(zone, hit, impulse);
     this.launch(velocity, impulse, zone, hit);
     this.track();
   }
@@ -122,7 +124,7 @@ export class Ragdoll {
         balls: balls.map(([p, radius, grip = 1]) => {
           const g = this.ground(p.x, p.z, p.y + 0.4);
           // Whatever already touches the ground in the pose starts exactly on it
-          return { at: local(p), r: clamp(p.y - g, 0.008, radius * s), grip, ground: g, normal: V(0, 1, 0), age: 0, touching: false, speed: 0, now: p.clone() };
+          return { at: local(p), r: clamp(p.y - g, 0.008, radius * s), grip, ground: g, normal: V(0, 1, 0), age: 0, contact: null, speed: 0, now: p.clone() };
         }),
       };
       this.bodies.push(made);
@@ -227,36 +229,73 @@ export class Ragdoll {
   }
 
   /** Which muscles let go when, and how the body reacts in the moment before */
-  private muscles(zone: BodyZone): void {
+  private muscles(zone: BodyZone, hit: Vec, impulse: Vec): void {
     const j = (a: string, b: string) => this.joints.find((x) => x.a.name === a && x.b.name === b)!;
     const local = (x: Joint, v: Vec) => x.axis.copy(v).applyQuaternion(x.a.inv0);
     const left = wpos(this.bones.L_Thigh, V()).sub(wpos(this.bones.R_Thigh, V())).normalize();
     const brain = (this.brain = zone === 'head' || zone === 'neck');
     const spine = [j('pelvis', 'belly'), j('belly', 'chest')], neck = j('chest', 'head');
-    const curl = brain ? 0 : zone === 'chest' ? 9 : 15; // degrees per spine joint
+    const curl = brain ? 0 : zone === 'chest' ? 11 : 16; // degrees per spine joint
     const { cramp } = this, limp = cramp + 0.12;
     for (const x of spine) { local(x, left); Object.assign(x, brain ? { from: cramp, to: limp, ramp: 0.08, flex: cramp ? -7 * RAD : 0, rest: 3 } : { from: 0.35, to: 1.05, ramp: 0.3, flex: curl * RAD }); }
     local(neck, left);
-    Object.assign(neck, brain ? { from: 0, to: 0.06, rest: 0.6 } : { from: 0.25, to: 0.8, ramp: 0.35, flex: 20 * RAD });
+    Object.assign(neck, brain ? { from: 0, to: 0.06, rest: 0.6 } : { from: 0.25, to: 0.8, ramp: 0.28, flex: 20 * RAD });
 
-    // One leg always fails first: that decides which way the body turns and tips
-    const first = Math.random() < 0.5 ? 'L' : 'R';
+    const chest = spine[1].b;
+    const across = wpos(this.bones.L_UpperArm, V()).sub(wpos(this.bones.R_UpperArm, V())).normalize();
+    const up = chest.wb.clone().sub(chest.wa).normalize();
+    const offset = hit.clone().sub(chest.x);
+    const side = clamp(offset.dot(across) / (0.12 * this.scale), -1, 1);
+    if (!brain) {
+      // Recoil at the ribs, with the head lagging behind. A hit away from the centre
+      // turns the nearer shoulder first. A lower hit makes the trunk fold instead.
+      const kick = impulse.clone().normalize();
+      const turn = clamp(offset.cross(kick).dot(up) / (0.12 * this.scale), -1, 1);
+      const bend = zone === 'chest' ? up.clone().cross(kick) : left.clone();
+      const flinch = (x: Joint, axis: Vec, degrees: number) => {
+        if (axis.lengthSq() < 1e-6) return;
+        x.flinch = Q().setFromAxisAngle(axis.clone().normalize().applyQuaternion(x.a.inv0), degrees * RAD);
+      };
+      flinch(neck, bend, -7);
+      flinch(spine[1], bend.addScaledVector(up, turn * 1.4), 12 + 6 * Math.abs(turn));
+      flinch(spine[0], left, zone === 'chest' ? 3 : 7);
+    }
+
+    // The leg under the hit tends to buckle first. A central hit can go either way.
+    const first = Math.random() < (brain ? 0.5 : 0.5 + 0.5 * side) ? 'L' : 'R';
     for (const S of ['L', 'R']) {
       const lead = S === first, hip = j('pelvis', `thigh${S}`), knee = j(`thigh${S}`, `calf${S}`), ankle = j(`calf${S}`, `foot${S}`);
-      const wait = brain ? cramp + (lead ? 0 : 0.03 + Math.random() * 0.09) : zone === 'leg' ? (lead ? 0 : 0.3) : (lead ? 0.05 : 0.3) + Math.random() * 0.12;
-      const fade = brain ? 0.12 : 0.32 + Math.random() * 0.12;
+      const wait = brain ? cramp + (lead ? 0 : 0.03 + Math.random() * 0.09) : zone === 'leg' ? (lead ? 0 : 0.3) : (lead ? 0.04 : 0.26) + Math.random() * 0.1;
+      const fade = brain ? 0.12 : 0.27 + Math.random() * 0.12;
       local(hip, left); local(ankle, left); knee.axis.copy(knee.ta);
-      Object.assign(hip, { from: wait, to: wait + fade * 1.3, ramp: wait + fade, flex: -(lead ? 20 : 4) * RAD });
-      Object.assign(knee, { from: wait, to: wait + fade, ramp: wait + fade, flex: (lead ? 50 : 16) * RAD });
-      Object.assign(ankle, { from: wait, to: wait + fade * 1.2, ramp: wait + fade, flex: -(lead ? 18 : 6) * RAD });
-      // Dead legs do not stay tucked under the body: nothing bends them, and the tissue draws them straight
-      if (brain) { hip.flex = knee.flex = ankle.flex = 0; hip.rest = 30; knee.rest = 14; for (const b of this.bodies) if (b.name === `foot${S}`) for (const x of b.balls) x.grip *= 0.5; }
+      Object.assign(hip, { from: wait, to: wait + fade * 1.3, ramp: wait + fade, flex: -(lead ? 30 : 10) * RAD });
+      Object.assign(knee, { from: wait, to: wait + fade, ramp: wait + fade, flex: (lead ? 65 : 28) * RAD });
+      Object.assign(ankle, { from: wait, to: wait + fade * 1.2, ramp: wait + fade, flex: -(lead ? 23 : 8) * RAD });
+      if (brain) {
+        // Unlock the loaded knee as support vanishes. The other foot can slide
+        // under the body. Passive tension straightens the legs again on landing.
+        hip.flex = -(lead ? 16 : 4) * RAD;
+        knee.flex = (lead ? 32 : 9) * RAD;
+        ankle.flex = -(lead ? 12 : 4) * RAD;
+        hip.rest = 30;
+        knee.rest = 14;
+        hip.straighten = knee.straighten = true;
+        for (const x of ankle.b.balls) x.grip *= 0.5;
+      }
 
       const shoulder = j('chest', `upper${S}`), elbow = j(`upper${S}`, `fore${S}`), wrist = j(`fore${S}`, `hand${S}`);
       local(shoulder, left); elbow.axis.copy(elbow.ta);
-      const reach = brain ? 0 : lead ? 1 : 0.55; // the hands start towards the wound but do not get there
-      Object.assign(shoulder, brain ? { from: cramp, to: limp, ramp: 0.1, flex: cramp ? -14 * RAD : 0 } : { from: 0.3, to: 0.85, ramp: 0.4, flex: -16 * reach * RAD });
-      Object.assign(elbow, brain ? { from: cramp, to: limp, ramp: 0.1, flex: cramp ? 34 * RAD : 0 } : { from: 0.3, to: 0.9, ramp: 0.4, flex: 48 * reach * RAD });
+      // Draw the arms towards the ribs. Start from the current bend so a hand
+      // already raised to a phone or a rifle comes down as the grip goes slack.
+      const react = lead ? 0.21 : 0.33;
+      const upper = elbow.a.wb.clone().sub(elbow.a.wa);
+      const raised = angleAbout(up.clone().negate(), upper, across);
+      const elbowBend = upper.angleTo(elbow.b.wb.clone().sub(elbow.b.wa));
+      const arm = (lead ? -20 : -11) * RAD - clamp(raised, -1.2, 1.2) * 0.6;
+      const forearm = (lead ? 80 : 48) * RAD - elbowBend;
+      Object.assign(shoulder, brain ? { from: cramp, to: limp, ramp: 0.1, flex: cramp ? -14 * RAD : 0 } : { from: 0.3, to: 0.7, ramp: react, flex: arm });
+      Object.assign(elbow, brain ? { from: cramp, to: limp, ramp: 0.1, flex: cramp ? 34 * RAD : 0 } : { from: 0.3, to: 0.75, ramp: react, flex: forearm });
+      if (brain && elbowBend > 90 * RAD) Object.assign(elbow, { rest: 2, ramp: 0.4, flex: 48 * RAD - elbowBend });
       Object.assign(wrist, { from: 0, to: 0.3 });
     }
   }
@@ -266,7 +305,7 @@ export class Ragdoll {
     // Nobody stands in perfect balance, and a hit costs what there was: the body tips somewhere, more often away from the shot
     const brain = zone === 'head' || zone === 'neck';
     const way = Math.atan2(impulse.x, impulse.z) + (Math.random() + Math.random() - 1) * Math.PI;
-    const tip = brain ? 0.55 + Math.random() * 0.55 : 0.4 + Math.random() * 0.45;
+    const tip = brain ? 0.42 + Math.random() * 0.44 : 0.18 + Math.random() * 0.32;
     const sway = V(Math.sin(way) * tip, 0, Math.cos(way) * tip).multiplyScalar(clamp(1 - velocity.length() / 2, 0.2, 1));
     const feet = this.bodies.reduce((y, b) => Math.min(y, b.wa.y, b.wb.y), Infinity);
     for (const b of this.bodies) {
@@ -318,7 +357,7 @@ export class Ragdoll {
   carry(by: Vec, inside?: (point: Vec) => void): void {
     for (const b of this.bodies) {
       b.x.add(by);
-      if (inside) {
+      if (inside && !this.settled) {
         t1.copy(b.x);
         inside(b.x);
         t1.subVectors(b.x, t1);
@@ -328,6 +367,8 @@ export class Ragdoll {
       }
       for (const ball of b.balls) ball.age = 0;
     }
+    // At rest update() no longer runs. Keep the sleeping pose rigid on its deck.
+    if (this.settled) this.apply();
   }
 
   /** Lowest and highest point of the bones, for tests */
@@ -353,7 +394,7 @@ export class Ragdoll {
     const lying = this.down < 0 ? 0 : this.time - this.down;
     const drag = 0.15 + 5 * smoothstep(lying, 0.7, 2.2) + 30 * smoothstep(lying, 3.2, 4.5) + 30 * smoothstep(this.time, 7, 9);
     for (const b of this.bodies) {
-      const touching = b.balls.some((x) => x.touching);
+      const touching = b.balls.some((x) => x.contact);
       b.v.multiplyScalar(Math.max(0, 1 - drag * h));
       b.w.multiplyScalar(Math.max(0, 1 - (drag + (touching ? 3 : 0.2)) * h));
       b.v.y -= GRAVITY * h;
@@ -430,7 +471,14 @@ export class Ragdoll {
     if (k < 0.05) return;
     q1.copy(j.a.q);
     // Once limp, only the tissue pulls gently back to the middle
-    if (j.flex) q1.multiply(q2.setFromAxisAngle(j.axis, j.flex * smoothstep(this.time, 0.03, j.ramp)));
+    if (j.flex) {
+      const release = j.straighten && this.down >= 0 ? smoothstep(this.time - this.down, 0, 0.5) : 0;
+      q1.multiply(q2.setFromAxisAngle(j.axis, j.flex * smoothstep(this.time, 0.03, j.ramp) * (1 - release)));
+    }
+    if (j.flinch && this.time < 0.26) {
+      const weight = smoothstep(this.time, 0.02, 0.1) * (1 - smoothstep(this.time, 0.1, 0.26));
+      q1.multiply(q2.identity().slerp(j.flinch, weight));
+    }
     q1.multiply(j.rel);
     // Rotation that takes the child from where it is to where the muscle wants it
     q1.multiply(q3.copy(j.b.q).conjugate());
@@ -477,7 +525,7 @@ export class Ragdoll {
     const { h } = this;
     for (const ball of b.balls) {
       const r = t1.copy(ball.at).applyQuaternion(b.q), p = ball.now.copy(r).add(b.x);
-      ball.touching = false;
+      ball.contact = null;
       // The ground is looked up less often while the ball is well above it
       if (--ball.age <= 0) {
         ball.ground = this.ground(p.x, p.z, p.y + 0.4);
@@ -507,7 +555,8 @@ export class Ragdoll {
     // Speed of the point into the surface in this step; anything deeper than that is resolved gently
     const before = t2.copy(ball.at).applyQuaternion(b.pq).add(b.px), moved = t3.copy(r).add(b.x).sub(before);
     const into = moved.dot(n);
-    if (!ball.touching) { ball.touching = true; ball.speed = into / h; }
+    // The correction and its velocity limit must use the same surface normal.
+    if (!ball.contact) { ball.contact = n; ball.speed = into / h; }
     const push = Math.min(depth, Math.max(0, -into) + 0.5 * h);
     this.nudge(b, r, n, push);
     const slide = t3.addScaledVector(n, -into), length = slide.length();
@@ -523,15 +572,16 @@ export class Ragdoll {
   /** No bounce: what was pushed out of the ground must not fly up */
   private land(b: Body): void {
     for (const ball of b.balls) {
-      if (!ball.touching) continue;
-      const r = t1.copy(ball.at).applyQuaternion(b.q), n = ball.normal;
+      const n = ball.contact;
+      if (!n) continue;
+      const r = t1.copy(ball.at).applyQuaternion(b.q);
       const speed = t2.copy(b.w).cross(r).add(b.v).dot(n), allowed = Math.max(0, ball.speed);
       if (speed > allowed) {
         const m = t3.copy(r).cross(n), l = (allowed - speed) / (b.im + inertia(b, m, t4).dot(m));
         b.v.addScaledVector(n, l * b.im);
         b.w.addScaledVector(t4, l);
       }
-      if (this.down < 0 && (b.name === 'pelvis' || b.name === 'chest' || b.name === 'belly') && ball.normal.y > 0.3 && b.x.y - ball.ground < 0.35 * this.scale) {
+      if (this.down < 0 && (b.name === 'pelvis' || b.name === 'chest' || b.name === 'belly') && n === ball.normal && n.y > 0.3 && b.x.y - ball.ground < 0.35 * this.scale) {
         this.down = this.time;
         this.onImpact();
       }

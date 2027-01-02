@@ -24,15 +24,15 @@ export const mission: MissionDef = {
       'You are on a rock shelf above the southern face, 220 metres out. The sun comes up on your right, the air is still, and nobody has a reason to look up.',
     ],
     target: {
-      name: 'Leon Harrow', alias: 'The Middleman', description: 'Arms broker. Arrives by car, inspects the crate, speaks to the driver, then calls his buyer.',
+      name: 'Leon Harrow', alias: 'The Middleman', description: 'Arms broker. Just stepped out of the black car. He inspects the crate, speaks to the driver, then calls his buyer.',
       tells: ['Charcoal suit, no overcoat', 'Dark glasses, even at dawn', 'Carries his own briefcase', 'Walks away from the others to make his call'],
     },
     intel: [
       { label: 'Range', value: '220 m, slightly downhill' }, { label: 'Zero', value: '220 m. Hold dead on' }, { label: 'Wind', value: '1 m/s, ignore it' },
       { label: 'Others', value: 'Truck driver, quarry hand, one armed escort' }, { label: 'Window', value: 'About three minutes' },
     ],
-    objectives: ['Take up your position on the ledge'],
-    hints: ['Lie prone before you aim. The ledge carries the rifle.', 'Hold your breath only when you are ready to fire. You have about seven seconds.', 'He stands still during the phone call. There is no need to rush.'],
+    objectives: ['Identify Harrow beside the black car'],
+    hints: ['Lie prone before you aim. The ledge carries the rifle.', 'Hold your breath only when you are ready to fire. You have about seven seconds.', 'You have a clear shot by the car. If he moves, wait for his phone call.'],
   },
   env: {
     hdri: 'dawn_clear', hdriRotationDeg: 0, environmentIntensity: 0.42, backgroundIntensity: 0.8,
@@ -43,9 +43,12 @@ export const mission: MissionDef = {
     bloom: { strength: 0.5, threshold: 1.1, radius: 0.75 }, mirage: 0.04, weather: {}, air: { temperatureC: 7, pressureHpa: 1009, humidity: 0.88 },
   },
   wind: { bearingDeg: 250, speed: 0.8, gust: 0.5, gustPeriod: 14 },
-  aim: [{ label: 'On the phone', range: 210, inclineDeg: -7, bearingDeg: -2.3, at: 92 }],
+  aim: [
+    { label: 'By the car', range: 213, inclineDeg: -6.9, bearingDeg: 6.3, at: 5 },
+    { label: 'On the phone', range: 210, inclineDeg: -7, bearingDeg: -2.3, at: 84 },
+  ],
   shooter: {
-    position: [0, 26, 0], yawDeg: 7, pitchDeg: -6.5, stance: 'crouch', area: [[-3.2, -1.7], [3.4, -1.7], [4, 0.6], [3, 2.8], [-3, 2.8], [-3.8, 0.6]],
+    position: [0, 26, 0], yawDeg: 6.45, pitchDeg: -6.9, stance: 'crouch', area: [[-3.2, -1.7], [3.4, -1.7], [4, 0.6], [3, 2.8], [-3, 2.8], [-3.8, 0.6]],
     zeroRange: 220, magazine: 5, reserve: 5, minMagnification: 5, maxMagnification: 20,
   },
 
@@ -153,23 +156,20 @@ export const mission: MissionDef = {
     /* the car that brings him */
     const car = await createCar('#14161a');
     ctx.addDynamic(car.object);
-    /* headlight glare in the haze, so that the car can be spotted from the ledge without the scope */
-    const glare = glow('#ffe2b4', 8, 3);
-    glare.position.set(0, 0.95, 2.9);
-    car.object.add(glare);
-    const inbound = new THREE.CatmullRomCurve3([[190, -243], [150, -227], [110, -217.5], [70, -213], [44, -212.4], [CAR_SPOT[0], CAR_SPOT[1]]].map(([x, z]) => new THREE.Vector3(x, 0, z)));
     const outbound = new THREE.CatmullRomCurve3([[CAR_SPOT[0], CAR_SPOT[1]], [12, -211], [2, -204], [6, -196.5], [18, -197], [40, -206], [80, -214], [150, -228], [230, -252]].map(([x, z]) => new THREE.Vector3(x, 0, z)));
     const drive = (curve: THREE.CatmullRomCurve3, t: number) => follow(car, curve, t, ground);
-    drive(inbound, 0);
-    const engine = ctx.audio.loop('engine', { position: car.object.position, volume: 0.5, refDistance: 18 });
+    drive(outbound, 0);
+    car.setLights({ head: 0.25, brake: 0 });
+    const engine = ctx.audio.loop('engine', { position: car.object.position, volume: 0.08, refDistance: 18 });
     const generator = ctx.audio.loop('generator', { position: new THREE.Vector3(23.4, 1, -240.6), volume: 0.35, refDistance: 14 });
     ctx.audio.ambience({ wind: 0.22, birds: 0.6, industrial: 0.12, music: 0.18 }, 2);
 
     /* people */
     const callSeconds = ctx.difficulty === 'recruit' ? 58 : ctx.difficulty === 'ghost' ? 26 : 42;
     const routine: ActorStep[] = [
-      { do: 'hide' }, { do: 'waitFlag', flag: 'parked' }, { do: 'teleport', to: [CAR_DOOR[0], 0, CAR_DOOR[1]], face: 200 }, { do: 'show' },
-      { do: 'play', clip: 'look-around', seconds: 4, face: 215 },
+      // The window is open as soon as the player takes the rifle.
+      { do: 'play', clip: 'look-around', seconds: 5, face: 192 },
+      { do: 'play', clip: 'idle-waiting', seconds: 6, face: 214 },
       { do: 'walk', to: [10, -211] }, { do: 'walk', to: [CRATE[0] + 0.3, CRATE[1] + 0.25] }, { do: 'emit', event: 'at-crate' },
       { do: 'play', clip: 'work', seconds: 9, face: 0 }, { do: 'play', clip: 'thoughtful', seconds: 6, face: 40 },
       { do: 'walk', to: [2.8, -216.5] }, { do: 'emit', event: 'talking' },
@@ -185,8 +185,6 @@ export const mission: MissionDef = {
       { do: 'play', clip: 'startled', seconds: 0.9 }, { do: 'show' }, { do: 'run', to: [14, -209.2] }, { do: 'run', to: CAR_DOOR }, { do: 'emit', event: 'at-door' },
       { do: 'play', clip: 'crouch', seconds: 2.2, face: 0 }, { do: 'play', clip: 'idle-nervous', seconds: 5.5, face: 200 }, { do: 'hide' }, { do: 'emit', event: 'fled' }, { do: 'play', clip: 'idle-1', seconds: 5 },
     ];
-    /* still in the car when the shot falls: nobody gets out, the car itself is the escape */
-    const inside: ActorStep[] = [{ do: 'hide' }, { do: 'play', clip: 'idle-1', seconds: 600 }];
     await Promise.all([
       ctx.actors.spawn({
         id: TARGET, model: 'suit-charcoal', role: 'target', position: [CAR_DOOR[0], 0, CAR_DOOR[1]], face: 200, script: routine, loop: false, prop: 'briefcase', accessories: ['sunglasses'],
@@ -216,27 +214,10 @@ export const mission: MissionDef = {
     ]);
 
     /* story and lessons */
-    let carState: 'in' | 'parked' | 'out' | 'braking' | 'turned' = 'in';
+    let departing = false;
     let carTime = 0;
-    let carSpeed = 0;
-    let carAt = 0; // metres along the current curve
-    let retreat: THREE.CatmullRomCurve3 | null = null;
-    const arrival = inbound.getLength();
-    /** Tight turn towards the open side of the yard, then back along the haul road */
-    const turnRound = (): THREE.CatmullRomCurve3 => {
-      const u = Math.min(1, carAt / arrival), p = inbound.getPointAt(u), d = inbound.getTangentAt(u).setY(0).normalize();
-      const side = new THREE.Vector3(-d.z, 0, d.x);
-      if (side.z < 0) side.negate();
-      const points = [[0, 0], [6, 0.6], [10, 5], [6.5, 10], [-3, 10.5], [-16, 6]].map(([a, b]) => p.clone().addScaledVector(d, a).addScaledVector(side, b));
-      for (let m = carAt - 38; m > 0; m -= 26) points.push(inbound.getPointAt(m / arrival).addScaledVector(side, 1.5));
-      points.push(new THREE.Vector3(262, 0, -263), new THREE.Vector3(330, 0, -292));
-      return new THREE.CatmullRomCurve3(points, false, 'centripetal');
-    };
     let steadySince = -1;
     let ranged = false;
-    let firstZoom = 0;
-    let zoomed = false;
-    let settled = false;
     const told = new Set<string>();
     const tell = (id: string, text: string, delay = 0): boolean => {
       if (told.has(id)) return false;
@@ -246,38 +227,18 @@ export const mission: MissionDef = {
     };
     ctx.onFlag('calling', () => { if (!ctx.hasFlag('alarm')) { tell('call', 'He is on the phone and standing still. This is your shot.'); } });
     ctx.onFlag('last-stop', () => { if (!ctx.hasFlag('alarm')) tell('last', 'He is heading for the car. Last clean look at him.'); });
-    ctx.onFlag('boarded', () => { carState = 'out'; carTime = 0; });
-    ctx.onFlag('fled', () => { carState = 'out'; carTime = 0; });
+    ctx.onFlag('boarded', () => { departing = true; });
+    ctx.onFlag('fled', () => { departing = true; });
     ctx.onFlag('at-door', () => ctx.say('Overwatch', 'He is at the car door. One more chance, take it.'));
-    ctx.say('Overwatch', 'Watch the yard. Harrow’s car is coming in from the right.', { delay: 2 });
+    ctx.say('Overwatch', 'Harrow is beside the black car. Charcoal suit, dark glasses, briefcase.', { delay: 0.4 });
 
     return {
       targetId: TARGET,
       update(dt, time) {
         mist.update(time);
         halos.forEach((h, i) => ((h.material as THREE.SpriteMaterial).opacity = 0.9 + 0.1 * Math.sin(time * 31 + i * 2) * (Math.sin(time * 0.9 + i) > 0.93 ? 3 : 0.3)));
-        carTime += dt;
-        if (carState === 'in') {
-          const t = Math.min(1, carTime / 15);
-          drive(inbound, 1 - Math.pow(1 - t, 1.7));
-          engine.move(car.object.position);
-          engine.volume(0.5 * (1 - t * 0.7));
-          if (t >= 1) { carState = 'parked'; glare.visible = false; car.setLights({ head: 0.25, brake: 0 }); engine.volume(0.08); ctx.flag('parked'); }
-        } else if (carState === 'braking') {
-          carSpeed = Math.max(0, carSpeed - 8.5 * dt);
-          carAt = Math.min(arrival, carAt + carSpeed * dt);
-          drive(inbound, carAt / arrival);
-          engine.move(car.object.position);
-          if (carSpeed === 0 && carTime > 0.9) { retreat = turnRound(); carState = 'turned'; glare.visible = false; carTime = 0; carAt = 0; car.setLights({ head: 1, brake: 0 }); }
-        } else if (carState === 'turned' && retreat) {
-          carSpeed = Math.min(carAt < 24 ? 6.5 : 21, carSpeed + 5.5 * dt);
-          const length = retreat.getLength();
-          carAt = Math.min(length, carAt + carSpeed * dt);
-          drive(retreat, carAt / length);
-          engine.move(car.object.position);
-          engine.volume(0.65);
-          if (carTime > 8.5) ctx.fail('The shot warned Harrow before he arrived. His car turned back.');
-        } else if (carState === 'out') {
+        if (departing) {
+          carTime += dt;
           const t = Math.min(1, carTime / 15);
           drive(outbound, Math.pow(t, 1.6));
           engine.move(car.object.position);
@@ -289,17 +250,11 @@ export const mission: MissionDef = {
         if (ctx.hasFlag('alarm') || ctx.hasFlag('shot-fired')) return;
         const p = ctx.player;
         const scopeKey = ctx.touchpad ? 'V' : 'right mouse';
-        if (p.stance !== 'prone') {
-          ctx.setObjective('Go prone (Z)');
-          if (time > 8) tell('prone', 'Get flat on the ledge. Prone is the steadiest you will ever be.');
-        } else if (p.aimBlend < 0.6) {
-          ctx.setObjective(ctx.hasFlag('parked') ? `Look through the scope (${scopeKey})` : `Watch the yard through the scope (${scopeKey})`);
-          if (time > 11) tell('scope', ctx.hasFlag('parked') ? `Now get behind the glass. ${ctx.touchpad ? 'Pinch' : 'Use the wheel'} to pull the yard closer.` : `Watch the yard through the scope. ${ctx.touchpad ? 'Pinch to change' : 'The wheel changes'} the zoom.`);
-        } else if (!ctx.hasFlag('parked')) {
-          if (!firstZoom) firstZoom = p.magnification;
-          if (Math.abs(p.magnification - firstZoom) > 0.6) zoomed = true;
-          if (p.holdingBreath) settled = true;
-          ctx.setObjective(!zoomed ? `Watch the yard for the car. ${ctx.touchpad ? 'Pinch' : 'Use the wheel'} to zoom` : !settled ? 'Hold your breath (Shift) and watch the picture settle' : 'Wait for the car to stop. Do not fire yet');
+        if (p.aimBlend < 0.6) {
+          ctx.setObjective(`Scope in (${scopeKey}) · Find Harrow by the black car`);
+          if (time > 11) tell('scope', `Check the yard through your scope. ${ctx.touchpad ? 'Pinch' : 'Use the wheel'} to zoom.`);
+        } else if (time < 10.5) {
+          ctx.setObjective(p.holdingBreath ? `Centre on the charcoal suit · ${ctx.touchpad ? 'Space' : 'Left click'} to fire` : 'Harrow by the black car · Hold Shift to steady');
         } else if (ctx.hasFlag('call-over')) {
           ctx.setObjective('Stop Harrow before he reaches his car');
         } else if (ctx.hasFlag('calling')) {
@@ -309,27 +264,16 @@ export const mission: MissionDef = {
           ctx.setObjective(ranged ? 'Identify Harrow: charcoal suit, dark glasses, briefcase' : 'Find Harrow. Range him with F');
           if (ctx.hasFlag('at-crate')) tell('ident', 'Charcoal suit, dark glasses, briefcase. That is Harrow. Two hundred and twenty metres, hold dead on.');
         }
+        if (time > 12 && p.stance !== 'prone') tell('prone', 'Press Z to lie flat. The ledge will steady the rifle.');
         if (p.holdingBreath && p.aimBlend > 0.8) {
           if (steadySince < 0) steadySince = time;
-          if (time - steadySince > 0.7) { if (ctx.hasFlag('calling')) tell('breath', 'Good. Now squeeze, do not pull.'); else tell('steady', 'Good, that is how steady it gets. Save your breath for the shot.'); }
+          if (time - steadySince > 0.7) { if (time < 10.5 || ctx.hasFlag('calling')) tell('breath', 'Good. Now squeeze, do not pull.'); else tell('steady', 'Good, that is how steady it gets. Save your breath for the shot.'); }
         } else {
           steadySince = -1;
           if (ctx.hasFlag('calling') && !ctx.hasFlag('call-over') && p.aimBlend > 0.8) tell('hold', 'Hold your breath with Shift, settle the cross on his chest.', 3.5);
         }
       },
       onAlarm() {
-        if (carState === 'in') {
-          const t = Math.min(1, carTime / 15);
-          carAt = (1 - Math.pow(1 - t, 1.7)) * arrival;
-          carSpeed = ((1.7 * arrival) / 15) * Math.pow(1 - t, 0.7);
-          carState = 'braking';
-          carTime = 0;
-          car.setLights({ brake: 1 });
-          escape.splice(0, escape.length, ...inside);
-          ctx.setObjective('The car is turning back');
-          ctx.say('Overwatch', 'Too early. They heard it and the car is turning round. We have lost him.', { delay: 0.8 });
-          return;
-        }
         // already next to the car: no detour across the yard
         const broker = ctx.actors.get(TARGET), detour = escape.findIndex((e) => e.do === 'run');
         const atCar = !!broker && Math.hypot(broker.position.x - CAR_DOOR[0], broker.position.z - CAR_DOOR[1]) < 11;
@@ -338,7 +282,7 @@ export const mission: MissionDef = {
         ctx.say('Overwatch', atCar ? 'They heard that. He is ducking behind the car door.' : 'They heard that. He is running for the car. Stay on him.', { delay: 1.2 });
       },
       debrief: () => [
-        { label: 'Window used', value: retreat || carState === 'braking' ? 'Too early, he was still in the car' : ctx.hasFlag('alarm') ? 'On the run' : ctx.hasFlag('call-over') ? 'On his way out' : ctx.hasFlag('calling') ? 'During the call' : ctx.hasFlag('at-crate') ? 'At the truck' : 'On arrival' },
+        { label: 'Window used', value: ctx.hasFlag('alarm') ? 'On the run' : ctx.hasFlag('call-over') ? 'On his way out' : ctx.hasFlag('calling') ? 'During the call' : ctx.hasFlag('at-crate') ? 'At the truck' : 'On arrival' },
         { label: 'Crate', value: ctx.actors.get(TARGET)?.alive ? 'Sold on before noon' : 'Recovered at 06:10' },
       ],
       dispose() {

@@ -90,6 +90,39 @@ html { font-size: clamp(13px, min(5px + 0.7vw, 5px + 1.25vh), 34px); }
 .cb .notice { background: var(--paper); color: var(--ink); padding: 1.6rem 1.8rem; }
 .cb .notice h2 { font-size: 1.5rem; font-weight: 640; line-height: 1.2; margin-bottom: .5rem; }
 
+/* ---- ready in the hide ---- */
+.cb .ready-view {
+  position: relative; min-height: 100%; padding: var(--edge);
+  display: flex; flex-direction: column; justify-content: space-between; gap: 4rem;
+  background: linear-gradient(rgb(0 0 0 / .62), transparent 25%, transparent 54%, rgb(0 0 0 / .82));
+  text-shadow: var(--halo);
+}
+.cb .ready-view :is(header, footer) { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1.6rem; }
+.cb .ready-view header { align-items: flex-start; }
+.cb .ready-view .wordmark { width: 7rem; }
+.cb .ready-view nav { display: flex; gap: 2rem; }
+.cb .ready-view nav button, .cb .ready-intel { font-weight: 560; font-size: 1.1rem; text-shadow: var(--halo); padding: .5rem 0; }
+.cb .ready-view nav button:hover, .cb .ready-intel:hover { color: #fff; text-decoration: underline; text-underline-offset: .35em; }
+.cb .ready-view footer { align-items: end; }
+.cb .ready-contract { max-width: 34rem; }
+.cb .ready-number { font-weight: 640; font-size: .99rem; color: #f3cb7d; letter-spacing: .12em; text-transform: uppercase; }
+.cb .ready-contract .display { font-size: clamp(2.2rem, 3.4vw, 3.4rem); margin: .55rem 0; }
+.cb .ready-tell { font-size: 1.18rem; text-wrap: pretty; }
+.cb .ready-view .actions { margin-top: 1.5rem; align-items: center; }
+.cb .ready-view .take-rifle { font-size: 1.18rem; }
+/* The open view is one large click target. Keep the other controls on top of it. */
+.cb .take-rifle::after { content: ''; position: absolute; inset: 0; }
+.cb .take-rifle:active { transform: none; }
+.cb .ready-view :is(nav, .ready-intel, .ready-pointer) { position: relative; z-index: 1; }
+.cb .ready-intel { display: flex; align-items: center; gap: .6rem; }
+.cb .ready-pointer { display: grid; justify-items: end; gap: .65rem; }
+.cb .ready-pointer .choice { background: rgb(0 0 0 / .48); text-shadow: none; }
+.cb.intel-open .ready-view { visibility: hidden; }
+@media (max-width: 800px) {
+  .cb .ready-pointer { justify-items: start; }
+  .cb .ready-view nav { gap: 1rem; }
+}
+
 /* ---- missions ---- */
 .cb .screen-missions { background: #000 linear-gradient(var(--steel), var(--steel)); overflow: hidden; }
 .cb .screen-missions.on { display: flex; flex-direction: column; }
@@ -228,6 +261,7 @@ html { font-size: clamp(13px, min(5px + 0.7vw, 5px + 1.25vh), 34px); }
 .cb .objective { position: absolute; left: var(--edge); top: var(--edge); max-width: 26rem; font-size: 1.3rem; font-weight: 560; line-height: 1.32; opacity: 0; transition: opacity .6s; }
 .cb .objective.on { opacity: 1; }
 .cb .objective span { display: flex; align-items: center; gap: .55rem; margin-top: .6rem; font-size: 1.05rem; }
+.cb .objective kbd + kbd { margin-left: .5rem; }
 .cb .target-card { display: none; position: absolute; left: var(--edge); top: var(--edge); width: 22rem; padding: .8rem 1rem .9rem; background: rgb(10 13 13 / .74); text-shadow: none; line-height: 1.36; animation: cb-in .15s; }
 .cb .has-target .target-card { display: block; }
 .cb .has-target .objective, .cb.intel-open .target-card { visibility: hidden; }
@@ -352,7 +386,6 @@ html { font-size: clamp(13px, min(5px + 0.7vw, 5px + 1.25vh), 34px); }
 .cb .has-fps .fps { display: block; }
 
 /* ---- where to aim ---- */
-.cb[data-screen=hud] .aim-hint { display: none; } /* the mouse belongs to the rifle, the button is there when paused */
 .cb .aim-hint { display: inline-flex; align-items: center; gap: .7rem; margin-bottom: .9rem; padding: .6rem 1.1rem; background: var(--ink); color: var(--paper); font-weight: 600; border-radius: .15rem; }
 .cb .aim-hint:hover { background: #000; }
 .cb .aim-layer { position: absolute; inset: 0; z-index: 4; display: grid; padding: var(--edge); overflow: auto; background: rgb(9 12 12 / .985); visibility: hidden; opacity: 0; transition: opacity .18s, visibility 0s .18s; }
@@ -383,9 +416,10 @@ html { font-size: clamp(13px, min(5px + 0.7vw, 5px + 1.25vh), 34px); }
 .cb .views button[aria-pressed=true] { background: var(--paper); color: var(--ink); font-weight: 600; }
 
 /* ---- layers above the hud ---- */
-.cb .intel-layer { position: absolute; inset: 0; visibility: hidden; transition: visibility 0s .28s; z-index: 3; }
+.cb .intel-layer { position: absolute; inset: 0; visibility: hidden; z-index: 3; background: rgb(0 0 0 / .35); }
 .cb .intel-layer .sheet { position: absolute; right: 0; top: 0; bottom: 0; width: min(64rem, 74vw); transform: translateX(102%); transition: transform .28s var(--ease); }
-.cb.intel-open .intel-layer { visibility: visible; pointer-events: auto; transition: none; }
+.cb.intel-open .intel-layer { visibility: visible; pointer-events: auto; }
+.cb.intel-open .screen-pause { visibility: hidden; }
 .cb.intel-open .intel-layer .sheet { transform: none; }
 .cb .intel-close { position: absolute; left: var(--edge); bottom: var(--edge); display: flex; align-items: center; gap: .6rem; font-size: 1.1rem; font-weight: 560; text-shadow: var(--halo); }
 .cb.intel-open :is(.ballistics, .status, .prompts, .self, .spot, .screen-pause .title-wrap) { visibility: hidden; }
@@ -462,7 +496,8 @@ html { font-size: clamp(13px, min(5px + 0.7vw, 5px + 1.25vh), 34px); }
   .cb .brief-side { min-height: 60vh; }
   .cb .sheet { overflow: visible; }
   .cb .dossier, .cb .report, .cb .settings, .cb .keys { display: flex; flex-direction: column; }
-  .cb .intel-layer .sheet { width: 88vw; overflow: auto; }
+  .cb .intel-layer .sheet { width: 100%; top: 4rem; overflow: auto; }
+  .cb .intel-close { top: 0; bottom: auto; height: 4rem; }
   .cb [data-mode=hip] .self { flex-wrap: wrap; gap: 1rem; max-width: 50vw; }
   .cb [data-mode=hip] .ballistics { flex-direction: column; align-items: flex-end; gap: .8rem; }
   .cb .display, .cb .panel-info h2 { font-size: 2.8rem; }

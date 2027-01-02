@@ -314,6 +314,9 @@ export class Pipeline {
     this.motionPass.enabled = (blur > 0 || input.showWeapon) && this.quality !== 'low'; // its swap puts the rifle on the multisampled buffer
     this.dofPass.enabled = input.lens !== null && this.quality !== 'low';
     if (input.lens) {
+      // The replay lens moves the near plane right up to the bullet. Reconstruct
+      // distances with that camera, not the one the composer was built with.
+      this.dof.mainCamera = this.camera;
       this.dof.cocMaterial.focusDistance = input.lens.distance;
       this.dof.cocMaterial.focusRange = input.lens.range;
       this.dof.bokehScale = input.lens.bokeh;

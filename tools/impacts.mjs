@@ -1,0 +1,88 @@
+// Exercise live hits and the recording on the actual character rigs. Requires npm run dev.
+import { chromium } from 'playwright-core';
+import { ANGLE, takeSlot } from './slot.mjs';
+
+await takeSlot();
+const browser = await chromium.launch({ channel: 'chrome', args: [ANGLE, '--enable-gpu', '--ignore-gpu-blocklist', '--mute-audio'] });
+try {
+  const page = await browser.newPage({ viewport: { width: 1120, height: 630 } });
+  page.on('pageerror', (e) => { console.error(e); process.exitCode = 1; });
+  page.on('console', (m) => { if (m.type() === 'error') { console.error(m.text()); process.exitCode = 1; } });
+  await page.goto('http://localhost:5199/');
+  await page.waitForFunction('window.__ready', null, { timeout: 90000 });
+  await page.evaluate(() => game.debug.speed(0));
+  for (const [mission, at, zone, blood] of [
+    ['m01', 1, 'chest', true], ['m01', 4, 'head', false], ['m01', 2, 'leg', false],
+    ['m01', 84, 'head', true], ['m07', 110, 'chest', true],
+  ]) {
+    const report = await page.evaluate(async ({ mission, at, zone, blood }) => {
+      const g = window.game;
+      const check = (v, name) => { if (!v) throw new Error(name); };
+      g.changeSettings({ blood, killCam: true });
+      check(await g.debug.start(mission) === 'play', 'could not start ' + mission);
+      const s = g.session, t = s.actors.get(s.runtime.targetId), b = g.effects.blood;
+      const pos = (part) => t.zonePosition(part, t.position.clone());
+      const run = (check, seconds) => {
+        for (let i = 0; i < seconds * 60 && !check() && g.mode === 'play'; i++) g.step(1 / 60, false);
+        if (!check()) throw new Error('Timed out waiting for ' + check);
+      };
+      g.debug.skip(at);
+      check(t.visible && t.alive, 'target unavailable');
+      const start = pos('chest');
+      if (zone === 'leg') {
+        // Aim midway down the shin, away from the torso.
+        s.player.state.aimBlend = 1;
+        s.perfectAim(t);
+        const shin = t.capsules.filter((c) => c.zone === 'leg')[1];
+        s.lookAt(shin.a.clone().lerp(shin.b, 0.5));
+        s.fire();
+      } else g.debug.autoShot(zone);
+      run(() => s.shots.length, 3);
+      const shot = s.shots[0];
+      check(shot.outcome === 'target' && shot.zone === zone, 'wrong hit ' + JSON.stringify(shot));
+      if (zone === 'leg') {
+        check(t.alive && t.injury && t.alarmed && !s.kill, 'missing limb response or escape');
+        const height = pos('chest').y;
+        g.debug.skip(0.3);
+        check(pos('chest').y < height - 0.05, 'leg hit did not shift weight');
+        check(!t.cloth && !b.beads.visible, 'blood disabled on limb');
+        run(() => g.mode === 'debrief', 35);
+        check(!s.ending.success, 'a limb hit alone completed the mission');
+        return 'stumbled and escaped';
+      }
+      check(!t.alive && !s.killCam, 'fall should play live first');
+      if (!blood) check(!t.burst && !t.cloth && !b.beads.visible && !t.stains.length, 'blood disabled');
+      else if (zone === 'head') check(t.burst && t.wound.length, 'missing head effect');
+      else check(t.cloth && b.beads.visible, 'missing clothing or airborne effect');
+      const hit = pos('chest');
+      run(() => s.kill.watched >= 0.3, 1);
+      const live = pos('chest');
+      check(hit.distanceTo(live) > 0.02, 'no impact motion');
+      run(() => s.kill.watched >= 2.2, 3);
+      const settled = pos('chest');
+      check(settled.y < start.y - 0.6, 'fall never reached the ground');
+      if (mission === 'm07') {
+        check(t.carrier, 'no deck');
+        const local = t.carrier.worldToLocal(settled.clone());
+        check(Math.abs(local.x) < 1.15 && local.z > -4.1 && local.z < 1.8, 'body left the moving launch');
+      }
+      run(() => s.killCam, 3);
+      check(pos('chest').y > start.y - 0.2, 'replay did not rewind the pose');
+      check(!b.stains.some((mark) => mark.mesh.visible), 'marks visible before impact');
+      if (t.cloth) check([...t.cloth.growing.keys()].every((p) => p.w === 0), 'stain visible before impact');
+      run(() => s.killCam.landed, 8);
+      g.step(0, true);
+      const since = () => s.killCam.time - shot.flightTime;
+      run(() => since() >= 0.29, 3);
+      const drift = pos('chest').distanceTo(live);
+      check(drift < 0.16, 'live and replay poses diverged by ' + drift.toFixed(3) + ' m');
+      if (blood && zone === 'chest') check(b.beads.visible, 'missing replay spray');
+      run(() => g.mode === 'debrief', 7);
+      check(s.ending.success, 'lost the result after the replay');
+      return 'live and replay within ' + Math.round(1000 * drift) + ' mm';
+    }, { mission, at, zone, blood });
+    console.log(mission, at + 's', zone, blood ? 'blood on' : 'blood off', report);
+  }
+} finally {
+  await browser.close();
+}

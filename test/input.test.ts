@@ -1,0 +1,47 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Input } from '../src/core/input';
+
+afterEach(() => vi.unstubAllGlobals());
+
+function capture(requestPointerLock: (options?: PointerLockOptions) => void | Promise<void>) {
+  const doc = Object.assign(new EventTarget(), { pointerLockElement: null as HTMLElement | null });
+  const canvas = { requestPointerLock } as HTMLElement;
+  vi.stubGlobal('document', doc);
+  vi.stubGlobal('addEventListener', () => {});
+  return {
+    input: new Input(canvas),
+    grant: () => { doc.pointerLockElement = canvas; doc.dispatchEvent(new Event('pointerlockchange')); },
+    deny: () => doc.dispatchEvent(new Event('pointerlockerror')),
+  };
+}
+
+describe('taking control of the rifle', () => {
+  it('waits for the browser to capture the pointer with the event-only API', async () => {
+    const { input, grant } = capture(() => {});
+    let done = false;
+    const pending = input.lock().then(() => { done = true; });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(done).toBe(false);
+    grant();
+    await pending;
+    expect(input.locked).toBe(true);
+  });
+
+  it('falls back to standard movement when raw mouse counts are unsupported', async () => {
+    const request = vi.fn(async (options?: PointerLockOptions) => {
+      if (options?.unadjustedMovement) throw new Error('Unsupported');
+      grant();
+    });
+    const { input, grant } = capture(request);
+    await input.lock();
+    expect(input.locked).toBe(true);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the rifle inactive when the browser refuses capture', async () => {
+    const { input, deny } = capture(() => { queueMicrotask(() => deny()); });
+    await input.lock();
+    input.enabled = true;
+    expect(input.active).toBe(false);
+  });
+});

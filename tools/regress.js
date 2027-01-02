@@ -18,7 +18,13 @@
   ok('airborne round settles before failure', g.progress.completed.range?.rating >= 1 && s.ending?.success === true, s.ending);
   await g.debug.start('range'); s = g.session; g.debug.skip(1); g.debug.autoShot('chest', 'p300'); run(6); ok('shooting a guard fails', s.ending?.success === false, s.ending);
   await g.debug.start('range'); s = g.session; const d = s.difficulty; g.changeSettings({ difficulty: 'ghost' }); ok('difficulty is fixed per attempt', s.difficulty === d); g.changeSettings({ difficulty: d, killCam: true });
-  const el = document.querySelector('.cb'); g.debug.skip(0.5); el.classList.add('intel-open'); g.input.set('Mouse0', true); g.step(1 / 60, false); ok('no firing while reading', s.rifle.state.shotsFired === 0); el.classList.remove('intel-open'); g.input.reset();
+  const tab = () => window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Tab' }));
+  g.debug.skip(0.5); const time = s.time; tab();
+  ok('Tab opens the briefing', g.mode === 'paused' && document.querySelector('.cb.intel-open'));
+  g.input.set('Mouse0', true); g.debug.skip(1); g.step(0, false);
+  ok('no time or shots lost while reading', s.time === time && s.rifle.state.shotsFired === 0);
+  tab(); g.step(1 / 60, false);
+  ok('back at the rifle without a stray shot', g.mode === 'play' && s.time > time && s.rifle.state.shotsFired === 0);
   const mem = []; for (let i = 0; i < 3; i++) { await g.debug.start('range'); g.debug.bench(2); mem.push(g.debug.info().textures); } ok('textures do not grow', mem[2] <= mem[0], mem);
   return bad.length ? bad : 'all session checks passed';
 })()

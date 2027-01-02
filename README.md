@@ -25,7 +25,11 @@ an Apple Silicon Mac.
 
 ## Controls
 
-Choose **Mouse** or **Touchpad** on any briefing or in Settings. Mouse is the default.
+The game opens at the rifle in your first unfinished mission. Click the scene to aim. The first click captures the pointer and starts the clock. You can also pick any of the eight missions.
+
+Press **Tab** to read the target briefing and see the aiming pictures. The mission waits while you read. Press **H** for a quick identification card while you keep aiming.
+
+Choose **Mouse** or **Touchpad** on the opening screen or in Settings. Mouse is the default.
 
 | Mouse | Touchpad | Action |
 |---|---|---|
@@ -71,6 +75,8 @@ npm run typecheck
 node tools/playtest.mjs m01      # loads a mission in Chrome, checks shots and frame cost
 node tools/journey.mjs           # plays mission 1 with a mouse
 node tools/touchpad.mjs          # plays mission 1 with a touchpad
+node tools/impacts.mjs           # checks live hits, escape, recorded poses and the moving deck
+node tools/killcam.mjs m03       # filmstrip of the shot, fall and slow-motion replay
 node tools/stills.mjs            # renders the mission pictures from the game
 node tools/aim.mjs m03           # renders the “Where to aim” pictures of a mission
 node tools/aim.mjs --check m03   # fires with the chest on the mark of the hint

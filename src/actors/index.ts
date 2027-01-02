@@ -34,7 +34,7 @@ export function createActorSystem(options: ActorSystemOptions = {}): ActorSystem
       let key = spec.model; if (!CATALOGUE[key]) { console.warn(`[actors] unknown model "${key}", using man-jacket`); key = 'man-jacket'; }
       const [asset, clips] = await Promise.all([assets.model(key), assets.clips()]); host.meta = clips.meta;
       const a = new ActorImpl(spec, asset, host); if (disposed) { a.dispose(); return a; }
-      actors.get(spec.id)?.dispose(); actors.set(spec.id, a); root.add(a.object); a.object.updateMatrixWorld(true); return a;
+      actors.get(spec.id)?.dispose(); actors.set(spec.id, a); root.add(a.object, a.dropped); a.object.updateMatrixWorld(true); return a;
     },
     get: (id) => actors.get(id),
     all: () => [...actors.values()],
@@ -44,7 +44,7 @@ export function createActorSystem(options: ActorSystemOptions = {}): ActorSystem
         if (!a.visible) continue; const reach = a.alive ? 1.5 : 4;
         c.copy(a.position); c.y += a.alive ? 0.95 : 0.3; const t = THREE.MathUtils.clamp(o.subVectors(c, from).dot(d), 0, len); if (o.copy(from).addScaledVector(d, t).distanceToSquared(c) > reach * reach) continue;
         a.fresh();
-        for (const cap of a.capsules) { const h = rayCapsule(from, d, cap); if (h <= limit) { limit = h; const point = from.clone().addScaledVector(d, h); best = { actorId: a.id, role: a.spec.role, zone: cap.zone, point, normal: capsuleNormal(point, cap, new THREE.Vector3()), distance: h }; } }
+        for (const cap of a.capsules) { const h = rayCapsule(from, d, cap); if (h <= limit) { limit = h; const point = from.clone().addScaledVector(d, h); best = { actorId: a.id, role: a.spec.role, zone: cap.zone, side: cap.side, point, normal: capsuleNormal(point, cap, new THREE.Vector3()), distance: h }; } }
       }
       return best;
     },

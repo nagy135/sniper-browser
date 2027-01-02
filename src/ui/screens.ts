@@ -28,7 +28,7 @@ export const title = (next: MissionDef | undefined, started: boolean): string =>
 
 export const pause = (m: MissionDef | undefined): string => `<div class="title-wrap">
   <h1 class="display">Paused</h1>${m ? `<p class="lede">${esc(m.codename)}, ${esc(m.location)}</p>` : ''}
-  ${menu([['resume', 'Resume'], ['retry', 'Restart mission'], ['intel', 'Briefing'], ['settings', 'Settings'], ['controls', 'Controls'], ['quit', 'Quit to menu']])}</div>
+  ${menu([['resume', 'Resume'], ['intel', 'Briefing'], ['retry', 'Restart mission'], ['settings', 'Settings'], ['controls', 'Controls'], ['quit', 'Quit to missions']])}</div>
   <button class="refocus" data-act="resume"><span class="display">Click to continue</span><span>The game paused when the window lost focus.</span></button>`;
 
 export const topbar = (heading: string, right = ''): string =>
@@ -46,7 +46,7 @@ export function missions(list: MissionDef[], progress: Progress): string {
       <div class="spine" aria-hidden="true"><b>${m.index}</b><span>${esc(m.codename)}</span>${open ? (done ? stars(done.rating, 'small') : '') : `<i class="lock">${LOCK}</i>`}</div>
       <div class="panel-info"><h2>${esc(m.codename)}</h2><p class="where">${esc(m.location)}, ${esc(m.localTime)}</p><p class="pitch">${esc(m.pitch)}</p>
         <dl class="facts"><div><dt>Range</dt><dd>${esc(m.rangeLabel)}</dd></div><div><dt>Weather</dt><dd>${esc(m.weatherLabel)}</dd></div>${done ? `<div><dt>Best score</dt><dd>${done.bestScore.toLocaleString('en-US')}</dd></div>` : ''}</dl>
-        <div class="panel-foot">${open ? `<button class="primary" data-act="brief" tabindex="-1">Open briefing</button>${stars(done?.rating ?? 0)}` : `<p class="locked-note">${LOCK}<span>${previous ? `Complete ${esc(previous.codename)} to unlock` : 'Locked'}</span></p>`}</div>
+        <div class="panel-foot">${open ? `<button class="primary" data-act="start">Deploy</button><button class="secondary" data-act="brief">Briefing</button>${stars(done?.rating ?? 0)}` : `<p class="locked-note">${LOCK}<span>${previous ? `Complete ${esc(previous.codename)} to unlock` : 'Locked'}</span></p>`}</div>
       </div></li>`;
   }).join('')}</ol>`;
 }
@@ -67,6 +67,27 @@ export function dossier(m: MissionDef): string {
 /** Mouse or touchpad. Rows and notes marked for the other one are hidden by the stylesheet. */
 const aimWith = (note = true): string => `<div class="aim-with" role="radiogroup" aria-label="Aim with"><span>Aim with</span><div class="choice">${POINTERS.map(([v, t]) => `<label><input type="radio" name="pointer" value="${v}"><span>${t}</span></label>`).join('')}</div>
       ${note ? '<p class="for-touchpad"><kbd>V</kbd> scope, <kbd>Space</kbd> fire, pinch to zoom, <kbd>Shift</kbd> hold breath</p>' : ''}</div>`;
+
+export const ready = (m: MissionDef): string => `<div class="ready-view">
+  <header>${WORDMARK}<nav aria-label="Menu">
+    <button data-act="missions">Missions</button><button data-act="settings">Settings</button><button data-act="controls">Controls</button>
+  </nav></header>
+  <footer>
+    <div class="ready-contract">
+      <p class="ready-number">Target ${String(m.index).padStart(2, '0')} &nbsp; / &nbsp; ${esc(m.codename)} &nbsp; · &nbsp; ${esc(m.rangeLabel)}</p>
+      <h1 class="display">${esc(m.brief.target.name)}</h1>
+      <p class="ready-tell">${esc(m.brief.target.tells[0] ?? m.brief.target.description)}</p>
+      <div class="actions">
+        <button class="primary take-rifle" data-act="resume">Click to aim</button>
+        <button class="ready-intel" data-act="intel"><kbd>Tab</kbd> Briefing</button>
+      </div>
+    </div>
+    <div class="ready-pointer">${aimWith(false)}
+      <p class="for-mouse">Right mouse to scope · Left mouse to fire</p>
+      <p class="for-touchpad"><kbd>V</kbd> Scope &nbsp; <kbd>Space</kbd> Fire &nbsp; Pinch to zoom</p>
+    </div>
+  </footer>
+</div>`;
 
 export const briefing = (m: MissionDef): string => `<div class="brief-side">
     <button class="back" data-act="back"><kbd>Esc</kbd>Missions</button>

@@ -3,6 +3,7 @@ import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js
 import type { Actor, ActorHit, ActorSpec, ActorStep, BodyZone } from '../core/types';
 import { underHat, type ClipMeta, type ModelAsset } from './assets';
 import { CATALOGUE } from './catalogue';
+import { Flinch } from './flinch';
 import { accessory, buildProp, sling, type PropKind } from './props';
 import { Ragdoll } from './ragdoll';
 import { Bleeding, tinted } from './wounds';
@@ -42,11 +43,12 @@ export interface ActorHost {
   wound: WoundKit;
 }
 interface Layer { key: string; action: THREE.AnimationAction; w: number; rate: number }
-interface Loose { object: THREE.Object3D; v: THREE.Vector3; spin: THREE.Vector3; flat: THREE.Quaternion | null; t: number; /** Small scrap: no need to find its broad side */ scrap?: boolean }
+interface Loose { object: THREE.Object3D; bounds?: THREE.Box3; v: THREE.Vector3; spin: THREE.Vector3; flat: THREE.Quaternion | null; t: number; /** Small scrap: no need to find its broad side */ scrap?: boolean }
 interface Held { kind: PropKind; object: THREE.Object3D; hand: 'R' | 'L' | 'both' | 'back'; clip: boolean }
 
 export class ActorImpl implements Actor {
   readonly id: string; readonly object = new THREE.Group(); readonly position = V(); readonly velocity = V();
+  readonly dropped = new THREE.Group();
   alive = true; alarmed = false; visible = true;
   readonly bones: BoneMap = {}; readonly capsules: Capsule[] = makeCapsules();
   /** Angular LOD bookkeeping, driven by the system */
@@ -58,7 +60,9 @@ export class ActorImpl implements Actor {
   private held: Held[] = []; private grips!: Record<'L' | 'R', THREE.Group>; private gripLocal!: Record<'L' | 'R', THREE.Quaternion>; private curlAxis = new Map<THREE.Bone, { axis: THREE.Vector3; thumb: boolean; hand: 'L' | 'R'; q: THREE.Quaternion }>();
   private raw = new Map<THREE.Bone, THREE.Quaternion>(); private rawPos = V(); private hasRaw = false;
   private alarmT = 0; private alarmDelay = 0; private alarmStage: 'none' | 'wait' | 'startled' | 'act' = 'none'; private source = V(); private reaction: 'cower' | 'run' | 'aim' | 'escape' = 'cower';
+  private injury: Flinch | null = null;
   private cloth: Bleeding | null = null;
+  private clothAtImpact = 0;
   private headYaw = 0; private headPitch = 0; private seed = Math.random() * 100; private time = 0; private ragdoll: Ragdoll | null = null; private falling: Loose[] = []; private walls: THREE.Plane[] = [];
   private worn: THREE.Object3D[] = []; private wound: ((since: number) => void)[] = []; private stains: { mesh: THREE.Mesh; at: number }[] = []; private pool: { mesh: THREE.Mesh; t: number } | null = null; private sinceHit = 0; private burst = false;
   private female: boolean; private rifleAnchor = new THREE.Group();
@@ -162,15 +166,29 @@ export class ActorImpl implements Actor {
     if (!this.alive || this.alarmed) return; this.alarmed = true; this.source.copy(source); this.alarmStage = 'wait'; this.alarmT = 0;
     const { role } = this.spec; this.alarmDelay = role === 'target' ? 0.12 + Math.random() * 0.1 : role === 'guard' ? 0.25 + Math.random() * 0.6 : 0.2 + Math.random() * 1.0;
   }
+  flinch(hit: ActorHit, impulse: THREE.Vector3): void {
+    if (!this.alive || !hit.side || (hit.zone !== 'arm' && hit.zone !== 'leg')) return;
+    this.injury = new Flinch(hit.zone, hit.side, impulse, this.time);
+    if (hit.zone === 'arm') {
+      for (const h of [...this.held]) {
+        if (!h.object.visible || (h.hand !== hit.side && h.hand !== 'both')) continue;
+        this.release(h, this.dropped);
+        this.held.splice(this.held.indexOf(h), 1);
+      }
+    }
+  }
   bleed(entry: THREE.Vector3, exit: THREE.Vector3, zone: BodyZone): void {
-    this.fresh(); this.cloth ??= new Bleeding(this.meshes.filter((m) => !/head|opacity/.test((m.material as THREE.Material).name))); const k = zone === 'head' || zone === 'neck' ? 0.7 : zone === 'arm' || zone === 'leg' ? 0.6 : 1;
-    this.cloth.hit([{ at: entry, from: 0.028 * k, to: 0.085 * k }, { at: exit, from: 0.05 * k, to: 0.15 * k }]);
+    this.fresh();
+    // Head materials have their own shader, which must survive an earlier limb hit.
+    this.cloth ??= new Bleeding(this.meshes.filter((m) => !/head|opacity/.test((m.material as THREE.Material).name)));
+    const k = zone === 'neck' ? 0.7 : zone === 'arm' || zone === 'leg' ? 0.6 : 1;
+    this.cloth.hit(this.time, [{ at: entry, from: 0.028 * k, to: 0.085 * k }, { at: exit, from: 0.05 * k, to: 0.15 * k }]);
   }
   kill(hit: ActorHit, impulse: THREE.Vector3, walls: THREE.Plane[] = [], blood = true): void {
-    if (!this.alive) return; this.walls = walls; this.fresh(); this.alive = false; this.overlay = null; const v = this.velocity.clone();
+    if (!this.alive) return; this.walls = walls; this.clothAtImpact = this.time; this.fresh(); this.alive = false; this.overlay = null; const v = this.velocity.clone();
     for (const m of this.meshes) m.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.6, 0), 4.5);
     this.ragdoll = new Ragdoll(this.bones, this.rootBone, this.scale, v, impulse, hit.zone, hit.point, this.host.ground, () => this.host.emit(this, 'fell'), this.spec.model.startsWith('party-woman'), walls);
-    for (const h of this.held) if (h.hand !== 'back') { this.object.attach(h.object); this.falling.push({ object: h.object, v: v.clone().add(_v.set((Math.random() - 0.5) * 0.8, 0.5, (Math.random() - 0.5) * 0.8)), spin: V().set(Math.random() * 3 - 1.5, Math.random() * 4 - 2, Math.random() * 3 - 1.5), flat: null, t: 0 }); }
+    for (const h of this.held) if (h.hand !== 'back') this.release(h, this.object);
     if (blood && hit.zone === 'head') this.burstHead(hit.point, impulse, v);
     this.held = []; this.velocity.set(0, 0, 0); this.host.emit(this, 'killed');
   }
@@ -196,7 +214,10 @@ export class ActorImpl implements Actor {
     const mesh = wallStain(this.host.wound, size); this.addStain(mesh, point.clone().addScaledVector(normal, 0.006), delay); mesh.quaternion.multiply(Q().setFromRotationMatrix(new THREE.Matrix4().lookAt(normal, V().set(0, 0, 0), UP)));
   }
   /** Seconds since the hit, negative before it. The replay sets this too: everything else about the wound is in the recording. */
-  showWound(since: number): void { for (const f of this.wound) f(since); }
+  showWound(since: number): void {
+    this.cloth?.show(this.clothAtImpact + since);
+    for (const f of this.wound) f(since);
+  }
   private cutMaterials: THREE.Material[] = [];
   /** A pool still spreads under the head */
   get bleeding(): boolean { return this.burst && this.sinceHit < 9; }
@@ -216,7 +237,7 @@ export class ActorImpl implements Actor {
   /** The surface a body lies on moved, a deck for example. `inside` pushes a point back to where there is room. */
   carry(by: THREE.Vector3, inside?: (point: THREE.Vector3) => void): void {
     this.ragdoll?.carry(by, inside); if (!this.ragdoll) return; const d = by.clone().applyQuaternion(wquat(this.object, Q()).invert()).divideScalar(this.scale);
-    for (const s of this.stains) s.mesh.position.add(d); for (const f of this.falling) f.object.position.add(d); for (const o of this.landed) o.position.add(d);
+    for (const s of this.stains) s.mesh.position.add(d); for (const f of this.falling) if (f.object.parent === this.object) f.object.position.add(d); for (const o of this.landed) o.position.add(d);
   }
   private landed: THREE.Object3D[] = [];
   get settled(): boolean { return !!this.ragdoll?.settled && !this.falling.length; }
@@ -224,8 +245,9 @@ export class ActorImpl implements Actor {
   /* ------------------------------------------------------------ update */
   /** Script, movement and behaviour. Runs every frame for every actor. */
   think(dt: number): void {
-    this.cloth?.update(dt);
+    this.cloth?.show(this.time + dt);
     this.time += dt; this.lag += dt; if (!this.alive) return;
+    if (this.falling.length) this.moveLoose(dt);
     let guard = 0; if (this.alarmStage === 'none') while (!this.done && guard++ < 8 && this.runStep(dt)); else this.react(dt);
     // Turning
     if (this.yawGoal !== null) { const d = wrap(this.yawGoal - this.yaw); const rate = this.alarmed ? 5.5 : 2.6; const k = Math.min(1, Math.abs(d) / 0.5) * rate; this.yaw = wrap(this.yaw + Math.sign(d) * Math.min(Math.abs(d), Math.max(0.25, k) * dt)); if (Math.abs(d) < 0.01) this.yawGoal = null; }
@@ -330,8 +352,10 @@ export class ActorImpl implements Actor {
     const e = 1 - Math.exp(-dt * 4); this.headYaw += (gy - this.headYaw) * e; this.headPitch += (gp - this.headPitch) * e;
     bend('Neck', UP, this.headYaw * 0.45); bend('Head', UP, this.headYaw * 0.55); bend('Head', r, this.headPitch);
     const lean = W('lean'); if (lean > 0) { rotateWorld(B.Root, Q().setFromAxisAngle(r, 0.13 * lean)); this.rootBone.position.y -= 0.018 * lean; this.object.updateMatrixWorld(true); this.plantFeet(f, r, 0.2 * lean, lean); }
-    const st = W('startled'); if (st > 0) {
-      const k = st * (0.75 + 0.25 * Math.exp(-this.overlayT * 2)); this.rootBone.position.y -= 0.07 * k * S; this.object.updateMatrixWorld(true); this.plantFeet(f, r, 0, 1); bend('Spine', r, -0.16 * k); bend('Spine2', r, -0.12 * k); bend('Head', r, 0.16 * k);
+    // A hit replaces the generic alarm gesture, including when someone was already reacting to the shot.
+    if (this.injury && this.time - this.injury.at >= 4) this.injury = null;
+    const st = W('startled') * (this.injury ? 1 - smooth((this.time - this.injury.at) / 0.12) : 1); if (st > 0) {
+      const k = st * (0.75 + 0.25 * Math.exp(-this.overlayT * 2)); this.rootBone.position.y -= 0.07 * k * S; this.object.updateMatrixWorld(true); this.plantFeet(f, r, 0, 1); bend('Spine1', r, -0.16 * k); bend('Spine2', r, -0.12 * k); bend('Head', r, 0.16 * k);
       for (const [s, sg] of [['L', -1], ['R', 1]] as const) { const sh = wpos(B[`${s}_UpperArm`], V()); twoBone(B[`${s}_UpperArm`], B[`${s}_Forearm`], B[`${s}_Hand`], sh.addScaledVector(f, 0.3).addScaledVector(r, sg * 0.03).addScaledVector(UP, s === 'R' ? -0.02 : -0.1), V().copy(UP).multiplyScalar(-1).addScaledVector(r, sg * 0.6), k); }
     }
     const co = W('cower'); if (co > 0) {
@@ -340,6 +364,7 @@ export class ActorImpl implements Actor {
       for (const [s, sg] of [['L', -1], ['R', 1]] as const) this.orientHand(s, V().copy(UP).multiplyScalar(0.55).addScaledVector(r, -sg * 0.75).addScaledVector(f, -0.35).normalize(), V().copy(f).negate().addScaledVector(UP, 0.2).normalize(), co);
     }
     this.footing(f);
+    this.injury?.pose(B, this.time, f, r, S, this.speed, /^sit/.test(this.current));
     const po = W('point'); if (po > 0) { const sh = wpos(B.R_UpperArm, V()); const d = V().copy(f).addScaledVector(r, 0.12).addScaledVector(UP, 0.02); twoBone(B.R_UpperArm, B.R_Forearm, B.R_Hand, sh.addScaledVector(d, 0.53 * S), V().copy(UP).negate().add(r), po); this.orientHand('R', d.clone().normalize(), UP, po); this.curl('R', 1.2, 0.6, po, true); }
     const gd = W('guard'); if (gd > 0) { const p = wpos(B.Pelvis, V()).addScaledVector(f, 0.2).addScaledVector(UP, -0.02); for (const [s, sg] of [['L', -1], ['R', 1]] as const) twoBone(B[`${s}_UpperArm`], B[`${s}_Forearm`], B[`${s}_Hand`], p.clone().addScaledVector(r, sg * 0.06).addScaledVector(f, s === 'R' ? 0.035 : 0), V().copy(r).multiplyScalar(sg).addScaledVector(f, -0.4), gd); }
     for (const h of this.held) { const c = CURL[h.kind]; if (c && h.object.visible && h.hand !== 'back') for (const s of h.hand === 'both' ? (['L', 'R'] as const) : [h.hand]) this.curl(s, c[0], c[1], 1, h.kind === 'rifle' && s === 'R'); }
@@ -354,7 +379,7 @@ export class ActorImpl implements Actor {
       if (cell) { const g = this.grips.R; g.updateWorldMatrix(true, false); cell.object.quaternion.copy(wquat(g, Q()).invert().multiply(Q().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)))); cell.object.position.copy(g.worldToLocal(mid.addScaledVector(hr, 0.004))); }
     }
     const bag = this.held.find((h) => h.kind === 'briefcase' && h.object.visible); if (bag) {
-      const w = 0.9 * smooth(1 - W('cower') - W('startled')); const sh = wpos(B.R_UpperArm, V()), now = wpos(B.R_Hand, V()).sub(sh).dot(f); const p = sh.addScaledVector(UP, -0.515 * S).addScaledVector(r, 0.075 * S).addScaledVector(f, THREE.MathUtils.clamp(now, -0.2, 0.2) * 0.3);
+      const w = 0.9 * smooth(1 - W('cower') - st); const sh = wpos(B.R_UpperArm, V()), now = wpos(B.R_Hand, V()).sub(sh).dot(f); const p = sh.addScaledVector(UP, -0.515 * S).addScaledVector(r, 0.075 * S).addScaledVector(f, THREE.MathUtils.clamp(now, -0.2, 0.2) * 0.3);
       if (!/^sit/.test(this.current)) { twoBone(B.R_UpperArm, B.R_Forearm, B.R_Hand, p, V().copy(f).multiplyScalar(-1).addScaledVector(r, 0.25), w); this.orientHand('R', V().copy(UP).negate(), f, w); }
       const g = this.grips.R; g.updateWorldMatrix(true, false); bag.object.quaternion.copy(wquat(g, Q()).invert().multiply(Q().setFromAxisAngle(UP, this.yaw - Math.PI / 2)));
     }
@@ -407,16 +432,42 @@ export class ActorImpl implements Actor {
     for (const s of ['L', 'R'] as const) { const foot = this.bones[`${s}_Foot`]; const q = wquat(foot, Q()); const p = wpos(foot, V()); const y = this.position.y + 0.085 * this.scale; p.addScaledVector(f, ahead); p.y = THREE.MathUtils.lerp(p.y, y, w); twoBone(this.bones[`${s}_Thigh`], this.bones[`${s}_Calf`], foot, p, V().copy(f)); setWorldQuat(foot, q); }
   }
 
+  /** Rotate around the centre of a dropped object rather than the grip (e.g. the handle of a briefcase). */
+  private release({ object, hand }: Held, parent: THREE.Group): void {
+    const pivot = new THREE.Group(), bounds = new THREE.Box3().setFromObject(object);
+    pivot.position.copy(parent.worldToLocal(bounds.getCenter(V())));
+    pivot.quaternion.copy(wquat(parent, Q()).invert().multiply(wquat(object, Q())));
+    parent.add(pivot);
+    pivot.attach(object);
+    // A one-handed item leaves the outside of the thigh. Give it room to tip without rolling under the feet.
+    const outward = this.yaw + (hand === 'L' ? Math.PI / 2 : hand === 'R' ? -Math.PI / 2 : 0);
+    const v = this.velocity.clone().addScaledVector(_v.set(Math.sin(outward), 0, Math.cos(outward)), 0.36 + Math.random() * 0.3);
+    this.falling.push({ object: pivot, bounds, v, spin: V().randomDirection().multiplyScalar(2.6), flat: null, t: 0 });
+  }
+
   private fall(dt: number): void {
     this.ragdoll?.update(dt); this.object.updateMatrixWorld(true); this.updateWound(dt);
+    this.moveLoose(dt);
+  }
+
+  private moveLoose(dt: number): void {
     for (let i = this.falling.length - 1; i >= 0; i--) {
-      const p = this.falling[i]; p.t += dt; p.v.y -= 9.81 * dt; const o = p.object; o.getWorldPosition(_v).addScaledVector(p.v, dt); const g = this.host.ground(_v.x, _v.z, _v.y + 0.3) + (p.scrap ? 0.006 : 0.03);
+      const p = this.falling[i]; p.t += dt; p.v.y -= 9.81 * dt; const o = p.object, parent = o.parent!;
+      o.getWorldPosition(_v).addScaledVector(p.v, dt);
+      const clearance = p.bounds ? p.bounds.setFromObject(o).getSize(_w).y * 0.5 : p.scrap ? 0.006 : 0.03;
+      const g = this.host.ground(_v.x, _v.z, _v.y + 0.3) + clearance;
       for (const w of this.walls) { const d = w.distanceToPoint(_v) - 0.02, into = p.v.dot(w.normal); if (d < 0 && d > -0.6 && into < 0) { _v.addScaledVector(w.normal, -d); p.v.addScaledVector(w.normal, -1.15 * into).multiplyScalar(0.5); } }
       if (_v.y < g) { _v.y = g; p.v.multiplyScalar(0.6); p.v.y = 0; p.spin.multiplyScalar(0.5); if (!p.flat) p.flat = p.scrap ? wquat(o, Q()) : onItsSide(o); }
-      this.object.worldToLocal(_v); o.position.copy(_v); if (p.flat) { const world = wquat(o, Q()).slerp(p.flat, 1 - Math.exp(-dt * 12)); o.quaternion.copy(wquat(this.object, Q()).invert().multiply(world)); if (p.t > (p.scrap ? 1.4 : 2)) { this.falling.splice(i, 1); this.landed.push(o); } } else { o.rotateX(p.spin.x * dt); o.rotateY(p.spin.y * dt); if (p.t > 2.5) { o.visible = false; this.falling.splice(i, 1); } } // over an edge and gone
+      parent.worldToLocal(_v); o.position.copy(_v);
+      if (p.flat) {
+        const world = wquat(o, Q()).slerp(p.flat, 1 - Math.exp(-dt * 12));
+        o.quaternion.copy(wquat(parent, Q()).invert().multiply(world));
+        if (p.t > (p.scrap ? 1.4 : 2)) { this.falling.splice(i, 1); if (parent === this.object) this.landed.push(o); }
+      } else { o.rotateX(p.spin.x * dt); o.rotateY(p.spin.y * dt); if (p.t > 2.5) { o.visible = false; this.falling.splice(i, 1); } } // over an edge and gone
     }
   }
   dispose(): void { this.mixer.stopAllAction(); this.mixer.uncacheRoot(this.mixer.getRoot()); this.object.removeFromParent();
+    this.dropped.removeFromParent(); disposeProp(this.dropped);
     disposeProp(this.object); for (const m of this.cutMaterials) m.dispose();
     this.cloth?.dispose();
     for (const m of this.meshes) { m.skeleton.dispose(); if (this.spec.tint) (m.material as THREE.Material).dispose(); }

@@ -9,18 +9,33 @@ const HIT: Partial<Record<BodyZone, string>> = { head: 'Head', chest: 'Spine2', 
 const flat = () => 0;
 const position = (b: THREE.Object3D) => new THREE.Vector3().setFromMatrixPosition(b.matrixWorld);
 
-function drop(zone: BodyZone, o: { ground?: (x: number, z: number, y: number) => number; velocity?: THREE.Vector3; walls?: THREE.Plane[]; from?: THREE.Vector3; each?: (r: Ragdoll, bones: ReturnType<typeof standing>['bones']) => void } = {}) {
-  const { root, bones } = standing();
+type Rig = ReturnType<typeof standing>;
+interface DropOptions {
+  ground?: (x: number, z: number, y: number) => number;
+  velocity?: THREE.Vector3;
+  walls?: THREE.Plane[];
+  from?: THREE.Vector3;
+  offset?: THREE.Vector3;
+  prepare?: (rig: Rig) => void;
+  each?: (r: Ragdoll, bones: Rig['bones']) => void;
+}
+
+function drop(zone: BodyZone, o: DropOptions = {}) {
+  const rig = standing();
+  o.prepare?.(rig);
+  const { root, bones } = rig;
   let fell = -1;
   const impulse = (o.from ?? new THREE.Vector3(0, -0.05, -1)).clone().setLength(7);
-  const doll: Ragdoll = new Ragdoll(bones, bones.Root, 1, o.velocity ?? new THREE.Vector3(), impulse, zone, position(bones[HIT[zone]!]), o.ground ?? flat, () => (fell = doll.time), false, o.walls);
+  const hit = position(bones[HIT[zone]!]);
+  if (o.offset) hit.add(o.offset);
+  const doll: Ragdoll = new Ragdoll(bones, bones.Root, 1, o.velocity ?? new THREE.Vector3(), impulse, zone, hit, o.ground ?? flat, () => (fell = doll.time), false, o.walls);
   let time = 0;
   for (; time < 14 && !doll.settled; time += 1 / 60) {
     doll.update(1 / 60);
     root.updateMatrixWorld(true);
     o.each?.(doll, bones);
   }
-  return { doll, bones, fell, time };
+  return { doll, bones, root, fell, time };
 }
 
 describe('ragdoll', () => {
@@ -48,6 +63,59 @@ describe('ragdoll', () => {
   it('drops faster when the brain is hit', () => {
     const mean = (zone: BodyZone) => Array.from({ length: 10 }, () => drop(zone).fell).reduce((a, b) => a + b, 0) / 10;
     expect(mean('head')).toBeLessThan(mean('chest'));
+  });
+
+  it('recoils at the struck shoulder before the knees give way', () => {
+    for (const sign of [-1, 1]) {
+      const [near, far] = sign > 0 ? ['L', 'R'] : ['R', 'L'];
+      let twist = 0, buckle = 0;
+      drop('chest', {
+        offset: new THREE.Vector3(sign * 0.12, 0, 0.1),
+        each: (d, b) => {
+          if (Math.abs(d.time - 0.15) < 0.005) {
+            twist = position(b[`${far}_UpperArm`]).z - position(b[`${near}_UpperArm`]).z;
+          }
+          if (Math.abs(d.time - 0.35) < 0.005) {
+            const bend = (side: string) => {
+              const knee = position(b[`${side}_Calf`]);
+              return knee.clone().sub(position(b[`${side}_Thigh`])).angleTo(position(b[`${side}_Foot`]).sub(knee));
+            };
+            buckle = bend(near) - bend(far);
+          }
+        },
+      });
+      expect(twist, 'the hit side twists back first').toBeGreaterThan(0.04);
+      expect(buckle, 'the other leg still bears weight').toBeGreaterThan(0.25);
+    }
+  });
+
+  it('releases a raised arm instead of locking the hand beside the face', () => {
+    let bend = 0;
+    drop('chest', {
+      prepare: ({ bones: b, pose }) => {
+        const arm = position(b.R_Forearm).sub(position(b.R_UpperArm));
+        const forearm = position(b.R_Hand).sub(position(b.R_Forearm));
+        pose('R_Forearm', arm.cross(forearm).normalize(), 115);
+      },
+      each: (d, b) => {
+        if (Math.abs(d.time - 0.4) > 0.005) return;
+        const elbow = position(b.R_Forearm);
+        bend = elbow.clone().sub(position(b.R_UpperArm)).angleTo(position(b.R_Hand).sub(elbow));
+      },
+    });
+    expect(bend).toBeGreaterThan(0.3);
+    expect(bend).toBeLessThan(THREE.MathUtils.degToRad(115));
+  });
+
+  it('keeps the settled pose on a moving deck without waking the body', () => {
+    const { doll, root, bones } = drop('chest');
+    const by = new THREE.Vector3(1.3, 0.05, -0.8);
+    const landmarks = [bones.Head, bones.Pelvis, bones.L_Hand, bones.R_Foot];
+    const before = landmarks.map(position);
+    doll.carry(by);
+    root.updateMatrixWorld(true);
+    expect(doll.settled).toBe(true);
+    landmarks.forEach((b, i) => expect(position(b).sub(before[i]).distanceTo(by)).toBeLessThan(1e-5));
   });
 
   it('does not fold up over the legs after a head shot', () => {

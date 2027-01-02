@@ -36,7 +36,7 @@ export function twoBone(upper: THREE.Bone, lower: THREE.Bone, end: THREE.Bone, t
 }
 
 /* ---------------------------------------------------------------- capsules */
-export interface Capsule { zone: BodyZone; a: THREE.Vector3; b: THREE.Vector3; r: number }
+export interface Capsule { zone: BodyZone; side?: 'L' | 'R'; a: THREE.Vector3; b: THREE.Vector3; r: number }
 type End = [bone: string, along?: number, forward?: number];
 /** Offsets: `along` = bone X axis (towards the next joint), `forward` = the actor's face direction, metres. */
 const CAPS: [BodyZone, End, End, number][] = [
@@ -48,7 +48,10 @@ const CAPS: [BodyZone, End, End, number][] = [
     ['leg', [`${s}_Thigh`, 0.06], [`${s}_Calf`], 0.08], ['leg', [`${s}_Calf`], [`${s}_Foot`], 0.058], ['leg', [`${s}_Foot`, 0.03], [`${s}_Toe0`, 0.02], 0.042],
   ]),
 ];
-export const makeCapsules = (): Capsule[] => CAPS.map(([zone, , , r]) => ({ zone, a: new THREE.Vector3(), b: new THREE.Vector3(), r }));
+export const makeCapsules = (): Capsule[] => CAPS.map(([zone, [bone], , r]) => ({
+  zone, side: zone === 'arm' || zone === 'leg' ? (bone.startsWith('L_') ? 'L' : 'R') : undefined,
+  a: new THREE.Vector3(), b: new THREE.Vector3(), r,
+}));
 export function updateCapsules(caps: Capsule[], bones: BoneMap, scale: number): void {
   // Face direction from the head bone: its local Y axis (Biped convention), sign resolved in `measureForward`.
   const put = (e: End, out: THREE.Vector3) => {

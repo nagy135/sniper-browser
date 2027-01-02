@@ -55,6 +55,7 @@ interface Kill {
   hit: ActorHit;
   at: number;
   range: number;
+  blood: boolean;
   /** The moving boat or car the target stood on */
   carrier: THREE.Object3D | null;
   /** When the body reached the ground */
@@ -334,7 +335,7 @@ export class Session implements PlayerWorld {
     // Nothing is taken out of the player's hands: the shot is only recorded, and shown again after the fall.
     if (d.settings.killCam && !this.tape) {
       const near = this.actors.all().filter((a) => a === target || a.position.distanceTo(target.position) < NEARBY);
-      this.tape = new Tape(near.map((a) => a.object), this.shadowOnlyDynamic);
+      this.tape = new Tape(near.flatMap((a) => [a.object, a.dropped]), this.shadowOnlyDynamic);
       this.broken = [];
       this.tape.record(this.time);
     }
@@ -372,6 +373,8 @@ export class Session implements PlayerWorld {
       const isTarget = a.id === this.runtime.targetId;
       if (d.settings.blood && hit.actor.zone !== 'head') this.bleed(a, hit.actor, shot.bullet.velocity.clone().normalize(), lethal(hit.actor.zone) || !isTarget);
       if (lethal(hit.actor.zone) || !isTarget) {
+        // A passenger is carried every frame by the deck. Start the fall at rest relative to it.
+        if (a.carrier) a.velocity.set(0, 0, 0);
         a.kill(hit.actor, impulse, this.wallsAround(a.position), d.settings.blood);
         if (d.settings.blood && hit.actor.zone === 'head') this.stainWall(a, hit.actor.point, impulse.normalize());
       }
@@ -386,8 +389,9 @@ export class Session implements PlayerWorld {
         d.ui.subtitle('', '', 0); // advice from before the shot
         this.say('Overwatch', CONFIRM[Math.floor(this.time * 7) % CONFIRM.length], 1.3); // once he is down
         this.end(true, 'Target down.', 3.4);
-        if (this.ending!.success) this.kill = { shot, target: a, hit: hit.actor, at: this.time, range: record.range, carrier: this.carrierOf(a), fell: null, watched: 0, still: 0 };
+        if (this.ending!.success) this.kill = { shot, target: a, hit: hit.actor, at: this.time, range: record.range, blood: d.settings.blood, carrier: a.carrier ?? this.carrierOf(a), fell: null, watched: 0, still: 0 };
       } else if (isTarget) {
+        a.flinch(hit.actor, impulse);
         this.raiseAlarm(origin); // empties the radio queue
         this.say('Overwatch', 'Hit, but not down. Send another.', 0.3);
       } else {
@@ -420,14 +424,14 @@ export class Session implements PlayerWorld {
     const out = this.actors.raycast(hit.point.clone().addScaledVector(direction, 0.7), hit.point);
     const exit = out?.actorId === a.id ? out.point : hit.point.clone().addScaledVector(direction, 0.2);
     a.bleed(hit.point, exit, hit.zone);
-    blood.spray(hit.point, exit, direction, hit.zone === 'head', cast);
+    blood.spray(hit.point, exit, direction, cast);
     if (dies) blood.pool((p) => a.zonePosition(hit.zone, p), cast);
   }
 
   /** What the round throws up where it enters a body */
-  private strike(hit: ActorHit, velocity: THREE.Vector3): void {
+  private strike(hit: ActorHit, velocity: THREE.Vector3, blood = this.d.settings.blood): void {
     const { effects, audio } = this.d;
-    if (this.d.settings.blood && hit.zone === 'head') {
+    if (blood && hit.zone === 'head') {
       effects.burst(hit.point, velocity.clone().normalize());
       audio.play('impact', { position: hit.point.clone(), surface: 'fabric' });
     } else effects.impact(hit.point, hit.normal, 'fabric', 1);
@@ -731,7 +735,6 @@ export class Session implements PlayerWorld {
     this.flights.length = 0; // a late second round has nothing left to decide
     this.killCam = new KillCam(shot, tape, firedAt, target, hit.zone, this.collision, range, this.actors.all().filter((o) => o !== target && o.visible), kill.carrier);
     this.broken = this.broken.filter((b) => b.object.userData.onMend && b.at >= firedAt);
-    target.showWound(-1);
     for (const b of this.broken) (b.object.userData.onMend as ((p: THREE.Vector3) => void) | undefined)?.(b.point);
     this.replay(0, this.killCam, false); // the first picture already comes from the new camera
   }
@@ -750,8 +753,10 @@ export class Session implements PlayerWorld {
     cam.update(realDt, dt, d.camera);
     const passed = (moment: number) => moment > before && moment <= cam.time;
     for (const b of this.broken) if (passed(b.at - firedAt)) this.shatter(b.object, b.point, b.normal);
-    if (cam.landed) kill.target.showWound(cam.time - cam.shot.hit!.time);
-    if (cam.struck) this.strike(kill.hit, cam.velocity);
+    const sinceHit = cam.time - cam.shot.hit!.time;
+    kill.target.showWound(sinceHit);
+    if (kill.blood && kill.hit.zone !== 'head') d.effects.blood.replay(sinceHit, cam.struck);
+    if (cam.struck) this.strike(kill.hit, cam.velocity, kill.blood);
     if (kill.fell !== null && passed(kill.fell - firedAt)) d.audio.play('body-fall', { position: kill.target.position.clone(), volume: 0.5 });
     if (cam.landed) d.effects.hideBullet();
     else d.effects.showBullet(cam.position, cam.velocity, cam.time);

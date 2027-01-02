@@ -92,15 +92,32 @@ export class Input {
     if (this.virtual || this.locked) return;
     try {
       // A mouse aims best with raw counts; a touchpad needs the system's acceleration for its short strokes
-      await (this.element.requestPointerLock({ unadjustedMovement: !this.touchpad }) as unknown as Promise<void>);
+      await this.requestLock({ unadjustedMovement: !this.touchpad });
     } catch {
       try {
-        await (this.element.requestPointerLock() as unknown as Promise<void>);
+        await this.requestLock();
       } catch {
         /* the pause overlay asks for another click */
       }
     }
     this.locked = document.pointerLockElement === this.element;
+  }
+
+  private async requestLock(options?: PointerLockOptions): Promise<void> {
+    const request = this.element.requestPointerLock(options);
+    if (request !== undefined) return request;
+    // Older implementations return void. Enter play only after the browser
+    // confirms the capture, or the cursor can disappear behind the menu.
+    await new Promise<void>((resolve, reject) => {
+      const listeners = new AbortController();
+      const finish = (): void => {
+        listeners.abort();
+        if (document.pointerLockElement === this.element) resolve();
+        else reject(new Error('Pointer lock declined'));
+      };
+      document.addEventListener('pointerlockchange', finish, { signal: listeners.signal });
+      document.addEventListener('pointerlockerror', finish, { signal: listeners.signal });
+    });
   }
 
   unlock(): void {

@@ -8,7 +8,8 @@ export type Emit = (p: { position: THREE.Vector3; velocity: THREE.Vector3; color
 
 /** `mark`: size of the stain it leaves, 0 for the many that only fly. */
 interface Drop { position: THREE.Vector3; velocity: THREE.Vector3; width: number; stretch: number; mark: number; age: number; life: number }
-interface Pool { mesh: THREE.Mesh; uv: Float32Array; age: number }
+interface Stain { mesh: THREE.Mesh; at: number }
+interface Pool extends Stain { uv: Float32Array }
 interface Pending { at: number; find: (out: THREE.Vector3) => THREE.Vector3 }
 
 const MAX_STAINS = 56;
@@ -21,7 +22,10 @@ const r = (): number => Math.random() - 0.5;
 /** Blood in the world: spray in the air, spatter where the drops land, and the pool under a body. Stains on people: src/actors/wounds.ts. */
 export class Blood {
   private readonly drops: Drop[] = [];
-  private readonly stains: THREE.Mesh[] = [];
+  private readonly stains: Stain[] = [];
+  private replaying = false;
+  private impact = 0;
+  private sprayAgain: (() => void) | null = null;
   private readonly pools: Pool[] = [];
   private pending: Pending | null = null;
   private cast: Cast | null = null;
@@ -46,11 +50,14 @@ export class Blood {
   }
 
   /** `entry` and `exit` of a round travelling along `direction` */
-  spray(entry: THREE.Vector3, exit: THREE.Vector3, direction: THREE.Vector3, head: boolean, cast: Cast): void {
+  spray(entry: THREE.Vector3, exit: THREE.Vector3, direction: THREE.Vector3, cast: Cast): void {
     this.cast = cast;
-    const force = head ? 1.25 : 1;
-    this.burst(exit, direction, force, 1);
-    this.burst(entry, direction.clone().negate(), force * 0.5, 0.2);
+    this.impact = this.time;
+    this.sprayAgain = () => {
+      this.burst(exit, direction, 1, 1);
+      this.burst(entry, direction.clone().negate(), 0.5, 0.2);
+    };
+    this.sprayAgain();
     const under = cast(exit, exit.clone().addScaledVector(UP, -6));
     this.floor = under ? under.point.y : exit.y - 6;
     // A wall close behind takes most of it
@@ -85,8 +92,21 @@ export class Blood {
     this.pending = { at: this.time + 0.8, find };
   }
 
+  /** Reuse the marks made on the actual surfaces, including those attached to a moving deck.
+   * Only the airborne mist and drops need to be drawn again. */
+  replay(sinceHit: number, struck: boolean): void {
+    if (!this.replaying) {
+      this.drops.length = 0;
+      this.pending = null;
+      this.replaying = true;
+    }
+    this.time = this.impact + sinceHit;
+    for (const stain of this.stains) stain.mesh.visible = this.time >= stain.at;
+    if (struck) this.sprayAgain?.();
+  }
+
   update(dt: number): void {
-    this.time += dt;
+    if (!this.replaying) this.time += dt;
     const cast = this.cast;
     if (!cast) return;
     for (let i = this.drops.length - 1; i >= 0; i--) {
@@ -95,8 +115,8 @@ export class Blood {
       this.from.copy(d.position);
       d.velocity.multiplyScalar(Math.exp(-0.9 * dt)).addScaledVector(UP, -9.8 * dt);
       d.position.addScaledVector(d.velocity, dt);
-      const hit = d.mark ? cast(this.from, d.position) : null;
-      const gone = d.mark ? hit !== null : d.position.y < this.floor || (this.walled && this.wall.distanceToPoint(d.position) < 0);
+      const hit = d.mark && !this.replaying ? cast(this.from, d.position) : null;
+      const gone = d.mark && !this.replaying ? hit !== null : d.position.y < this.floor || (this.walled && this.wall.distanceToPoint(d.position) < 0);
       if (!gone && d.age < d.life) continue;
       this.drops.splice(i, 1);
       if (hit) this.land(hit, d, cast);
@@ -115,18 +135,15 @@ export class Blood {
       const hit = cast(p.clone().addScaledVector(UP, 0.12), p.clone().addScaledVector(UP, -1.6));
       if (hit && !NOT_ON.has(hit.surface)) {
         const mesh = this.stain(hit, new THREE.Vector3(r(), 0, r()), 1.6, 1.6, 12, this.puddle, cast, [0, 0, 1]);
-        this.pools.push({ mesh, uv: Float32Array.from(mesh.geometry.attributes.uv.array), age: 0 });
+        this.pools.push({ mesh, uv: Float32Array.from(mesh.geometry.attributes.uv.array), at: this.time });
         this.spread(this.pools[this.pools.length - 1]);
       }
     }
-    for (const p of this.pools) if (p.age < 14) {
-      p.age += dt;
-      this.spread(p);
-    }
+    for (const p of this.pools) if (p.mesh.visible && this.time - p.at < 14) this.spread(p);
   }
 
   private spread(p: Pool): void {
-    const size = 0.2 + 0.8 * (1 - Math.exp(-p.age / 1.9));
+    const size = 0.2 + 0.8 * (1 - Math.exp((p.at - this.time) / 1.9));
     const uv = p.mesh.geometry.attributes.uv as THREE.BufferAttribute;
     for (let i = 0; i < p.uv.length; i++) (uv.array as Float32Array)[i] = 0.5 + (p.uv[i] - 0.5) / size;
     uv.needsUpdate = true;
@@ -172,8 +189,8 @@ export class Blood {
     mesh.receiveShadow = true;
     mesh.renderOrder = this.stains.length % 16;
     hit.parent.add(mesh);
-    this.stains.push(mesh);
-    if (this.stains.length > MAX_STAINS) this.drop(this.stains.shift()!);
+    this.stains.push({ mesh, at: this.time });
+    if (this.stains.length > MAX_STAINS) this.drop(this.stains.shift()!.mesh);
     return mesh;
   }
 
@@ -211,7 +228,10 @@ export class Blood {
     this.beads.visible = false;
     this.pending = null;
     this.cast = null;
-    while (this.stains.length) this.drop(this.stains.pop()!);
+    this.sprayAgain = null;
+    this.replaying = false;
+    this.time = 0;
+    while (this.stains.length) this.drop(this.stains.pop()!.mesh);
   }
 }
 

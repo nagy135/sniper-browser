@@ -174,6 +174,7 @@ export interface ActorSpec {
 }
 
 export interface ActorHit {
+  side?: 'L' | 'R';
   actorId: string;
   role: ActorRole;
   zone: BodyZone;
@@ -187,6 +188,10 @@ export interface Actor {
   readonly id: string;
   readonly spec: ActorSpec;
   readonly object: THREE.Object3D;
+  readonly dropped: THREE.Group;
+  /** Passenger motion is supplied by the deck, including after the hit. */
+  carrier?: THREE.Object3D;
+  carry(by: THREE.Vector3, inside?: (point: THREE.Vector3) => void): void;
   readonly position: THREE.Vector3; // feet
   readonly velocity: THREE.Vector3;
   alive: boolean;
@@ -196,13 +201,15 @@ export interface Actor {
   zonePosition(zone: BodyZone, out: THREE.Vector3): THREE.Vector3;
   setScript(steps: ActorStep[], loop?: boolean): void;
   alarm(source: THREE.Vector3): void;
+  /** A nonfatal limb hit interrupts the animation while the target escapes. */
+  flinch(hit: ActorHit, impulse: THREE.Vector3): void;
   /** Stains the clothes and skin where a round went in and came out. Call before `kill`. */
   bleed(entry: THREE.Vector3, exit: THREE.Vector3, zone: BodyZone): void;
   /** `walls`: upright surfaces nearby that the falling body must stay in front of */
   kill(hit: ActorHit, impulse: THREE.Vector3, walls?: THREE.Plane[], blood?: boolean): void;
   /** Blood on an upright surface behind a head shot, after `delay` seconds */
   splash(point: THREE.Vector3, normal: THREE.Vector3, size: number, delay: number): void;
-  /** Shows the wound of a head shot as it is this many seconds after the hit, closed when negative. For the replay. */
+  /** Shows the wound as it is this many seconds after the hit, closed when negative. For the replay. */
   showWound(since: number): void;
   /** The body and everything it dropped lie still */
   readonly settled: boolean;
@@ -508,6 +515,7 @@ export interface UiActions {
   startMission(id: string): void;
   retry(): void;
   nextMission(): void;
+  pause(): void;
   resume(): void;
   quitToMenu(): void;
   changeSettings(patch: Partial<Settings>): void;
@@ -518,7 +526,7 @@ export interface Progress {
   unlocked: string[];
 }
 
-export type Screen = 'title' | 'missions' | 'briefing' | 'loading' | 'hud' | 'pause' | 'debrief' | 'settings' | 'controls' | 'none';
+export type Screen = 'ready' | 'title' | 'missions' | 'briefing' | 'loading' | 'hud' | 'pause' | 'debrief' | 'settings' | 'controls' | 'none';
 
 export interface Ui {
   mount(root: HTMLElement, actions: UiActions, missions: MissionDef[], settings: Settings, progress: Progress): void;

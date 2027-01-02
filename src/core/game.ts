@@ -33,7 +33,6 @@ export class Game implements UiActions {
   session: Session | null = null;
   private building: Session | null = null;
   private killCamShown = false;
-  private intel: Element | null = null;
   mode: Mode = 'menu';
   fps = 60;
   /** Automation: overrides the camera after the session has updated it */
@@ -70,7 +69,6 @@ export class Game implements UiActions {
     });
     this.progress.unlocked = m.missions.map((x) => x.id); // every contract is open from the start
     m.ui.mount(uiRoot, this, m.missions.filter((x) => x.index > 0), this.settings, this.progress);
-    m.ui.show('title');
     addEventListener('resize', () => (this.redraw = true));
     void m.weapon?.load();
     requestAnimationFrame(this.frame);
@@ -97,9 +95,7 @@ export class Game implements UiActions {
       this.quitToMenu();
       return;
     }
-    this.teardown();
-    this.mode = 'menu';
-    this.m.ui.show('briefing', { mission: next });
+    this.startMission(next.id);
   }
 
   private next(): MissionDef | undefined {
@@ -118,15 +114,23 @@ export class Game implements UiActions {
 
   resume(): void {
     if (this.mode !== 'paused') return;
+    // Difficulty is baked into the mission. Honour a change made before the first click.
+    if (this.m.ui.screen() === 'ready' && this.session?.difficulty !== this.settings.difficulty) return this.retry();
+    if (this.automated) return this.enter();
+    const token = this.loadToken;
+    void this.input.lock().then(() => {
+      if (token !== this.loadToken || this.mode !== 'paused') return;
+      if (this.input.locked) this.enter();
+      else this.m.ui.toast('Click again to capture the pointer. Check that your browser allows pointer lock.', 'bad');
+    });
+  }
+
+  private enter(): void {
     this.mode = 'play';
+    this.input.reset();
     this.input.enabled = true;
     this.m.audio.setPaused(false);
     this.m.ui.show('hud', { mission: this.current ?? undefined });
-    if (this.automated) return;
-    // Browsers refuse the lock for about a second after Esc; fall back to the pause screen instead of an uncontrollable game.
-    void this.input.lock().then(() => {
-      if (!this.input.locked) this.pause();
-    });
   }
 
   quitToMenu(): void {
@@ -143,6 +147,7 @@ export class Game implements UiActions {
     Object.assign(this.settings, patch);
     saveSettings(this.settings);
     this.applySettings(quality !== this.settings.quality);
+    if (this.mode === 'paused' && (patch.quality || patch.fov)) this.redraw = true;
   }
 
   private applySettings(qualityChanged = true): void {
@@ -170,6 +175,7 @@ export class Game implements UiActions {
     this.mode = 'loading';
     this.current = mission;
     ui.show('loading', { mission });
+    if (ui.screen() !== 'loading') return; // the device cannot play
     ui.loading(0.02, 'Preparing');
     const session = new Session(mission, {
       scene: this.scene, camera: this.camera, renderer: this.pipeline.renderer, environment: this.environment, effects: this.effects, audio, ui, weapon,
@@ -205,15 +211,15 @@ export class Game implements UiActions {
       }
       return;
     }
-    this.mode = 'play';
-    this.input.reset();
-    this.input.enabled = true;
     audio.setListener(this.camera);
-    ui.show('hud', { mission });
-    if (!this.automated && !this.input.locked) {
-      await this.input.lock();
-      if (!this.input.locked) this.pause();
-    }
+    if (this.automated || this.input.locked) return this.enter();
+    // First visit, or pointer lock was lost while loading. Keep the last warm-up frame
+    // in the hide and wait for a gesture without spending any of the player's time.
+    this.mode = 'paused';
+    this.input.enabled = false;
+    this.input.reset();
+    audio.setPaused(true);
+    ui.show('ready', { mission });
   }
 
   /** Draw every kind of frame once behind the loading screen, so that nothing compiles when the player first aims or fires. */
@@ -306,9 +312,7 @@ export class Game implements UiActions {
   step(dt: number, draw: boolean): void {
     const s = this.session!;
     const { audio, ui, weapon } = this.m;
-    // The briefing overlay (Tab) takes the hands off the rifle.
-    this.intel ??= document.querySelector('.cb');
-    s.update(dt, this.mode === 'play' && !this.intel?.classList.contains('intel-open'));
+    s.update(dt, this.mode === 'play');
     const p = s.player.state;
     const kill = s.inKillCam;
     const scaled = dt * s.timeScale;

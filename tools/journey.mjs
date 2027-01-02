@@ -17,11 +17,20 @@ const snap = (n) => page.screenshot({ path: `shots/j-${n}.png` });
 const step = (text) => console.log(`${(performance.now() / 1000).toFixed(1)}s ${text}`);
 try {
   await page.goto(base);
-  await until('title'); step('title');
-  await page.keyboard.press('Enter');
-  await until('briefing'); await page.waitForTimeout(500); await snap('briefing'); step('briefing');
-  await page.keyboard.press('Enter');
-  await until('hud', 90000); step('mission running');
+  await until('ready', 90000); await page.waitForTimeout(400); await snap('ready'); step('at the rifle');
+  await page.mouse.click(800, 450);
+  await until('hud'); step('mission running');
+  await page.keyboard.press('KeyH');
+  await page.locator('.target-card').waitFor({ state: 'visible' });
+  await page.keyboard.press('KeyH');
+  await page.keyboard.press('Tab'); await until('pause');
+  await page.waitForTimeout(500); await snap('briefing'); step('briefing');
+  await page.locator('.intel-layer .aim-hint').click();
+  await page.waitForFunction(() => [...document.querySelectorAll('.aim-card img')].every((img) => img.naturalWidth));
+  await page.waitForTimeout(250); await snap('aim');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Tab'); await until('hud');
+  await page.waitForFunction(() => document.pointerLockElement === document.querySelector('#view')); step('back at the rifle');
   await page.waitForTimeout(800); await snap('hip');
   await page.keyboard.press('KeyC');
   await page.mouse.move(800, 450);
@@ -34,13 +43,12 @@ try {
   await page.waitForTimeout(150); await snap('fired');
   await page.keyboard.up('Shift'); await page.mouse.up({ button: 'right' });
   step('fired');
-  await page.waitForTimeout(1500);
-  await page.keyboard.press('Tab'); await page.waitForTimeout(500); await snap('intel'); await page.keyboard.press('Tab');
   await until('debrief', 45000); await page.waitForTimeout(1500); await snap('debrief'); step('debrief');
   await page.keyboard.press('Enter');
-  await until('hud', 90000); step('retry runs');
+  await until('hud', 90000); step('next attempt runs');
 } catch (e) {
   step(`stopped on screen "${await screen()}": ${e.message.split('\n')[0]}`); await snap('stopped'); process.exitCode = 1;
 }
 console.log(problems.size ? [...problems].join('\n') : 'no errors');
+if (problems.size) process.exitCode = 1;
 await browser.close();
