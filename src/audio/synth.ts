@@ -171,6 +171,30 @@ function impact(kind: ImpactKind, v: number): Buf[] {
   }
   return [fade(y, 0, 0.2)];
 }
+/** A wet slap around a low, yielding thump. Keep the crack in the midrange so it carries after distance filtering. */
+function flesh(kind: 'hit' | 'torn' | 'drop', v: number): Buf[] {
+  const drop = kind === 'drop', s = 8300 + v * 97 + (drop ? 400 : 0), r = rng(s), y = buf(kind === 'torn' ? 0.48 : 0.32);
+  const thump = glide(0.3, (t) => 64 + 9 * v + (drop ? 75 : 136) * Math.exp(-t / 0.014), decay(drop ? 0.052 : 0.039, drop ? 0.004 : 0.001));
+  add(y, thump, 0, 0.85);
+  const slap = sweep(burst(0.24, s, 0.041, 0.001), 'bp', (t) => 265 + (drop ? 970 : 2600) * Math.exp(-t / 0.019));
+  add(y, unit(slap), 0, drop ? 0.7 : 1.15);
+  add(y, grains(s + 1, 0.17, 47, drop ? 970 : 1600, 1.1, 0.006, (u) => u * u), 0.009, 0.83);
+  for (let i = 0; i < 13; i++) add(y, bubble(s + i), 0.011 + r() ** 2 * 0.13, 0.05 + r() * 0.08);
+  if (drop) {
+    add(y, thump, 0.092 + r() * 0.025, 0.24);
+  } else {
+    const snap = modal(0.09, [[420, 0.015, 0.7], [1130, 0.009, 0.6], [2360, 0.006, 0.46]], s);
+    add(snap, filt(burst(0.05, s + 2, 0.005), 'hp', 1400), 0, 1.15);
+    add(y, snap, 0.006 + r() * 0.005);
+    if (kind === 'torn') {
+      // Strands let go in clusters, ending in a second, lower break.
+      add(y, grains(s + 3, 0.23, 86, 1850, 0.8, 0.005, (u) => u ** 1.5), 0.043, 0.93);
+      add(y, resample(snap, 0.71), 0.156 + r() * 0.055, 0.54);
+      add(y, resample(slap, 0.78), 0.186, 0.43);
+    }
+  }
+  return [fade(saturate(filt(y, 'hp', 45), 1.6), 0, 0.06)];
+}
 function glassBreak(v: number): Buf[] {
   return [0, 1].map((ch) => {
     const s = 620 + v * 7 + ch, r = rng(s), y = buf(1.5);
@@ -473,6 +497,7 @@ export const SYNTH: Record<string, [number, Gen, boolean?]> = {
   'range-beep': [1, () => { const y = buf(0.2); for (const at of [0, 0.085]) add(y, glide(0.05, () => 3150, (t) => Math.min(1, t / 0.002) * Math.min(1, (0.05 - t) / 0.004)), at, 0.4); return [y]; }],
   'glass-break': [2, glassBreak],
   'bullet-crack': [2, crack], 'bullet-fly': [1, fly], 'body-fall': [2, bodyFall],
+  'flesh-hit': [3, (v) => flesh('hit', v)], 'limb-torn': [3, (v) => flesh('torn', v)], 'gore-drop': [3, (v) => flesh('drop', v)],
   thunder: [3, thunder], 'ship-horn': [1, horn], 'dog-bark': [3, bark], alarm: [1, alarm, true], 'crowd-panic': [1, panic],
   'ui-hover': [1, () => [mul(tick(400, 1700), 0.5)]],
   'ui-click': [1, () => [mix(0.09, [tick(401, 950), 0, 1], [glide(0.05, () => 190, decay(0.01, 0.001)), 0, 0.6])]],

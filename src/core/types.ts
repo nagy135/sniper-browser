@@ -428,6 +428,7 @@ export type OneShot =
   | 'shot' | 'shot-suppressed' | 'bolt-open' | 'bolt-close' | 'bolt-cycle' | 'reload' | 'dry-fire' | 'casing' | 'turret-click' | 'zoom'
   | 'scope-in' | 'scope-out' | 'breath-in' | 'breath-out' | 'breath-gasp' | 'heartbeat' | 'cloth' | 'footstep' | 'crawl' | 'range-beep'
   | 'radio-open' | 'radio-close' | 'impact' | 'glass-break' | 'bullet-crack' | 'bullet-fly' | 'body-fall' | 'thunder' | 'ship-horn' | 'dog-bark'
+  | 'flesh-hit' | 'limb-torn' | 'gore-drop'
   | 'alarm' | 'crowd-panic' | 'ui-hover' | 'ui-click' | 'ui-confirm' | 'ui-back' | 'success' | 'fail';
 
 export interface AmbienceConfig {

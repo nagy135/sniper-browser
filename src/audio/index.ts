@@ -70,6 +70,9 @@ const DEF: Record<OneShot, Def> = {
   'radio-open': { gain: 0.16, bus: 'radio', vary: 0.02, prio: 8, max: 2 },
   'radio-close': { gain: 0.15, bus: 'radio', vary: 0.02, prio: 8, max: 2 },
   impact: { gain: 0.95, vary: 0.08, ref: 45, roll: 0.75, send: 0.3, prio: 8 },
+  'flesh-hit': { gain: 0.68, vary: 0.045, ref: 95, roll: 0.41, send: 0.18, prio: 9 },
+  'limb-torn': { gain: 0.68, vary: 0.04, ref: 95, roll: 0.41, send: 0.18, prio: 9 },
+  'gore-drop': { gain: 0.52, vary: 0.065, ref: 95, roll: 0.43, send: 0.12, prio: 7 },
   'glass-break': { gain: 0.9, vary: 0.04, ref: 45, roll: 0.75, send: 0.25, prio: 7 },
   'bullet-crack': { gain: 0.6, vary: 0.05, ref: 6, send: 0.3, prio: 8 },
   'bullet-fly': { gain: 0.38, bus: 'ui', prio: 9, max: 1 },
@@ -115,7 +118,7 @@ const ACCENTS: Partial<Record<BedName, [string, number, number, number, number][
 const CORE = ['shot-body', 'tail-open', 'tail-urban', 'tail-valley', 'tail-indoor', 'shot-suppressed', 'bolt-open', 'bolt-close', 'bolt-cycle', 'mag-out', 'mag-in', 'dry-fire', 'turret-click', 'zoom', 'cloth', 'crawl',
   'casing-hard', 'casing-metal', 'casing-wood', 'casing-soft', 'breath-in', 'breath-out', 'breath-gasp', 'heartbeat', 'radio-open', 'radio-close', 'radio-bed', 'range-beep', 'glass-break', 'bullet-crack', 'bullet-fly', 'body-fall',
   'ui-hover', 'ui-click', 'ui-confirm', 'ui-back', 'success', 'fail', 'step-dirt', 'step-grass', 'step-sand', 'step-snow', 'step-rock', 'step-metal', 'step-wood', 'step-water',
-  'impact-soft', 'impact-snow', 'impact-stone', 'impact-metal', 'impact-wood', 'impact-water', 'impact-flesh', 'crowd-panic', 'alarm', 'dog-bark', 'ship-horn', 'thunder'];
+  'impact-soft', 'impact-snow', 'impact-stone', 'impact-metal', 'impact-wood', 'impact-water', 'impact-flesh', 'flesh-hit', 'limb-torn', 'gore-drop', 'crowd-panic', 'alarm', 'dog-bark', 'ship-horn', 'thunder'];
 const UI_FIRST = ['ui-hover', 'ui-click', 'ui-confirm', 'ui-back'];
 
 interface Voice {

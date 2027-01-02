@@ -453,7 +453,7 @@ export class Session implements PlayerWorld {
   private strike(hit: ActorHit, velocity: THREE.Vector3, blood = this.d.settings.blood): void {
     const { effects, audio } = this.d;
     // The world audio bus applies distance, sound travel time and the replay rate.
-    audio.play('impact', { position: hit.point.clone(), surface: 'fabric' });
+    audio.play('flesh-hit', { position: hit.point.clone() });
     if (blood && hit.zone === 'head') effects.burst(hit.point, velocity.clone().normalize());
     else effects.impact(hit.point, hit.normal, 'fabric', 1);
   }
