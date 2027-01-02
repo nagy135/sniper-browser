@@ -14,6 +14,10 @@ Public copy: https://html.infiniter.tech/sniper-browser
 - Give the link in the reply and say whether the deploy succeeded.
 - Only the user-facing agent deploys. Subagents report back instead.
 
+Host: `infiniter@91.99.204.136`, folder `/var/www/html-sharing`. nginx serves it as static files, so there is no checkout to pull and
+no service to restart there. The machine that deploys needs its SSH key authorised and the host key in `known_hosts`. Push to
+`origin/main` (GitHub) first, then deploy. Use the address without a trailing slash: `/sniper-browser/` answers 404.
+
 The page is `sniper-browser.html` and all other files are in `sniper-browser-files` on the share host, so asset URLs must go
 through `import.meta.env.BASE_URL`. A path such as `/assets` or `./assets` works locally and breaks there. After changing how
 anything loads, play the live copy too: `node tools/journey.mjs https://html.infiniter.tech/sniper-browser`.
@@ -25,6 +29,7 @@ anything loads, play the live copy too: `node tools/journey.mjs https://html.inf
   and `node tools/playtest.mjs m03` checks the shots and frame times of a mission. Stop the server afterwards.
 - After changing a mission's target route, wind, zero or position, update its `aim` entry, retake the hint pictures with
   `node tools/aim.mjs m03` and prove them with `node tools/aim.mjs --check m03`.
+- After changing falls or the kill cam: `node tools/killcam.mjs m03` films a kill in the scope and in the replay.
 - `node tools/shot.mjs --url '/?mission=range' --ready window.__ready --eval "$(cat tools/regress.js)" --out shots/regress.png`
   checks the session rules.
 - Changes to touchpad controls must leave mouse handling as it is.

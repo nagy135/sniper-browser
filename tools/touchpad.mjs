@@ -1,11 +1,11 @@
 // Plays the first mission through the real interface with touchpad events only, and checks what a touchpad gets wrong.
 //   node tools/touchpad.mjs [base url]     Needs the dev server. Screenshots land in shots/t-*.png
 import { chromium } from 'playwright-core';
-import { takeSlot } from './slot.mjs';
+import { ANGLE, takeSlot } from './slot.mjs';
 
 const base = process.argv[2] ?? 'http://localhost:5199';
 await takeSlot();
-const browser = await chromium.launch({ channel: 'chrome', args: ['--use-angle=metal', '--enable-gpu', '--mute-audio'] });
+const browser = await chromium.launch({ channel: 'chrome', args: [ANGLE, '--enable-gpu', '--mute-audio'] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 page.setDefaultTimeout(8000);
 const problems = new Set();

@@ -1,11 +1,11 @@
 // Plays the first mission through the real interface with mouse and keyboard, no debug hooks.
 //   node tools/journey.mjs [base url]      Screenshots land in shots/j-*.png
 import { chromium } from 'playwright-core';
-import { takeSlot } from './slot.mjs';
+import { ANGLE, takeSlot } from './slot.mjs';
 
 const base = process.argv[2] ?? 'http://localhost:5199';
 await takeSlot();
-const browser = await chromium.launch({ channel: 'chrome', args: ['--use-angle=metal', '--enable-gpu', '--mute-audio'] });
+const browser = await chromium.launch({ channel: 'chrome', args: [ANGLE, '--enable-gpu', '--mute-audio'] });
 const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
 const problems = new Set();
 page.on('pageerror', (e) => problems.add(`error: ${e.message}`));

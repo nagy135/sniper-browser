@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { CATALOGUE } from './catalogue';
 import { stainable } from './wounds';
+import { cuttable } from './wound';
 
 export type ClipMeta = { duration: number; speed?: number; once?: boolean };
 /** Head measurements relative to the head bone, used to fit hats. */
@@ -89,7 +90,13 @@ export class ActorAssets {
     else if (hair) { mat.side = THREE.DoubleSide; mat.specularIntensity = 0.25; mat.roughness = 0.75; mat.envMapIntensity = 0.8; mat.transparent = true; mat.alphaTest = 0.12; mat.depthWrite = true; mesh.renderOrder = 1; mat.shadowSide = THREE.DoubleSide; }
     else if (!hard) { mat.specularIntensity = 0.4; }
     for (const t of [mat.map, mat.normalMap]) if (t) t.anisotropy = this.anisotropy;
-    mesh.material = stainable(mat);
+    if (head || hair) {
+      // Both sides are drawn: a wound shows the inside. Shadows stay as they were.
+      if (head) { mat.shadowSide = mat.side === THREE.FrontSide ? THREE.BackSide : mat.shadowSide; mat.side = THREE.DoubleSide; }
+      const i = mesh.skeleton.bones.findIndex((b) => b.name === 'Bip01_Head');
+      cuttable(mat, new THREE.Matrix4().multiplyMatrices(mesh.skeleton.boneInverses[i], mesh.bindMatrix));
+    }
+    mesh.material = head || hair ? mat : stainable(mat);
     mesh.castShadow = true; mesh.receiveShadow = !hair;
     // Cloth mask: 0 on hands and neck so tints never colour the skin.
     const g = mesh.geometry, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, cloth = new Float32Array(si.count);

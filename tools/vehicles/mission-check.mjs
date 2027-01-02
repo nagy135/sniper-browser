@@ -2,10 +2,10 @@
 // Close-ups of every kit vehicle inside a real mission, with ground contact measured at the wheels.
 //   node tools/vehicles/mission-check.mjs m01 [skipSeconds] [max] → shots/vm-m01-0.png …
 import { chromium } from 'playwright-core';
-import { takeSlot } from '../slot.mjs';
+import { ANGLE, takeSlot } from '../slot.mjs';
 const [id, skip = '6', max = '4'] = process.argv.slice(2);
 await takeSlot();
-const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--mute-audio'] });
+const browser = await chromium.launch({ channel: 'chrome', headless: true, args: [ANGLE, '--enable-gpu', '--ignore-gpu-blocklist', '--mute-audio'] });
 const page = await browser.newPage({ viewport: { width: 1200, height: 675 } });
 page.on('console', (m) => { if (/error|warning/.test(m.type()) && !/404/.test(m.text())) console.log(`[${id} ${m.type()}]`, m.text().slice(0, 500)); });
 page.on('pageerror', (e) => console.log(`[${id} pageerror]`, String(e).slice(0, 400)));

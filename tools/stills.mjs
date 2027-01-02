@@ -1,7 +1,7 @@
 // Renders the mission pictures and the title backdrop from the game itself.
 //   node tools/stills.mjs [m01 m03 title …]     (dev server must be running)
 import { chromium } from 'playwright-core';
-import { takeSlot } from './slot.mjs';
+import { ANGLE, takeSlot } from './slot.mjs';
 import sharp from 'sharp';
 import { mkdirSync } from 'node:fs';
 
@@ -14,7 +14,7 @@ const SHOTS = {
 const wanted = process.argv.slice(2);
 mkdirSync('public/assets/ui', { recursive: true });
 await takeSlot();
-const browser = await chromium.launch({ channel: 'chrome', args: ['--use-angle=metal', '--enable-gpu', '--mute-audio'] });
+const browser = await chromium.launch({ channel: 'chrome', args: [ANGLE, '--enable-gpu', '--mute-audio'] });
 for (const [name, s] of Object.entries(SHOTS)) {
   if (wanted.length && !wanted.includes(name)) continue;
   const page = await browser.newPage({ viewport: { width: 1920, height: 1200 } });

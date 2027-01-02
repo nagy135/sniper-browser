@@ -5,10 +5,17 @@ import type { ActorHit, ActorSystem, WorldHit } from './types';
 
 export const STEP = 1 / 480;
 const MAX_FLIGHT = 4;
-/** How far (m) a target may stray from its predicted path and still be hit by a round the kill cam already follows */
+/** How far (m) a target may stray from its predicted path and still be hit by a round that was on its way to it */
 const FORGIVENESS = 0.6;
 
 export type ShotHit = { kind: 'actor'; actor: ActorHit; time: number; speed: number } | { kind: 'world'; world: WorldHit; time: number; speed: number } | { kind: 'lost'; time: number; speed: number };
+
+/** Where a round was at one moment of its flight */
+export interface Waypoint {
+  time: number;
+  position: THREE.Vector3;
+  velocity: THREE.Vector3;
+}
 
 /** One bullet in flight. Fixed steps make the prediction and the live flight identical. */
 export class Shot {
@@ -17,6 +24,8 @@ export class Shot {
   readonly sightLine: THREE.Vector3;
   hit: ShotHit | null = null;
   glassBroken: WorldHit[] = [];
+  /** The live flight so far, for the replay */
+  readonly track: Waypoint[] = [];
   private carry = 0;
   private readonly previous = new THREE.Vector3();
   private readonly shiftedA = new THREE.Vector3();
@@ -32,13 +41,19 @@ export class Shot {
     this.origin = origin.clone();
     this.sightLine = sightLine.clone();
     this.bullet = { position: origin.clone(), velocity: direction.clone().multiplyScalar(ballistics.load.muzzleVelocity), time: 0 };
+    this.note();
   }
 
   private promise: { hit: ActorHit; time: number; start: THREE.Vector3; velocity: THREE.Vector3; target: { position: THREE.Vector3; visible: boolean } } | null = null;
   private readonly drift = new THREE.Vector3();
 
+  private note(): void {
+    const b = this.bullet;
+    this.track.push({ time: b.time, position: b.position.clone(), velocity: b.velocity.clone() });
+  }
+
   /**
-   * The kill cam has committed to this hit. A target that shifts its weight or changes step in the meantime is still hit;
+   * The shot was good when the trigger broke. A target that shifts its weight or changes step in the meantime is still hit;
    * one that really moves away or gets into a car is not.
    */
   commit(hit: ActorHit, time: number, velocity: THREE.Vector3, target: { position: THREE.Vector3; visible: boolean }): void {
@@ -155,16 +170,37 @@ export class Shot {
     this.carry += dt;
     while (this.carry >= STEP) {
       this.carry -= STEP;
-      if (this.advance(null)) return true;
+      const landed = this.advance(null);
+      this.note();
+      if (landed) return true;
     }
     return false;
   }
 
-  /** Smooth position between fixed steps for slow motion */
-  renderPosition(out: THREE.Vector3): THREE.Vector3 {
-    out.copy(this.bullet.position).addScaledVector(this.bullet.velocity, this.hit ? 0 : this.carry);
-    const p = this.promise;
-    if (p && !this.hit && this.strayed(p).length() <= FORGIVENESS) out.addScaledVector(this.drift, Math.min(1, this.bullet.time / p.time) ** 2);
-    return out;
+  /**
+   * Position and speed `time` seconds after the shot. When the target shifted its weight during the flight, the correction
+   * is spread over the whole path instead of showing as a jump at the end.
+   */
+  replay(time: number, position: THREE.Vector3, velocity: THREE.Vector3): void {
+    const { track } = this;
+    const end = track.length - 1;
+    const i = Math.min(Math.max(0, Math.floor(time / STEP)), Math.max(0, end - 1));
+    const a = track[i];
+    const b = track[Math.min(i + 1, end)];
+    const k = b.time > a.time ? Math.min(1, Math.max(0, (time - a.time) / (b.time - a.time))) : 0;
+    velocity.lerpVectors(a.velocity, b.velocity, k);
+    if (end < 2) {
+      position.lerpVectors(a.position, b.position, k);
+      return;
+    }
+    const last = track[end - 1];
+    const direction = this.drift.copy(last.velocity).normalize();
+    const miss = track[end].position.clone().sub(last.position);
+    const along = miss.dot(direction);
+    miss.addScaledVector(direction, -along);
+    // The last waypoint sits on the hit itself: fly straight on up to there
+    if (i + 1 < end) position.lerpVectors(a.position, b.position, k);
+    else position.copy(a.position).addScaledVector(direction, k * along);
+    position.addScaledVector(miss, Math.min(1, time / track[end].time) ** 2);
   }
 }

@@ -6,7 +6,7 @@
  * With several --out values one screenshot is taken after each eval.
  */
 import { chromium } from 'playwright-core';
-import { takeSlot } from './slot.mjs';
+import { ANGLE, takeSlot } from './slot.mjs';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 const a = process.argv.slice(2);
@@ -16,7 +16,7 @@ const base = one('base', 'http://localhost:5199');
 await takeSlot();
 const browser = await chromium.launch({
   channel: 'chrome', headless: true,
-  args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required', '--mute-audio'],
+  args: [ANGLE, '--enable-gpu', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required', '--mute-audio'],
 });
 const page = await browser.newPage({ viewport: { width: +one('w', 1600), height: +one('h', 900) }, deviceScaleFactor: +one('dpr', 1) });
 let errors = 0;

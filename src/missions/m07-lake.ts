@@ -168,8 +168,8 @@ export async function buildLake(ctx: MissionContext, sunDirection: THREE.Vector3
     ground, water, angler,
     floor(x: number, z: number): number {
       if (Math.abs(x) < 4.6 && z > -2 && z < 2) return BALCONY;
-      if (Math.abs(x - PIER.x) < PIER.half + 0.05 && z > PIER.z0 - 0.5 && z < PIER.z1) return PIER.deck;
-      if (x > -130.2 && x < -108 && Math.abs(z + 409) < 1.3) return x > -114.5 ? THREE.MathUtils.lerp(1.86, PIER.deck, smooth(-114.5, -112.6, x)) : 1.86;
+      if (Math.abs(x - PIER.x) < PIER.half + 0.05 && z > PIER.z0 - 0.5 && z < PIER.z1) return Math.max(PIER.deck, ground(x, z)); // the landward end runs into the lawn
+      if (x > -130.2 && x < -108 && Math.abs(z + 409) < 1.3) return x > -114.5 ? Math.max(THREE.MathUtils.lerp(1.86, PIER.deck, smooth(-114.5, -112.6, x)), ground(x, z)) : 1.86;
       if (x > -163 && x < -129 && Math.abs(z + 409.5) < 5.5) return 1.92;
       if (Math.abs(x - FLOAT.x) < FLOAT.w / 2 && Math.abs(z - FLOAT.z) < FLOAT.d / 2) return FLOAT.deck;
       return ground(x, z);

@@ -162,7 +162,10 @@ export async function buildOffice(ctx: MissionContext, kit: Kit06): Promise<Offi
   for (const y of [T.upper, T.lower]) {
     const h = H + 0.02, geo = new THREE.BoxGeometry(PANE - 0.05, h, 0.024), panes = new THREE.InstancedMesh(geo, glass, PANES), mt = new THREE.Matrix4(); panes.name = 'pane'; for (let i = 0; i < PANES; i++) panes.setMatrixAt(i, mt.makeTranslation(T.x + (i + 0.5) * PANE, y + h / 2, T.z - 0.03));
     panes.userData.surface = 'glass'; panes.userData.breakable = true; panes.castShadow = false; panes.renderOrder = 8; panes.computeBoundingSphere();
-    panes.userData.onBreak = (point: THREE.Vector3) => { const i = Math.floor((point.x - T.x) / PANE); if (i < 0 || i >= PANES) return; count++; panes.setMatrixAt(i, mt.makeTranslation(T.x, -500, T.z)); panes.instanceMatrix.needsUpdate = true; shatter(ctx, T.x + (i + 0.5) * PANE, y + 0.02, T.z - 0.03, PANE - 0.05, h, point); };
+    const shards = new Map<number, THREE.Object3D>();
+    panes.userData.onBreak = (point: THREE.Vector3) => { const i = Math.floor((point.x - T.x) / PANE); if (i < 0 || i >= PANES) return; count++; panes.setMatrixAt(i, mt.makeTranslation(T.x, -500, T.z)); panes.instanceMatrix.needsUpdate = true; shards.set(i, shatter(ctx, T.x + (i + 0.5) * PANE, y + 0.02, T.z - 0.03, PANE - 0.05, h, point)); };
+    // The replay shows the shot again from the start
+    panes.userData.onMend = (point: THREE.Vector3) => { const i = Math.floor((point.x - T.x) / PANE), old = shards.get(i); if (!old) return; shards.delete(i); count--; old.visible = false; panes.setMatrixAt(i, mt.makeTranslation(T.x + (i + 0.5) * PANE, y + h / 2, T.z - 0.03)); panes.instanceMatrix.needsUpdate = true; };
     ctx.addStatic(panes, { shadow: false });
   }
   /* Light that reaches the people. Every lamp costs time on every pixel of the city, so there are only four:
@@ -185,7 +188,7 @@ export async function buildOffice(ctx: MissionContext, kit: Kit06): Promise<Offi
 }
 
 /** Triangular shards fall out of the frame, a ragged rim stays */
-function shatter(ctx: MissionContext, x: number, y: number, z: number, w: number, h: number, hit: THREE.Vector3): void {
+function shatter(ctx: MissionContext, x: number, y: number, z: number, w: number, h: number, hit: THREE.Vector3): THREE.Object3D {
   const r = rng(Math.round(hit.x * 100 + hit.y * 37)), cx = hit.x - x, cy = hit.y - y, rays = 15, rings = [0.0, 0.16, 0.42, 0.85, 1.7, 9], pos: number[] = [], seeds: number[] = [], centre: number[] = [], clampP = (px: number, py: number): [number, number] => [Math.max(-w / 2, Math.min(w / 2, px)), Math.max(0, Math.min(h, py))];
   const jitter = Array.from({ length: rays + 1 }, () => r() * 0.3); jitter[rays] = jitter[0];
   const at = (i: number, k: number): [number, number] => { const a = ((i + jitter[i]) / rays) * 6.283, d = rings[k] * (0.8 + 0.4 * jitter[(i * 3 + k) % rays]); return clampP(cx + Math.cos(a) * d, cy + Math.sin(a) * d); };
@@ -197,4 +200,5 @@ function shatter(ctx: MissionContext, x: number, y: number, z: number, w: number
   const mat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide }); g.setAttribute('position', P); g.setAttribute('color', new THREE.BufferAttribute(tone, 4));
   const mesh = new THREE.Mesh(g, mat); mesh.position.set(x, y, z); mesh.frustumCulled = false; mesh.renderOrder = 9; mesh.userData.noCollide = true; ctx.scene.add(mesh); let t = 0;
   ticker(mesh, (dt) => { if (t > 6) return; t += dt; for (let i = 0; i < seeds.length; i++) { const s = seeds[i]; if (s < 0) continue; const j = i * 3, mx = centre[j], my = centre[j + 1], near = Math.hypot(mx - cx, my - cy), q = Math.max(0, t - near * 0.12 - s * 0.35), a = q * (3 + s * 6) * (s > 0.5 ? 1 : -1), dx = base[j] - mx, dy = base[j + 1] - my, out = near < 0.5 ? -1.4 : 0.35 * (s - 0.3); P.setXYZ(i, mx + dx * Math.cos(a) + q * (s - 0.5) * 0.5, my + dy - 4.9 * q * q, dx * Math.sin(a) + out * q); } P.needsUpdate = true; }, () => { g.dispose(); mat.dispose(); });
+  return mesh;
 }

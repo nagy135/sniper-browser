@@ -1,10 +1,10 @@
 // Download size per mission and assets nobody asked for.   node tools/weight.mjs [m01 …]
 import { chromium } from 'playwright-core';
 import { readdirSync, statSync } from 'node:fs';
-import { takeSlot } from './slot.mjs';
+import { ANGLE, takeSlot } from './slot.mjs';
 const ids = process.argv.slice(2).length ? process.argv.slice(2) : ['m01', 'm02', 'm03', 'm04', 'm05', 'm06', 'm07', 'm08'];
 await takeSlot();
-const browser = await chromium.launch({ channel: 'chrome', args: ['--use-angle=metal', '--enable-gpu', '--mute-audio'] });
+const browser = await chromium.launch({ channel: 'chrome', args: [ANGLE, '--enable-gpu', '--mute-audio'] });
 const used = new Set();
 const size = (f) => { try { return statSync('public' + f).size; } catch { return 0; } };
 await Promise.all([0, 1].map(async (lane) => {

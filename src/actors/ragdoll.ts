@@ -1,175 +1,622 @@
 import * as THREE from 'three';
 import type { BodyZone } from '../core/types';
-import { basis, setWorldQuat, wpos, wquat, type BoneMap } from './rig';
+import { basis, wpos, wquat, type BoneMap } from './rig';
 
-const N = ['Pelvis', 'Spine2', 'Neck', 'Head', 'L_UpperArm', 'L_Forearm', 'L_Hand', 'R_UpperArm', 'R_Forearm', 'R_Hand', 'L_Thigh', 'L_Calf', 'L_Foot', 'R_Thigh', 'R_Calf', 'R_Foot', 'L_Toe0', 'R_Toe0'] as const;
-const [PEL, CHE, NEC, HEA, LSH, LEL, LHA, RSH, REL, RHA, LHI, LKN, LFO, RHI, RKN, RFO, LTO, RTO] = N.map((_, i) => i);
-const RADIUS = [0.115, 0.125, 0.07, 0.112, 0.075, 0.048, 0.035, 0.075, 0.048, 0.035, 0.095, 0.058, 0.055, 0.095, 0.058, 0.055, 0.03, 0.03];
-const MASS = [6, 8, 2, 3, 3, 1.5, 1, 3, 1.5, 1, 4, 2.5, 1.5, 4, 2.5, 1.5, 0.8, 0.8];
-const ZONE: Record<BodyZone, number[]> = { head: [HEA, NEC], neck: [NEC, HEA, CHE], chest: [CHE, LSH, RSH, NEC], abdomen: [CHE, PEL, LHI, RHI], pelvis: [PEL, LHI, RHI], arm: [LEL, LSH, CHE], leg: [LKN, LFO, LHI] };
-interface Link { a: number; b: number; min: number; max: number; k: number; brace?: 'leg' | 'arm' | 'trunk' }
-const LEGS = [[LHI, LKN, LFO, LTO, 1], [RHI, RKN, RFO, RTO, -1]] as const, ARMS = [[LSH, LEL, LHA], [RSH, REL, RHA]] as const;
-const RAD = Math.PI / 180, { clamp, lerp, smoothstep } = THREE.MathUtils;
-const HEAD_UP = 0.1; // particle sits in the middle of the skull
-const V = () => new THREE.Vector3(), Q = () => new THREE.Quaternion();
-const d = V(), e = V(), f = V(), g = V(), up = V(), side = V(), fw = V(), u = V(), w = V(), n = V(), qa = Q(), qb = Q(), qc = Q();
-const STEP = 1 / 120;
+type Vec = THREE.Vector3;
+type Quat = THREE.Quaternion;
+const V = (x = 0, y = 0, z = 0): Vec => new THREE.Vector3(x, y, z);
+const Q = (): Quat => new THREE.Quaternion();
+const { clamp, smoothstep } = THREE.MathUtils;
+const RAD = Math.PI / 180;
+
+/** Small steps with a single pass each stay stiff and stable, better than few steps with many passes */
+const STEP = 1 / 480;
+const GRAVITY = 9.81;
+const FRICTION = 0.62;
+const HEAD_UP = 0.1; // centre of the skull above the head bone
+
+/** A sphere on a body that touches the ground and the walls */
+interface Ball { at: Vec; r: number; grip: number; ground: number; normal: Vec; age: number; touching: boolean; speed: number; now: Vec }
+interface Body {
+  name: string; m: number; /** Inverse mass and inverse inertia along the local axes; x runs along the bone */ im: number; ii: Vec;
+  x: Vec; q: Quat; v: Vec; w: Vec; px: Vec; pq: Quat; x0: Vec; q0: Quat; inv0: Quat;
+  /** Ends of the bone in local space, for the capsule tests between limbs */
+  a: Vec; b: Vec; r: number; wa: Vec; wb: Vec; balls: Ball[];
+}
+interface Joint {
+  a: Body; b: Body; la: Vec; lb: Vec;
+  /** Ball joint: rest direction and twist reference on the parent, bone axis and twist reference on the child */
+  ca: Vec; ta: Vec; cb: Vec; tb: Vec; cone: number; twist: number; cone0: number; twist0: number;
+  /** Hinge about `ta` and `tb`: limits of the angle from `ca` to `cb` */
+  hinge: boolean; min: number; max: number;
+  /** Muscle: holds the pose of the last living moment, bent by `flex` about `axis` (parent space) while it gives way */
+  rel: Quat; axis: Vec; flex: number; ramp: number; k: number; from: number; to: number; rest: number; damping: number;
+}
+interface Pair { a: Body; b: Body; min: number }
+interface Drive { bone: THREE.Bone; body: Body; p: Vec; q: Quat; blend?: Body }
+
+const t1 = V(), t2 = V(), t3 = V(), t4 = V(), t5 = V(), t6 = V(), t7 = V(), t8 = V(), t9 = V();
+const q1 = Q(), q2 = Q(), q3 = Q(), qi = Q(), qr = Q();
+const m1 = new THREE.Matrix4();
+
+/** out = inverse inertia of `b` applied to the world vector `v` */
+function inertia(b: Body, v: Vec, out: Vec): Vec {
+  qi.copy(b.q).conjugate();
+  return out.copy(v).applyQuaternion(qi).multiply(b.ii).applyQuaternion(b.q);
+}
+function turn(q: Quat, w: Vec, k: number): void {
+  qr.set(w.x * k * 0.5, w.y * k * 0.5, w.z * k * 0.5, 0).multiply(q);
+  q.set(q.x + qr.x, q.y + qr.y, q.z + qr.z, q.w + qr.w).normalize();
+}
 
 /**
- * Position-based ragdoll seeded from the animated pose. Collides with the ground height function and with the wall planes given at the start.
- * Phases: the knees give way under a trunk that still holds itself, the body topples along the shot, and once the
- * trunk is down the joints relax towards nearly straight while the weight sinks to the floor, so it always ends lying flat.
- * Angular limits (hip, knee, spine twist) are enforced in the solver, not only as distances.
+ * Rigid-body ragdoll (extended position-based dynamics) seeded from the animated pose: sixteen bodies with human masses,
+ * joints with anatomical limits, dry friction and no bounce.
+ *
+ * Nothing steers the fall. The muscles hold the last pose and let go one after the other. When the brain is hit they go
+ * limp at once, or cramp for a moment so that the body topples stiffly. Otherwise one leg gives way before the other
+ * while the trunk curls around the wound. Gravity does the rest, so every
+ * body lies where and how it dropped.
  */
 export class Ragdoll {
-  p: THREE.Vector3[]; private last: THREE.Vector3[]; private shown: THREE.Vector3[]; private o: THREE.Vector3[]; private links: Link[] = [];
-  private rest = new Map<string, THREE.Quaternion>(); private f0: Record<string, THREE.Quaternion> = {}; private p0: THREE.Vector3[];
-  private acc = 0; private time = 0; private calm = 0; settled = false; private impacted = false; private down = -1; private flat = 0; private rested = 0; private topple = V();
-  private hip0 = [0, 0]; private hipEnd = [0, 0]; private kneeEnd = [0, 0]; private elbow: THREE.Vector3[] = []; private elbowOff = [0, 0]; private elbowTurn = [0, 0];
-  constructor(private bones: BoneMap, private root: THREE.Bone, private scale: number, velocity: THREE.Vector3, impulse: THREE.Vector3, zone: BodyZone, hit: THREE.Vector3, private ground: (x: number, z: number, y: number) => number, private onImpact: () => void, private dress = false, private walls: THREE.Plane[] = []) {
-    this.p = N.map((n) => wpos(bones[n], V()));
-    const crown = V().setFromMatrixColumn(bones.Head.matrixWorld, 0).normalize(); this.p[HEA].addScaledVector(crown, HEAD_UP * scale);
-    for (const [name, b] of Object.entries(bones)) this.rest.set(name, wquat(b, Q()));
-    // One leg ends almost straight, the other loosely bent: nobody lands symmetrically
-    const loose = Math.random() < 0.5 ? 0 : 1; for (const i of [0, 1]) { this.hipEnd[i] = (i === loose ? 22 + Math.random() * 20 : 8 + Math.random() * 8) * RAD; this.kneeEnd[i] = (i === loose ? 35 + Math.random() * 35 : 8 + Math.random() * 14) * RAD; }
-    if (dress) { this.hipEnd = [7 * RAD, 10 * RAD]; this.kneeEnd = [14 * RAD, 20 * RAD]; } // skirts: legs stay together
-    this.axes(); LEGS.forEach(([h, k], i) => { d.subVectors(this.p[k], this.p[h]).normalize(); this.hip0[i] = Math.atan2(d.dot(fw), -d.dot(up)); });
-    // Elbow axis: from the bend in the pose, or from the bone when the arm is straight
-    ARMS.forEach(([a, b, c], i) => { u.subVectors(this.p[b], this.p[a]).normalize(); w.subVectors(this.p[c], this.p[b]).normalize(); n.crossVectors(u, w); if (n.length() < 0.12) { n.setFromMatrixColumn(bones[i ? 'R_Forearm' : 'L_Forearm'].matrixWorld, 2); if (n.dot(side) > 0) n.negate(); } this.elbow.push(n.clone().normalize()); });
-    this.frames(this.f0); this.p0 = this.p.map((x) => x.clone()); this.last = this.p.map((x) => x.clone()); this.shown = this.p.map((x) => x.clone());
-    const L = (a: number, b: number, lo = 1, hi = 1, k = 1, brace?: Link['brace']) => { const D = this.p[a].distanceTo(this.p[b]); this.links.push({ a, b, min: D * lo, max: D * hi, k, brace }); };
-    const abs = (a: number, b: number, min: number, max: number, k = 0.6) => this.links.push({ a, b, min: min * scale, max: max * scale, k });
-    // Torso: two rigid triangles joined by a spine that bends a little
-    L(PEL, LHI); L(PEL, RHI); L(LHI, RHI); L(CHE, NEC); L(CHE, LSH); L(CHE, RSH); L(LSH, RSH); L(NEC, LSH); L(NEC, RSH);
-    L(PEL, CHE, 0.97, 1.0); L(LHI, CHE, 0.93, 1.06, 0.7); L(RHI, CHE, 0.93, 1.06, 0.7); L(LSH, LHI, 0.84, 1.1, 0.6); L(RSH, RHI, 0.84, 1.1, 0.6); L(PEL, NEC, 0.965, 1.01, 0.8);
-    L(NEC, HEA); abs(HEA, LSH, 0.17, 0.33); abs(HEA, RSH, 0.17, 0.33); { const D = this.p[CHE].distanceTo(this.p[NEC]) + this.p[NEC].distanceTo(this.p[HEA]); this.links.push({ a: HEA, b: CHE, min: D * 0.9, max: D, k: 0.3 }); }
-    for (const [s, l, h] of [[LSH, LEL, LHA], [RSH, REL, RHA]]) { L(s, l); L(l, h); this.links.push({ a: s, b: h, min: 0.2 * scale, max: (this.p[s].distanceTo(this.p[l]) + this.p[l].distanceTo(this.p[h])) * 0.999, k: 0.6 }); abs(l, CHE, 0.2, 0.6); abs(h, PEL, 0.16, 2); abs(h, CHE, 0.17, 2); }
-    for (const [h, k, a, t2] of [[LHI, LKN, LFO, LTO], [RHI, RKN, RFO, RTO]]) { L(h, k); L(k, a); L(a, t2); abs(h, a, 0.3, 0.84); const kt = this.p[k].distanceTo(this.p[t2]) / scale; abs(k, t2, Math.max(0.36, kt - 0.05), kt + 0.09, 0.7); }
-    abs(LKN, RKN, 0.12, 0.62); abs(LFO, RFO, 0.11, 0.85); abs(LEL, REL, 0.22, 2);
-    // Muscle tone that fades out: the legs go first, the trunk holds until the body is on its way down
-    const tone = (kind: Link['brace'], ...pairs: number[][]) => { for (const [a, b] of pairs) L(a, b, 0.985, 1.015, kind === 'trunk' ? 0.35 : 0.5, kind); };
-    tone('leg', [LHI, LFO], [RHI, RFO], [PEL, LFO], [PEL, RFO]); tone('arm', [LSH, LHA], [RSH, RHA], [LHA, PEL], [RHA, PEL]); tone('trunk', [HEA, PEL], [HEA, CHE]);
-    // Seed velocities: motion of the actor plus a push that decays with distance from the hit
-    const push = impulse.clone(); const mag = clamp(push.length(), 0.5, 2.6); if (push.lengthSq() < 1e-6) push.set(0, 0, 1); push.normalize(); push.y *= 0.25; this.topple.set(push.x, 0, push.z).normalize();
-    const near = ZONE[zone];
-    this.o = this.p.map((x, i) => {
-      const w = 0.42 + 0.4 * Math.exp(-x.distanceToSquared(hit) / 0.09); const v = velocity.clone().multiplyScalar(0.9).addScaledVector(push, mag * w * (near.includes(i) ? 1 : 0.55) * (i >= LHI && zone !== 'leg' ? 0.25 : 1));
-      v.x += (Math.random() - 0.5) * 0.12; v.z += (Math.random() - 0.5) * 0.12;
-      return x.clone().addScaledVector(v, -STEP);
-    });
+  settled = false;
+  /** Seconds since the hit */
+  time = 0;
+  private readonly bodies: Body[] = [];
+  private readonly joints: Joint[] = [];
+  private readonly pairs: Pair[] = [];
+  private readonly drives: Drive[] = [];
+  private readonly h = STEP;
+  private readonly rootRest = V();
+  private readonly rootTurn = Q();
+  private acc = 0;
+  private down = -1;
+  /** How long nothing has moved much: the body goes to sleep over this time */
+  private quiet = 0;
+  /** Brain hit: how long every muscle cramps before it goes limp, 0 when it goes limp at once */
+  private brain = false;
+  private readonly cramp = Math.random() < 0.45 ? 0.16 + Math.random() * 0.22 : 0;
+
+  constructor(
+    private readonly bones: BoneMap, private readonly root: THREE.Bone, private readonly scale: number, velocity: Vec, impulse: Vec, zone: BodyZone, hit: Vec,
+    private readonly ground: (x: number, z: number, y: number) => number, private readonly onImpact: () => void, dress = false, private readonly walls: THREE.Plane[] = [],
+  ) {
+    this.build(dress);
+    this.muscles(zone);
+    this.launch(velocity, impulse, zone, hit);
+    this.track();
   }
 
+  /* ---------------------------------------------------------------- */
+  /* Setup                                                             */
+  /* ---------------------------------------------------------------- */
+  private build(dress: boolean): void {
+    const { bones, scale: s } = this;
+    const at = (n: string) => wpos(bones[n], V());
+    const hipL = at('L_Thigh'), hipR = at('R_Thigh'), waist = at('Spine'), ribs = at('Spine2'), neck = at('Neck'), head = at('Head');
+    const shL = at('L_UpperArm'), shR = at('R_UpperArm');
+    const hips = hipL.clone().add(hipR).multiplyScalar(0.5);
+    const crown = V().setFromMatrixColumn(bones.Head.matrixWorld, 0).normalize();
+    const skull = head.clone().addScaledVector(crown, HEAD_UP * s);
+    // Trunk directions: up the spine, left, and out of the belly
+    const up = ribs.clone().sub(hips).normalize();
+    const left = hipL.clone().sub(hipR).normalize();
+    const front = left.clone().cross(up).normalize();
+    const chestLeft = shL.clone().sub(shR).normalize();
+    const chestUp = neck.clone().sub(ribs).normalize();
+
+    const body = (name: string, mass: number, a: Vec, b: Vec, side: Vec, r: number, box: [number, number] | null, balls: [Vec, number, number?][]): Body => {
+      const q0 = basis(b.clone().sub(a), side, Q());
+      const x0 = a.clone().add(b).multiplyScalar(0.5);
+      const L = a.distanceTo(b), m = mass * s ** 3;
+      // Trunk parts are boxes (width, depth), limbs are rods. Thin rods get some extra inertia, which keeps hands calm.
+      const R = Math.max(r, 0.05 * s);
+      const ix = box ? (m * (box[0] ** 2 + box[1] ** 2) * s * s) / 12 : m * R * R * 0.6;
+      const iy = box ? (m * (L * L + (box[1] * s) ** 2)) / 12 : m * (L * L / 12 + R * R / 4);
+      const iz = box ? (m * (L * L + (box[0] * s) ** 2)) / 12 : iy;
+      const inv0 = q0.clone().invert();
+      const local = (p: Vec) => p.clone().sub(x0).applyQuaternion(inv0);
+      const made: Body = {
+        name, m, im: 1 / m, ii: V(1 / ix, 1 / iy, 1 / iz), x: x0.clone(), q: q0.clone(), v: V(), w: V(), px: x0.clone(), pq: q0.clone(), x0, q0, inv0,
+        a: local(a), b: local(b), r, wa: a.clone(), wb: b.clone(),
+        balls: balls.map(([p, radius, grip = 1]) => {
+          const g = this.ground(p.x, p.z, p.y + 0.4);
+          // Whatever already touches the ground in the pose starts exactly on it
+          return { at: local(p), r: clamp(p.y - g, 0.008, radius * s), grip, ground: g, normal: V(0, 1, 0), age: 0, touching: false, speed: 0, now: p.clone() };
+        }),
+      };
+      this.bodies.push(made);
+      return made;
+    };
+    const mid = (a: Vec, b: Vec, k = 0.5) => a.clone().lerp(b, k);
+    const off = (p: Vec, d: Vec, k: number) => p.clone().addScaledVector(d, k * s);
+
+    const pelvis = body('pelvis', 11, hips, waist.distanceTo(hips) > 0.04 * s ? waist : off(hips, up, 0.1), left, 0.11, [0.34, 0.22],
+      [[off(hipL, left, 0.03), 0.1], [off(hipR, left, -0.03), 0.1], [off(hips, front, -0.045), 0.09], [off(hips, front, 0.03), 0.09]]);
+    const belly = body('belly', 10, waist, ribs, left, 0.115, [0.3, 0.2], [[mid(waist, ribs), 0.115]]);
+    const chest = body('chest', 20, ribs, neck, chestLeft, 0.13, [0.36, 0.24],
+      [[mid(ribs, neck, 0.35), 0.125], [off(shL, chestLeft, -0.02), 0.075], [off(shR, chestLeft, 0.02), 0.075], [off(mid(ribs, neck, 0.45), chestLeft, 0.09), 0.105], [off(mid(ribs, neck, 0.45), chestLeft, -0.09), 0.105]]);
+    const skullBody = body('head', 5.2, neck, off(skull, crown, 0.06), chestLeft, 0.09, null, [[skull, 0.1], [off(skull, crown, 0.025), 0.095], [mid(neck, head, 0.6), 0.06]]);
+
+    const joint = (a: Body, b: Body, p: Vec, o: { rest: Vec; ref: Vec; axis: Vec; refB?: Vec; cone?: number; twist?: number; hinge?: [number, number]; k: number; damping: number; soft?: number }): Joint => {
+      const ia = a.inv0, ib = b.inv0;
+      const cb = o.axis.clone().normalize();
+      const flat = (v: Vec, n: Vec) => v.clone().addScaledVector(n, -v.dot(n)).normalize();
+      const rest = o.rest.clone().normalize();
+      const ta = o.hinge ? o.ref.clone().normalize() : flat(o.ref, rest), tb = o.hinge ? ta.clone() : flat(o.refB ?? o.ref, cb);
+      const j: Joint = {
+        a, b, la: p.clone().sub(a.x0).applyQuaternion(ia), lb: p.clone().sub(b.x0).applyQuaternion(ib),
+        ca: rest.clone().applyQuaternion(ia), ta: ta.clone().applyQuaternion(ia), cb: cb.clone().applyQuaternion(ib), tb: tb.clone().applyQuaternion(ib),
+        cone: (o.cone ?? 0) * RAD, twist: (o.twist ?? 0) * RAD, cone0: 0, twist0: 0, hinge: !!o.hinge, min: (o.hinge?.[0] ?? 0) * RAD, max: (o.hinge?.[1] ?? 0) * RAD,
+        rel: a.inv0.clone().multiply(b.q0), axis: V(0, 1, 0), flex: 0, ramp: 0.2, k: o.k, from: 0, to: 0.1, rest: o.soft ?? 0, damping: o.damping,
+      };
+      if (j.hinge) {
+        const now = angleAbout(rest, cb, ta);
+        j.min = Math.min(j.min, now);
+        j.max = Math.max(j.max, now);
+      } else {
+        // A pose beyond the limits is not snapped back, it eases into them
+        j.cone0 = Math.max(0, rest.angleTo(cb) - j.cone);
+        j.twist0 = Math.max(0, Math.abs(twistOf(rest, ta, cb, tb)) - j.twist);
+      }
+      this.joints.push(j);
+      return j;
+    };
+    const mix = (...parts: [Vec, number][]) => parts.reduce((o, [v, k]) => o.addScaledVector(v, k), V()).normalize();
+
+    const tight = dress ? 0.5 : 1;
+    joint(pelvis, belly, waist, { rest: mix([up, 1], [front, 0.16]), ref: left, axis: ribs.clone().sub(waist), cone: 26, twist: 12, k: 520, damping: 9, soft: 14 });
+    joint(belly, chest, ribs, { rest: mix([up, 1], [front, 0.16]), ref: left, axis: chestUp, refB: chestLeft, cone: 26, twist: 16, k: 480, damping: 8, soft: 10 });
+    joint(chest, skullBody, neck, { rest: mix([chestUp, 1], [front, 0.2]), ref: chestLeft, axis: skull.clone().sub(neck), refB: chestLeft, cone: 46, twist: 50, k: 60, damping: 1.1, soft: 1.2 });
+
+    for (const S of ['L', 'R'] as const) {
+      const out = left.clone().multiplyScalar(S === 'L' ? 1 : -1), outChest = chestLeft.clone().multiplyScalar(S === 'L' ? 1 : -1);
+      /* leg */
+      const hip = S === 'L' ? hipL : hipR, knee = at(`${S}_Calf`), ankle = at(`${S}_Foot`), toe = at(`${S}_Toe0`);
+      const thighDir = knee.clone().sub(hip).normalize(), calfDir = ankle.clone().sub(knee).normalize(), footDir = toe.clone().sub(ankle).normalize();
+      // The knee bends about the axis visible in the pose, or towards where the toes point when the leg is straight
+      const toes = footDir.clone().cross(thighDir).normalize(), seen = thighDir.clone().cross(calfDir), bent = smoothstep(seen.length(), 0.12, 0.35);
+      if (seen.lengthSq() > 1e-8) seen.normalize();
+      if (seen.dot(left) < 0) seen.negate();
+      const kneeAxis = toes.multiplyScalar(1 - bent).addScaledVector(seen, bent);
+      kneeAxis.addScaledVector(thighDir, -kneeAxis.dot(thighDir)).normalize();
+      const thigh = body(`thigh${S}`, 9.5, hip, knee, kneeAxis, 0.075, null, [[off(knee, thighDir, -0.01), 0.058], [mid(hip, knee, 0.5), 0.075], [mid(hip, knee, 0.2), 0.085]]);
+      const calf = body(`calf${S}`, 3.7, knee, ankle, kneeAxis, 0.05, null, [[mid(knee, ankle, 0.35), 0.055], [mid(knee, ankle, 0.85), 0.042]]);
+      const sole = V(0, -1, 0), ahead = footDir.clone().setY(0).normalize(), across = ahead.clone().cross(sole).normalize();
+      const foot = body(`foot${S}`, 1.3, off(ankle, ahead, -0.04), off(toe, ahead, 0.05), across, 0.04, null, [
+        [off(off(ankle, sole, 0.05), ahead, -0.045), 0.035, 1.3], [off(off(toe, across, 0.03), ahead, 0.0), 0.03, 1.3], [off(off(toe, across, -0.03), ahead, 0.0), 0.03, 1.3], [off(toe, ahead, 0.06), 0.022, 1.2],
+      ]);
+      joint(pelvis, thigh, hip, { rest: mix([up, -Math.cos((dress ? 18 : 36) * RAD)], [front, Math.sin((dress ? 18 : 36) * RAD)], [out, dress ? 0 : 0.12]), ref: left, axis: thighDir, refB: kneeAxis, cone: 58 * tight, twist: 32 * tight, k: 620, damping: 6 });
+      joint(thigh, calf, knee, { rest: thighDir, ref: kneeAxis, axis: calfDir, hinge: [1, 138], k: 640, damping: 3 });
+      const level = footDir.clone().addScaledVector(calfDir, -footDir.dot(calfDir)).normalize();
+      joint(calf, foot, ankle, { rest: mix([level, 0.8], [calfDir, 0.6]), ref: kneeAxis, axis: footDir, cone: 34, twist: 14, k: 420, damping: 0.9, soft: 2 });
+
+      /* arm */
+      const sh = S === 'L' ? shL : shR, elbow = at(`${S}_Forearm`), wrist = at(`${S}_Hand`);
+      const finger = bones[`${S}_Finger2`] ? at(`${S}_Finger2`) : wrist.clone().add(wrist.clone().sub(elbow).setLength(0.09 * s));
+      const upperDir = elbow.clone().sub(sh).normalize(), foreDir = wrist.clone().sub(elbow).normalize(), handDir = finger.clone().sub(wrist).normalize();
+      const elbowAxis = upperDir.clone().cross(foreDir);
+      if (elbowAxis.length() < 0.12) {
+        elbowAxis.setFromMatrixColumn(bones[`${S}_Forearm`].matrixWorld, 2);
+        if (elbowAxis.dot(chestLeft) > 0) elbowAxis.negate();
+      }
+      elbowAxis.addScaledVector(upperDir, -elbowAxis.dot(upperDir)).normalize();
+      const upper = body(`upper${S}`, 2.2, sh, elbow, elbowAxis, 0.048, null, [[elbow, 0.045], [mid(sh, elbow, 0.45), 0.052]]);
+      const fore = body(`fore${S}`, 1.3, elbow, wrist, elbowAxis, 0.04, null, [[mid(elbow, wrist, 0.5), 0.042], [wrist, 0.032]]);
+      const palm = V().setFromMatrixColumn(bones[`${S}_Hand`].matrixWorld, 2);
+      const hand = body(`hand${S}`, 0.6, wrist, off(finger, handDir, 0.07), palm, 0.03, null, [[finger, 0.024], [off(finger, handDir, 0.065), 0.016]]);
+      joint(chest, upper, sh, { rest: mix([chestUp, -0.62], [outChest, 0.5], [front, 0.6]), ref: chestLeft.clone().negate(), axis: upperDir, refB: elbowAxis, cone: 88, twist: 75, k: 45, damping: 1.6 });
+      joint(upper, fore, elbow, { rest: upperDir, ref: elbowAxis, axis: foreDir, hinge: [2, 142], k: 26, damping: 0.7 });
+      joint(fore, hand, wrist, { rest: foreDir, ref: palm, axis: handDir, cone: 55, twist: 10, k: 5, damping: 0.12, soft: 0.6 });
+    }
+
+    // Limbs do not pass through the trunk or each other
+    const by = (n: string) => this.bodies.find((b) => b.name === n)!;
+    const apart = (a: string, b: string) => {
+      const A = by(a), B = by(b);
+      this.pairs.push({ a: A, b: B, min: Math.min((A.r + B.r) * s, nearest(A, B)) });
+    };
+    for (const S of ['L', 'R']) {
+      const O = S === 'L' ? 'R' : 'L';
+      for (const limb of [`fore${S}`, `hand${S}`]) for (const other of ['pelvis', 'belly', 'chest', 'head', 'thighL', 'thighR']) apart(limb, other);
+      for (const other of ['belly', 'pelvis', 'head']) apart(`upper${S}`, other);
+      apart(`thigh${S}`, `calf${O}`); apart(`thigh${S}`, `foot${O}`); apart(`calf${S}`, `foot${O}`);
+      apart(`calf${S}`, 'pelvis');
+    }
+    apart('thighL', 'thighR'); apart('calfL', 'calfR'); apart('footL', 'footR'); apart('foreL', 'foreR'); apart('handL', 'handR');
+  }
+
+  /** Which muscles let go when, and how the body reacts in the moment before */
+  private muscles(zone: BodyZone): void {
+    const j = (a: string, b: string) => this.joints.find((x) => x.a.name === a && x.b.name === b)!;
+    const local = (x: Joint, v: Vec) => x.axis.copy(v).applyQuaternion(x.a.inv0);
+    const left = wpos(this.bones.L_Thigh, V()).sub(wpos(this.bones.R_Thigh, V())).normalize();
+    const brain = (this.brain = zone === 'head' || zone === 'neck');
+    const spine = [j('pelvis', 'belly'), j('belly', 'chest')], neck = j('chest', 'head');
+    const curl = brain ? 0 : zone === 'chest' ? 9 : 15; // degrees per spine joint
+    const { cramp } = this, limp = cramp + 0.12;
+    for (const x of spine) { local(x, left); Object.assign(x, brain ? { from: cramp, to: limp, ramp: 0.08, flex: cramp ? -7 * RAD : 0, rest: 3 } : { from: 0.35, to: 1.05, ramp: 0.3, flex: curl * RAD }); }
+    local(neck, left);
+    Object.assign(neck, brain ? { from: 0, to: 0.06, rest: 0.6 } : { from: 0.25, to: 0.8, ramp: 0.35, flex: 20 * RAD });
+
+    // One leg always fails first: that decides which way the body turns and tips
+    const first = Math.random() < 0.5 ? 'L' : 'R';
+    for (const S of ['L', 'R']) {
+      const lead = S === first, hip = j('pelvis', `thigh${S}`), knee = j(`thigh${S}`, `calf${S}`), ankle = j(`calf${S}`, `foot${S}`);
+      const wait = brain ? cramp + (lead ? 0 : 0.03 + Math.random() * 0.09) : zone === 'leg' ? (lead ? 0 : 0.3) : (lead ? 0.05 : 0.3) + Math.random() * 0.12;
+      const fade = brain ? 0.12 : 0.32 + Math.random() * 0.12;
+      local(hip, left); local(ankle, left); knee.axis.copy(knee.ta);
+      Object.assign(hip, { from: wait, to: wait + fade * 1.3, ramp: wait + fade, flex: -(lead ? 20 : 4) * RAD });
+      Object.assign(knee, { from: wait, to: wait + fade, ramp: wait + fade, flex: (lead ? 50 : 16) * RAD });
+      Object.assign(ankle, { from: wait, to: wait + fade * 1.2, ramp: wait + fade, flex: -(lead ? 18 : 6) * RAD });
+      // Dead legs do not stay tucked under the body: nothing bends them, and the tissue draws them straight
+      if (brain) { hip.flex = knee.flex = ankle.flex = 0; hip.rest = 30; knee.rest = 14; for (const b of this.bodies) if (b.name === `foot${S}`) for (const x of b.balls) x.grip *= 0.5; }
+
+      const shoulder = j('chest', `upper${S}`), elbow = j(`upper${S}`, `fore${S}`), wrist = j(`fore${S}`, `hand${S}`);
+      local(shoulder, left); elbow.axis.copy(elbow.ta);
+      const reach = brain ? 0 : lead ? 1 : 0.55; // the hands start towards the wound but do not get there
+      Object.assign(shoulder, brain ? { from: cramp, to: limp, ramp: 0.1, flex: cramp ? -14 * RAD : 0 } : { from: 0.3, to: 0.85, ramp: 0.4, flex: -16 * reach * RAD });
+      Object.assign(elbow, brain ? { from: cramp, to: limp, ramp: 0.1, flex: cramp ? 34 * RAD : 0 } : { from: 0.3, to: 0.9, ramp: 0.4, flex: 48 * reach * RAD });
+      Object.assign(wrist, { from: 0, to: 0.3 });
+    }
+  }
+
+  /** The body keeps moving as it did; the bullet adds only its real momentum where it struck. */
+  private launch(velocity: Vec, impulse: Vec, zone: BodyZone, hit: Vec): void {
+    // Nobody stands in perfect balance, and a hit costs what there was: the body tips somewhere, more often away from the shot
+    const brain = zone === 'head' || zone === 'neck';
+    const way = Math.atan2(impulse.x, impulse.z) + (Math.random() + Math.random() - 1) * Math.PI;
+    const tip = brain ? 0.55 + Math.random() * 0.55 : 0.4 + Math.random() * 0.45;
+    const sway = V(Math.sin(way) * tip, 0, Math.cos(way) * tip).multiplyScalar(clamp(1 - velocity.length() / 2, 0.2, 1));
+    const feet = this.bodies.reduce((y, b) => Math.min(y, b.wa.y, b.wb.y), Infinity);
+    for (const b of this.bodies) {
+      // A swaying body moves most at the top; a planted foot not at all
+      b.v.copy(velocity).addScaledVector(sway, clamp((b.x.y - feet) / 1.2, 0, 1));
+    }
+    const struck: Record<BodyZone, string[]> = { head: ['head'], neck: ['head', 'chest'], chest: ['chest'], abdomen: ['belly'], pelvis: ['pelvis'], arm: ['upperL', 'upperR', 'foreL', 'foreR'], leg: ['thighL', 'thighR', 'calfL', 'calfR'] };
+    const b = this.bodies.filter((x) => struck[zone].includes(x.name)).sort((x, y) => x.x.distanceToSquared(hit) - y.x.distanceToSquared(hit))[0];
+    const push = impulse.clone();
+    if (push.lengthSq() < 1e-8) return;
+    push.setLength(clamp(push.length(), 2, 9));
+    const speed = push.length() * b.im;
+    if (speed > 2.2) push.multiplyScalar(2.2 / speed);
+    b.v.addScaledVector(push, b.im);
+    b.w.add(inertia(b, t1.copy(hit).sub(b.x).clampLength(0, 0.16).cross(push), t2)).clampLength(0, 9);
+  }
+
+  /** Every bone rides rigidly on its body, whatever the hierarchy of the skeleton looks like */
+  private track(): void {
+    const by = new Map(this.bodies.map((b) => [b.name, b]));
+    const drive = (name: string, body: string, blend?: string) => {
+      const bone = this.bones[name], b = by.get(body)!;
+      if (bone) this.drives.push({ bone, body: b, p: wpos(bone, V()).sub(b.x0).applyQuaternion(b.inv0), q: b.inv0.clone().multiply(wquat(bone, Q())), blend: blend ? by.get(blend) : undefined });
+    };
+    drive('Pelvis', 'pelvis'); drive('Spine', 'belly', 'pelvis'); drive('Spine1', 'belly'); drive('Spine2', 'chest', 'belly'); drive('Neck', 'chest', 'head'); drive('Head', 'head');
+    for (const S of ['L', 'R']) {
+      drive(`${S}_Clavicle`, 'chest'); drive(`${S}_UpperArm`, `upper${S}`); drive(`${S}_Forearm`, `fore${S}`); drive(`${S}_Hand`, `hand${S}`);
+      drive(`${S}_Thigh`, `thigh${S}`); drive(`${S}_Calf`, `calf${S}`); drive(`${S}_Foot`, `foot${S}`);
+    }
+    const p = by.get('pelvis')!;
+    this.rootRest.copy(wpos(this.root, V())).sub(p.x0).applyQuaternion(p.inv0);
+    this.rootTurn.copy(p.inv0).multiply(wquat(this.root, Q()));
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Simulation                                                        */
+  /* ---------------------------------------------------------------- */
   update(dt: number): void {
     if (this.settled) return;
     this.acc = Math.min(this.acc + dt, 0.1);
-    while (this.acc >= STEP) { this.acc -= STEP; this.p.forEach((x, i) => this.last[i].copy(x)); this.step(); }
-    // Draw between the last two steps: the kill cam runs slower than the solver, whole steps would stutter
-    const real = this.p, k = this.settled ? 1 : this.acc / STEP; this.shown.forEach((x, i) => x.lerpVectors(this.last[i], real[i], k)); this.p = this.shown; this.apply(); this.p = real;
+    while (this.acc >= STEP && !this.settled) {
+      this.acc -= STEP;
+      this.step();
+    }
+    this.apply();
   }
 
-  /** Trunk axes from the particles: up along the spine, side towards the left hip, fw out of the belly. */
-  private axes(): void { const p = this.p; up.subVectors(p[CHE], p[PEL]).normalize(); side.subVectors(p[LHI], p[RHI]); side.addScaledVector(up, -side.dot(up)).normalize(); fw.crossVectors(side, up); }
-  private floor(i: number): number { const x = this.p[i]; return this.ground(x.x, x.z, x.y + 0.4) + RADIUS[i] * this.scale; }
+  /** Something the body lies on moved: a boat, for example. `inside` may push a point back to where there is room. */
+  carry(by: Vec, inside?: (point: Vec) => void): void {
+    for (const b of this.bodies) {
+      b.x.add(by);
+      if (inside) {
+        t1.copy(b.x);
+        inside(b.x);
+        t1.subVectors(b.x, t1);
+        // Stopped by the side: no speed left in that direction
+        if (t1.x * b.v.x < 0) b.v.x = 0;
+        if (t1.z * b.v.z < 0) b.v.z = 0;
+      }
+      for (const ball of b.balls) ball.age = 0;
+    }
+  }
+
+  /** Lowest and highest point of the bones, for tests */
+  bounds(): THREE.Box3 {
+    const box = new THREE.Box3();
+    for (const b of this.bodies) box.expandByPoint(this.world(b, b.a, V())).expandByPoint(this.world(b, b.b, V()));
+    return box;
+  }
+
+  /** Greatest gap between two bodies that share a joint, for tests */
+  gap(): number {
+    return Math.max(...this.joints.map((j) => this.world(j.a, j.la, V()).distanceTo(this.world(j.b, j.lb, V()))));
+  }
+
+  private world(b: Body, p: Vec, out: Vec): Vec {
+    return out.copy(p).applyQuaternion(b.q).add(b.x);
+  }
 
   private step(): void {
-    this.time += STEP; const p = this.p, o = this.o, t = this.time; const fade = (s: number) => Math.max(0, 1 - t / s) ** 2; const tone = { leg: fade(0.3), arm: fade(0.5), trunk: this.down < 0 ? 1 - smoothstep(t, 0.5, 1.4) * 0.8 : 0.2 * fade(3) };
-    // Lying down: once the trunk is low (or it takes too long) everything sinks and straightens
-    const high = Math.max(p[PEL].y - this.floor(PEL), p[CHE].y - this.floor(CHE)); if (this.down < 0 && (high < 0.12 * this.scale || t > 1.45)) this.down = t;
-    const s = this.flat = this.down < 0 ? 0 : smoothstep(t - this.down, 0.05, 1.0); const late = this.down < 0 ? 0 : smoothstep(t - this.down, 0.8, 1.7);
-    const damp = 0.9975 - 0.02 * s - 0.09 * late, lean = this.down < 0 && t > 0.12 ? 1.6 * STEP * STEP : 0;
-    for (let i = 0; i < p.length; i++) {
-      d.subVectors(p[i], o[i]).multiplyScalar(damp); if (d.length() > 0.12) d.setLength(0.12); o[i].copy(p[i]); p[i].add(d); p[i].y -= 9.81 * STEP * STEP;
-      if (lean && (i === CHE || i === NEC || i === HEA || i === LSH || i === RSH)) p[i].addScaledVector(this.topple, lean);
-      if (s > 0 && i !== LHI && i !== RHI && i !== LSH && i !== RSH && i !== LTO && i !== RTO) { const h = p[i].y - this.floor(i); if (h > 0) { const c = Math.min(h, 0.75 * s * STEP); p[i].y -= c; o[i].y -= c; } }
+    const { h } = this;
+    this.time += h;
+    // Lying down, soft tissue swallows what is left of the motion
+    const lying = this.down < 0 ? 0 : this.time - this.down;
+    const drag = 0.15 + 5 * smoothstep(lying, 0.7, 2.2) + 30 * smoothstep(lying, 3.2, 4.5) + 30 * smoothstep(this.time, 7, 9);
+    for (const b of this.bodies) {
+      const touching = b.balls.some((x) => x.touching);
+      b.v.multiplyScalar(Math.max(0, 1 - drag * h));
+      b.w.multiplyScalar(Math.max(0, 1 - (drag + (touching ? 3 : 0.2)) * h));
+      b.v.y -= GRAVITY * h;
+      b.px.copy(b.x);
+      b.pq.copy(b.q);
+      b.x.addScaledVector(b.v, h);
+      turn(b.q, b.w, h);
     }
-    for (let it = 0; it < 10; it++) {
-      for (const l of this.links) {
-        const k = l.brace ? l.k * tone[l.brace] : l.k; if (k <= 0.001) continue;
-        d.subVectors(p[l.b], p[l.a]); const D = d.length() || 1e-5, T = D < l.min ? l.min : D > l.max ? l.max : D; if (T === D) continue;
-        const wa = 1 / MASS[l.a], wb = 1 / MASS[l.b]; d.multiplyScalar(((D - T) / D / (wa + wb)) * k); p[l.a].addScaledVector(d, wa); p[l.b].addScaledVector(d, -wb);
+    for (const j of this.joints) this.muscle(j);
+    for (const j of this.joints) this.limit(j);
+    for (const j of this.joints) this.pin(j);
+    for (const p of this.pairs) this.separate(p);
+    for (const b of this.bodies) this.contacts(b);
+
+    let fastest = 0;
+    const asleep = smoothstep(this.quiet, 0.1, 0.8);
+    for (const b of this.bodies) {
+      if (asleep > 0) {
+        b.x.lerp(b.px, asleep);
+        b.q.slerp(b.pq, asleep);
       }
-      this.joints();
-      for (let i = 0; i < p.length; i++) { const y = this.floor(i); if (p[i].y < y) p[i].y = y; }
-      for (const wall of this.walls) for (let i = 0; i < p.length; i++) { const gap = wall.distanceToPoint(p[i]) - (RADIUS[i] + (i === HEA ? 0.16 : i === NEC || i === CHE ? 0.08 : 0.02)) * this.scale; if (gap < 0) p[i].addScaledVector(wall.normal, Math.min(-gap, 0.006)); } // hats and shoulders need room
+      b.v.subVectors(b.x, b.px).divideScalar(h);
+      q1.copy(b.pq).conjugate().premultiply(b.q);
+      b.w.set(q1.x, q1.y, q1.z).multiplyScalar((q1.w < 0 ? -2 : 2) / h);
+      // A correction must never turn into a jump
+      if (b.v.lengthSq() > 144) b.v.setLength(12);
+      if (b.w.lengthSq() > 625) b.w.setLength(25);
     }
-    if (this.down >= 0 && (t - this.down > 2.1 || p.every((x, i) => i === LTO || i === RTO || x.y - this.floor(i) < (i >= LSH && i <= RHA || i === LHI || i === RHI ? 0.22 : 0.09) * this.scale))) this.rested += STEP;
-    const hold = Math.min(smoothstep(t - this.down, 1.2, 2), smoothstep(this.rested, 0.3, 1)); let move = 0; // comes to a complete rest, no creeping
-    for (let i = 0; i < p.length; i++) {
-      if (p[i].y <= this.floor(i) + 0.004) { // friction, and no bounce
-        if (!this.impacted && (i === PEL || i === CHE)) { this.impacted = true; this.onImpact(); }
-        const foot = i === LTO || i === RTO || i === LFO || i === RFO; const mu = lerp(foot ? (t < 0.6 ? 0.45 : 0.2) : 0.24, foot || i === LKN || i === RKN ? 0.08 : 0.16, s * (1 - late)); o[i].x += (p[i].x - o[i].x) * mu; o[i].z += (p[i].z - o[i].z) * mu; if (o[i].y > p[i].y) o[i].y = p[i].y;
-      }
-      if (hold) p[i].lerp(o[i], hold); move = Math.max(move, p[i].distanceTo(o[i]));
+    for (const j of this.joints) this.damp(j);
+    for (const b of this.bodies) {
+      this.land(b);
+      fastest = Math.max(fastest, b.v.length());
     }
-    this.calm = move < 0.0004 ? this.calm + STEP : 0; if (hold > 0 && (this.calm > 0.2 || hold === 1)) this.settled = true;
+    // The later it gets, the more readily it sleeps. Waking up needs a real push.
+    const still = this.down < 0 ? 0 : 0.1 + 0.3 * smoothstep(lying, 1, 2.5);
+    this.quiet = fastest < still ? this.quiet + h : Math.max(0, this.quiet - h);
+    if (this.quiet > 0.85 || this.time > 12) this.settled = true;
   }
 
-  /** Move particles by the given offsets without adding momentum: the rest of the pair takes the opposite share. */
-  private push(a: number, by: THREE.Vector3, amount: number, against: number): void { const wa = 1 / MASS[a], wb = 1 / MASS[against], k = amount / (wa + wb); this.p[a].addScaledVector(by, k * wa); this.p[against].addScaledVector(by, -k * wb); }
+  /** Move two bodies so that a point on each comes closer along `d` by `amount` metres */
+  private shift(a: Body, ra: Vec, b: Body, rb: Vec, d: Vec, amount: number): void {
+    const na = t7.copy(ra).cross(d), nb = t8.copy(rb).cross(d);
+    const ia = inertia(a, na, t9), wa = a.im + ia.dot(na);
+    const wb = b.im + inertia(b, nb, t6).dot(nb);
+    const l = amount / (wa + wb);
+    a.x.addScaledVector(d, l * a.im);
+    turn(a.q, t9, l);
+    b.x.addScaledVector(d, -l * b.im);
+    turn(b.q, t6, -l);
+  }
 
-  /** Angular limits: hip flexion and extension, one-way knees and elbows, spine twist, arms outside the trunk. */
-  private joints(): void {
-    const p = this.p, t = this.time, s = this.flat, S = this.scale; const fold = (this.dress ? 34 : 48) * RAD, soft = 0.08 + 0.42 * smoothstep(t, 0, 0.35);
-    this.axes();
-    // Twist between hips and shoulders
-    e.subVectors(p[LSH], p[RSH]); const wide = e.length(); e.addScaledVector(up, -e.dot(up)).normalize(); const twist = Math.atan2(-e.dot(fw), e.dot(side)), lim = lerp(26, 14, s) * RAD;
-    if (Math.abs(twist) > lim) {
-      const over = clamp(twist - Math.sign(twist) * lim, -0.5, 0.5) * soft; f.crossVectors(up, e); g.crossVectors(up, side); const hips = p[LHI].distanceTo(p[RHI]);
-      p[LSH].addScaledVector(f, -over * wide * 0.25); p[RSH].addScaledVector(f, over * wide * 0.25); p[LHI].addScaledVector(g, over * hips * 0.3); p[RHI].addScaledVector(g, -over * hips * 0.3); this.axes();
+  /** Turn `a` by its share of `by` (rotation vector) and `b` the opposite way. `stiffness` in Nm/rad */
+  private twistApart(a: Body, b: Body, by: Vec, stiffness: number): void {
+    const angle = by.length();
+    if (angle < 1e-6) return;
+    const n = t7.copy(by).divideScalar(angle);
+    inertia(a, n, t8);
+    inertia(b, n, t9);
+    const l = angle / (n.dot(t8) + n.dot(t9) + 1 / (stiffness * this.h * this.h));
+    turn(a.q, t8, l);
+    turn(b.q, t9, -l);
+  }
+
+  private pin(j: Joint): void {
+    const ra = t1.copy(j.la).applyQuaternion(j.a.q), rb = t2.copy(j.lb).applyQuaternion(j.b.q);
+    const d = t3.copy(j.b.x).add(rb).sub(j.a.x).sub(ra), gap = d.length();
+    if (gap > 1e-7) this.shift(j.a, ra, j.b, rb, d.divideScalar(gap), gap);
+  }
+
+  private muscle(j: Joint): void {
+    const strength = j.k * (1 - smoothstep(this.time, j.from, j.to)) * this.scale ** 4;
+    // On the ground, legs caught under the body slide out from there
+    const k = Math.max(strength, this.brain && this.down >= 0 ? j.rest * (1 + 2 * smoothstep(this.time - this.down, 0, 0.7)) : j.rest);
+    if (k < 0.05) return;
+    q1.copy(j.a.q);
+    // Once limp, only the tissue pulls gently back to the middle
+    if (j.flex) q1.multiply(q2.setFromAxisAngle(j.axis, j.flex * smoothstep(this.time, 0.03, j.ramp)));
+    q1.multiply(j.rel);
+    // Rotation that takes the child from where it is to where the muscle wants it
+    q1.multiply(q3.copy(j.b.q).conjugate());
+    if (q1.w < 0) q1.set(-q1.x, -q1.y, -q1.z, -q1.w);
+    const s = Math.hypot(q1.x, q1.y, q1.z);
+    if (s < 1e-6) return;
+    this.twistApart(j.a, j.b, t1.set(q1.x, q1.y, q1.z).multiplyScalar((-2 * Math.atan2(s, q1.w)) / s), k);
+  }
+
+  private limit(j: Joint): void {
+    const ca = t1.copy(j.ca).applyQuaternion(j.a.q), ta = t2.copy(j.ta).applyQuaternion(j.a.q);
+    const cb = t3.copy(j.cb).applyQuaternion(j.b.q), tb = t4.copy(j.tb).applyQuaternion(j.b.q);
+    if (j.hinge) {
+      this.twistApart(j.a, j.b, t5.copy(ta).cross(tb), 6000);
+      const angle = angleAbout(ca, cb, ta), over = angle - clamp(angle, j.min, j.max);
+      if (over) this.twistApart(j.a, j.b, t5.copy(ta).multiplyScalar(over), 2500);
+      return;
     }
-    LEGS.forEach(([h, k, a, , sgn], i) => {
-      // Hip: flexion shrinks from the seeded pose to about 48 degrees while falling and to a relaxed angle at rest
-      u.subVectors(p[k], p[h]); const thigh = u.length(); u.divideScalar(thigh); const flex = Math.atan2(u.dot(fw), -u.dot(up));
-      const most = lerp(lerp(Math.min(Math.max(this.hip0[i], fold), 105 * RAD), fold, smoothstep(t, 0.2, 1)), this.hipEnd[i], s), least = -lerp(18, 8, s) * RAD; const goal = clamp(flex, least, most);
-      if (goal !== flex) { const over = clamp(flex - goal, -0.6, 0.6) * soft; w.crossVectors(side, u); this.push(k, w, over * thigh, h); this.push(CHE, fw, -over * 0.35 * p[CHE].distanceTo(p[PEL]), PEL); }
-      // Thighs neither spread nor cross far
-      const out = u.dot(side) * sgn, far = this.dress ? 0.12 : lerp(0.62, 0.5, s); const c = out > far ? far - out : out < -0.12 ? -0.12 - out : 0; if (c) this.push(k, side, c * sgn * thigh * 0.5, h);
-      // Knee: one way, forwards or turned outwards, never inwards
-      d.addVectors(p[h], p[a]).multiplyScalar(0.5); d.subVectors(p[k], d); const x = d.dot(fw), y = d.dot(side) * sgn;
-      const slip = x < 0.012 ? 0.012 - x : 0; if (slip) { p[k].addScaledVector(fw, slip * 0.35); p[h].addScaledVector(fw, -slip * 0.14); p[a].addScaledVector(fw, -slip * 0.21); }
-      const inw = Math.max(0, -y - Math.max(0, x) * 0.4); if (inw) { p[k].addScaledVector(side, inw * 0.35 * sgn); p[a].addScaledVector(side, -inw * 0.35 * sgn); }
-      const calf = p[k].distanceTo(p[a]), bend = lerp(135 * RAD, this.kneeEnd[i], s), near = Math.sqrt(thigh * thigh + calf * calf + 2 * thigh * calf * Math.cos(bend)); w.subVectors(p[a], p[h]); const D = w.length(); if (D < near && D > 1e-4) this.push(a, w.divideScalar(D), (near - D) * 0.4, h);
-    });
-    ARMS.forEach(([a, b, c], i) => {
-      if (this.elbowOff[i] > 0) { // bent against its axis: swing the elbow through to the other side
-        d.addVectors(p[a], p[c]).multiplyScalar(0.5).sub(p[b]); const D = d.length() || 1; d.multiplyScalar(((D + 0.012 * S) / D) * 0.22 * this.elbowOff[i] * (1 - s * 0.7)); p[b].addScaledVector(d, 1.2); p[c].addScaledVector(d, -0.8); p[a].addScaledVector(d, -0.3);
-        if (s > 0.4) { w.subVectors(p[c], p[a]); const l = w.length() || 1, T = (p[a].distanceTo(p[b]) + p[b].distanceTo(p[c])) * 0.9985; if (l < T) this.push(c, w.divideScalar(l), (T - l) * 0.6, a); } // pinned by the body: straighten it instead
+    const ease = 1 - smoothstep(this.time, 0, 0.9);
+    const angle = ca.angleTo(cb), wide = j.cone + j.cone0 * ease;
+    if (angle > wide) {
+      t5.copy(ca).cross(cb);
+      if (t5.lengthSq() > 1e-8) this.twistApart(j.a, j.b, t5.setLength(angle - wide), 2000);
+    }
+    if (angle > 2.9) return; // the twist has no meaning when the bone points backwards
+    const twist = twistOf(ca, ta, cb, tb), most = j.twist + j.twist0 * ease, over = twist - clamp(twist, -most, most);
+    if (over) this.twistApart(j.a, j.b, t5.copy(cb).multiplyScalar(clamp(over, -0.5, 0.5)), 900);
+  }
+
+  private separate(p: Pair): void {
+    const { a, b } = p;
+    // Far apart: nothing to do
+    const reach = a.a.distanceTo(a.b) / 2 + b.a.distanceTo(b.b) / 2 + p.min;
+    if (a.x.distanceToSquared(b.x) > reach * reach) return;
+    this.world(a, a.a, a.wa); this.world(a, a.b, a.wb); this.world(b, b.a, b.wa); this.world(b, b.b, b.wb);
+    closest(a.wa, a.wb, b.wa, b.wb, t1, t2);
+    const d = t3.subVectors(t2, t1), gap = d.length();
+    if (gap >= p.min || gap < 1e-5) return;
+    // Slowly, so that crossed limbs slide apart
+    this.shift(a, t1.sub(a.x), b, t2.sub(b.x), d.divideScalar(gap), Math.max(gap - p.min, -0.6 * this.h - 0.12 * (p.min - gap)));
+  }
+
+  private contacts(b: Body): void {
+    const { h } = this;
+    for (const ball of b.balls) {
+      const r = t1.copy(ball.at).applyQuaternion(b.q), p = ball.now.copy(r).add(b.x);
+      ball.touching = false;
+      // The ground is looked up less often while the ball is well above it
+      if (--ball.age <= 0) {
+        ball.ground = this.ground(p.x, p.z, p.y + 0.4);
+        const near = p.y - ball.ground < 0.35;
+        ball.age = near ? 3 : 12;
+        if (near) this.slope(ball, p);
       }
-      for (const j of [b, c]) { d.subVectors(p[j], p[PEL]); const y = clamp(d.dot(up), -0.05, p[CHE].distanceTo(p[PEL])); d.addScaledVector(up, -y); const D = d.length(), T = (j === b ? 0.17 : 0.165) * S; if (D < T && D > 1e-4) this.push(j, d.divideScalar(D), (T - D) * 0.3, y > 0.2 ? CHE : PEL); }
-    });
+      const depth = (p.y - ball.ground) * ball.normal.y - ball.r;
+      if (depth < 0) this.touch(b, ball, r, ball.normal, -depth, h);
+      for (const wall of this.walls) {
+        const gap = wall.distanceToPoint(p) - ball.r - (b.name === 'head' ? 0.06 : 0.02) * this.scale; // hats and clothes need room
+        if (gap < 0 && gap > -0.6) this.touch(b, ball, t1.copy(ball.at).applyQuaternion(b.q), wall.normal, -gap, h);
+      }
+    }
   }
 
-  private frames(out: Record<string, THREE.Quaternion>): Record<string, THREE.Quaternion> {
-    const p = this.p; const hipSide = V().subVectors(p[LHI], p[RHI]).normalize(), sideC = V().subVectors(p[LSH], p[RSH]); const fr = (x: THREE.Vector3, y: THREE.Vector3) => basis(x, y, Q());
-    out.pel = fr(d.subVectors(p[CHE], p[PEL]), hipSide); out.che = fr(d.subVectors(p[NEC], p[PEL]), sideC); out.head = fr(d.subVectors(p[HEA], p[NEC]), sideC);
-    // Legs turn about their length so that the knee always bends about its own axis
-    LEGS.forEach(([h, k, a], i) => { const S = i ? 'R' : 'L'; u.subVectors(p[k], p[h]).normalize(); w.subVectors(p[a], p[k]).normalize(); const pole = V().crossVectors(u, w); if (pole.dot(hipSide) < 0) pole.addScaledVector(hipSide, -pole.dot(hipSide)); pole.addScaledVector(hipSide, 0.22); out[`${S}_Thigh`] = fr(u, pole); out[`${S}_Calf`] = fr(w, pole); });
-    return out;
+  private slope(ball: Ball, p: Vec): void {
+    const e = 0.07, y = p.y + 0.4;
+    const dx = this.ground(p.x + e, p.z, y) - this.ground(p.x - e, p.z, y), dz = this.ground(p.x, p.z + e, y) - this.ground(p.x, p.z - e, y);
+    // A step is an edge, not a steep slope
+    if (Math.abs(dx) > e * 2.4 || Math.abs(dz) > e * 2.4) ball.normal.set(0, 1, 0);
+    else ball.normal.set(-dx, 2 * e, -dz).normalize();
   }
 
-  private lids: { bone: THREE.Bone; from: THREE.Vector3; to: THREE.Vector3 }[] | null = null;
+  /** Push a ball out of a surface and hold it by friction */
+  private touch(b: Body, ball: Ball, r: Vec, n: Vec, depth: number, h: number): void {
+    // Speed of the point into the surface in this step; anything deeper than that is resolved gently
+    const before = t2.copy(ball.at).applyQuaternion(b.pq).add(b.px), moved = t3.copy(r).add(b.x).sub(before);
+    const into = moved.dot(n);
+    if (!ball.touching) { ball.touching = true; ball.speed = into / h; }
+    const push = Math.min(depth, Math.max(0, -into) + 0.5 * h);
+    this.nudge(b, r, n, push);
+    const slide = t3.addScaledVector(n, -into), length = slide.length();
+    if (length > 1e-8) this.nudge(b, t1.copy(ball.at).applyQuaternion(b.q), slide.divideScalar(-length), Math.min(length, FRICTION * ball.grip * push));
+  }
+
+  private nudge(b: Body, r: Vec, d: Vec, amount: number): void {
+    const n = t7.copy(r).cross(d), l = amount / (b.im + inertia(b, n, t8).dot(n));
+    b.x.addScaledVector(d, l * b.im);
+    turn(b.q, t8, l);
+  }
+
+  /** No bounce: what was pushed out of the ground must not fly up */
+  private land(b: Body): void {
+    for (const ball of b.balls) {
+      if (!ball.touching) continue;
+      const r = t1.copy(ball.at).applyQuaternion(b.q), n = ball.normal;
+      const speed = t2.copy(b.w).cross(r).add(b.v).dot(n), allowed = Math.max(0, ball.speed);
+      if (speed > allowed) {
+        const m = t3.copy(r).cross(n), l = (allowed - speed) / (b.im + inertia(b, m, t4).dot(m));
+        b.v.addScaledVector(n, l * b.im);
+        b.w.addScaledVector(t4, l);
+      }
+      if (this.down < 0 && (b.name === 'pelvis' || b.name === 'chest' || b.name === 'belly') && ball.normal.y > 0.3 && b.x.y - ball.ground < 0.35 * this.scale) {
+        this.down = this.time;
+        this.onImpact();
+      }
+    }
+  }
+
+  /** Joints are not oiled bearings: tissue brakes them */
+  private damp(j: Joint): void {
+    const d = t1.subVectors(j.b.w, j.a.w), speed = d.length();
+    if (speed < 1e-5) return;
+    d.divideScalar(speed);
+    inertia(j.a, d, t2);
+    inertia(j.b, d, t3);
+    const w = d.dot(t2) + d.dot(t3), l = (speed * Math.min(0.9, j.damping * this.h * w)) / w;
+    j.a.w.addScaledVector(t2, l);
+    j.b.w.addScaledVector(t3, -l);
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Skeleton                                                          */
+  /* ---------------------------------------------------------------- */
+  private lids: { bone: THREE.Bone; from: Vec; to: Vec }[] | null = null;
   private closeEyes(): void {
-    this.lids ??= ['L', 'R'].flatMap((s) => { const bone = this.bones[`${s}EyeBlinkTop`]; if (!bone) return []; const from = bone.position.clone(); return [{ bone, from, to: from.clone().add(V().set(-0.0095, 0.0015, 0)) }]; });
-    const k = Math.min(1, Math.max(0, (this.time - 0.25) / 0.3)); for (const l of this.lids) l.bone.position.lerpVectors(l.from, l.to, k * 0.85);
+    this.lids ??= ['L', 'R'].flatMap((s) => {
+      const bone = this.bones[`${s}EyeBlinkTop`];
+      return bone ? [{ bone, from: bone.position.clone(), to: bone.position.clone().add(V(-0.0095, 0.0015, 0)) }] : [];
+    });
+    for (const l of this.lids) l.bone.position.lerpVectors(l.from, l.to, clamp((this.time - 0.25) / 0.3, 0, 1) * 0.85);
+  }
+
+  private place(bone: THREE.Object3D, p: Vec, q: Quat): void {
+    const parent = bone.parent!;
+    parent.updateWorldMatrix(true, false);
+    m1.copy(parent.matrixWorld).invert();
+    bone.position.copy(p).applyMatrix4(m1);
+    bone.quaternion.copy(wquat(parent, q3).invert().multiply(q));
   }
 
   private apply(): void {
-    const b = this.bones, f1 = this.frames({}); const inv = this.root.parent!; inv.updateWorldMatrix(true, false);
-    const delta = (k: string) => qa.copy(f1[k]).multiply(qb.copy(this.f0[k]).invert()).clone();
-    const dPel = delta('pel'), dChe = delta('che'), dHead = delta('head');
-    this.root.position.copy(inv.worldToLocal(d.copy(this.p[PEL])));
-    const rot = (name: string, r: THREE.Quaternion) => { const bone = b[name]; if (bone) setWorldQuat(bone, qc.copy(r).multiply(this.rest.get(name)!)); };
-    setWorldQuat(this.root, qc.copy(dPel).multiply(this.rest.get('Root')!)); rot('Pelvis', dPel);
-    rot('Spine', dPel.clone().slerp(dChe, 0.33)); rot('Spine1', dPel.clone().slerp(dChe, 0.66)); rot('Spine2', dChe); rot('Neck', dChe.clone().slerp(dHead, 0.5)); rot('Head', dHead); this.closeEyes(); rot('L_Clavicle', dChe); rot('R_Clavicle', dChe);
-    const swing = (name: string, base: THREE.Quaternion, i: number, j: number): THREE.Quaternion => {
-      e.subVectors(this.p0[j], this.p0[i]).normalize().applyQuaternion(base); f.subVectors(this.p[j], this.p[i]).normalize(); const r = Q().setFromUnitVectors(e, f).multiply(base); rot(name, r); return r;
-    };
-    ARMS.forEach(([sh, el, ha], i) => {
-      const S = i ? 'R' : 'L', up1 = swing(`${S}_UpperArm`, dChe, sh, el); u.subVectors(this.p[el], this.p[sh]).normalize(); w.subVectors(this.p[ha], this.p[el]).normalize(); n.crossVectors(u, w); const bend = n.length();
-      // Turn the upper arm about its length until the elbow bends about its own axis
-      d.copy(this.elbow[i]).applyQuaternion(up1); d.addScaledVector(u, -d.dot(u)).normalize(); const ang = bend > 1e-3 ? Math.atan2(e.crossVectors(d, n.divideScalar(bend)).dot(u), d.dot(n)) : 0, want = clamp(ang, -1.5, 1.5) * smoothstep(bend, 0.05, 0.35);
-      const turn = this.elbowTurn[i] += clamp(want - this.elbowTurn[i], -0.12, 0.12); this.elbowOff[i] = smoothstep(Math.abs(ang), 1.45, 2.0) * smoothstep(bend, 0.08, 0.2); up1.premultiply(qa.setFromAxisAngle(u, turn)); rot(`${S}_UpperArm`, up1); rot(`${S}_Hand`, swing(`${S}_Forearm`, up1, el, ha));
-    });
-    for (const s of ['L', 'R'] as const) { rot(`${s}_Thigh`, delta(`${s}_Thigh`)); const c = delta(`${s}_Calf`); rot(`${s}_Calf`, c); const L = s === 'L'; swing(`${s}_Foot`, c, L ? LFO : RFO, L ? LTO : RTO); }
+    const pelvis = this.bodies[0];
+    this.place(this.root, t1.copy(this.rootRest).applyQuaternion(pelvis.q).add(pelvis.x), q1.copy(pelvis.q).multiply(this.rootTurn));
+    for (const d of this.drives) {
+      q1.copy(d.body.q).multiply(d.q);
+      // Bones between two bodies share the bend, so that the spine curves instead of folding
+      if (d.blend) q1.copy(half(d.body, d.blend)).multiply(d.body.q0).multiply(d.q);
+      this.place(d.bone, t1.copy(d.p).applyQuaternion(d.body.q).add(d.body.x), q1);
+    }
+    this.closeEyes();
   }
+}
+
+const h1 = Q(), h2 = Q();
+/** Rotation since the start, half-way between two bodies */
+function half(a: Body, b: Body): Quat {
+  h1.copy(a.q).multiply(a.inv0);
+  h2.copy(b.q).multiply(b.inv0);
+  return h1.slerp(h2, 0.5);
+}
+
+const n1 = V(), n2 = V();
+/** Signed angle from `a` to `b` about `n` */
+function angleAbout(a: Vec, b: Vec, n: Vec): number {
+  return Math.atan2(n1.copy(a).cross(b).dot(n), a.dot(b) - a.dot(n) * b.dot(n));
+}
+
+const sw = Q();
+/** Twist of the child about its own axis once the swing from `ca` to `cb` is taken out */
+function twistOf(ca: Vec, ta: Vec, cb: Vec, tb: Vec): number {
+  n2.copy(ta).applyQuaternion(sw.setFromUnitVectors(ca, cb));
+  return angleAbout(n2, tb, cb);
+}
+
+const c1 = V(), c2 = V(), c3 = V();
+/** Closest points of two segments */
+function closest(p1: Vec, e1: Vec, p2: Vec, e2: Vec, out1: Vec, out2: Vec): void {
+  const d1 = c1.subVectors(e1, p1), d2 = c2.subVectors(e2, p2), r = c3.subVectors(p1, p2);
+  const a = d1.lengthSq() || 1e-9, e = d2.lengthSq() || 1e-9, f = d2.dot(r), c = d1.dot(r), b = d1.dot(d2), k = a * e - b * b;
+  let s = k > 1e-9 ? clamp((b * f - c * e) / k, 0, 1) : 0.5;
+  let t = (b * s + f) / e;
+  if (t < 0) { t = 0; s = clamp(-c / a, 0, 1); } else if (t > 1) { t = 1; s = clamp((b - c) / a, 0, 1); }
+  out1.copy(p1).addScaledVector(d1, s);
+  out2.copy(p2).addScaledVector(d2, t);
+}
+function nearest(a: Body, b: Body): number {
+  const p = V(), q = V();
+  closest(a.wa, a.wb, b.wa, b.wb, p, q);
+  return p.distanceTo(q);
 }
