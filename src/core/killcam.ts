@@ -9,6 +9,10 @@ import type { Actor, BodyZone } from './types';
 const HOLD = 0.7;
 const LONGEST = 5.2;
 const CONTACT = 0.26;
+const CLOSE_UP = 1.2;
+const RUN = 1.45;
+const RAMP = 0.35;
+const SETTLE = 1.2;
 
 /**
  * The replay: follows the round from the muzzle to the target, holds on the impact and stays with the fall. It starts once
@@ -30,7 +34,11 @@ export class KillCam {
   private surfaceOffset = 0;
   private sunSide = 0;
   private readonly impact = new THREE.Vector3();
-  private readonly limbOffset = new THREE.Vector3();
+  private readonly startRoot = new THREE.Vector3();
+  private readonly travel = new THREE.Vector3();
+  /** Seconds from impact to a delayed landing, or zero for an immediate collapse. */
+  private readonly fall: number;
+  private readonly until: number;
   private strikeSide = 1;
   private after = 0;
   private readonly duration: number;
@@ -48,10 +56,16 @@ export class KillCam {
   constructor(
     readonly shot: Shot, private readonly tape: Tape, private readonly firedAt: number, private readonly target: Actor, private readonly zone: BodyZone,
     private readonly world: CollisionWorld, range: number, private readonly others: readonly Actor[] = [], private readonly carrier: THREE.Object3D | null = null,
-    private readonly until: number = tape.end,
+    fell: number | null = null,
   ) {
     this.duration = clamp(2.3 + range / 460, 2.6, 4.8);
     this.side = Math.sin(range * 12.9) > 0 ? 1 : -1;
+    // A body wedged against scenery may never signal ground contact. In
+    // that case play through the last recorded pose, easing into the tail.
+    const impact = firedAt + this.flightTime;
+    const landing = fell ?? tape.end - SETTLE;
+    this.fall = zone === 'arm' && landing > impact + 2 ? landing - impact : 0;
+    this.until = this.fall ? Math.min(tape.end, landing + SETTLE) : tape.end;
   }
 
   private get limb(): boolean {
@@ -92,6 +106,16 @@ export class KillCam {
   /** Simulation time scale for this frame */
   timeScale(): number {
     if (this.landed && this.after < CONTACT) return 0.018;
+    if (this.landed && this.fall) {
+      // The ramps contribute half their duration each at cruise speed.
+      // Reserve a second of tape for contact, ramp tails and the fall.
+      const t = this.after - CLOSE_UP;
+      const cruise = (this.fall - 1) / (RUN - RAMP);
+      const run = lerp(0.16, cruise, smooth(0, RAMP, t));
+      const sinceLanding = this.time - this.flightTime - this.fall;
+      const drop = lerp(0.36, 0.8, smooth(-0.2, 0.3, sinceLanding));
+      return lerp(run, drop, smooth(RUN - RAMP, RUN, t));
+    }
     if (this.landed) return this.after < 0.9 ? 0.16 : lerp(0.16, 0.8, smooth(0.9, 2.1, this.after));
     const average = this.flightTime / this.duration;
     // Slower at both ends, quicker through the middle
@@ -124,6 +148,13 @@ export class KillCam {
     if (ray.intersectObjects(clothes, false).length) this.strikeSide *= 0.45;
   }
 
+  /** Track the recorded root through the run. Once the ragdoll takes
+   * over the root stops, leaving the camera steady for the landing. */
+  private movement(): THREE.Vector3 {
+    if (this.fall && !this.carrier) this.travel.subVectors(this.target.object.position, this.startRoot);
+    return this.travel;
+  }
+
   /** Choose one uninterrupted view of the collapse and landing.
    * Keep the camera and its pan in the boat's frame so turns and lateral
    * motion don't drag the subject out from under the lens. */
@@ -138,6 +169,7 @@ export class KillCam {
       deck?.updateWorldMatrix(true, true);
     };
     sample(impact);
+    this.startRoot.copy(this.target.object.position);
     const hit = this.shot.hit!;
     const chest = this.target.zonePosition('chest', new THREE.Vector3());
     const pelvis = this.target.zonePosition('pelvis', new THREE.Vector3());
@@ -153,12 +185,7 @@ export class KillCam {
     outward.normalize();
     this.strikeSide = Math.sign(this.right.dot(outward)) || this.side;
     if (hit.kind === 'actor') this.checkSurface();
-    if (deck) {
-      deck.worldToLocal(this.impact);
-      deck.worldToLocal(chest);
-      deck.worldToLocal(pelvis);
-    }
-    this.limbOffset.copy(this.impact).sub(chest.lerp(pelvis, 0.45));
+    deck?.worldToLocal(this.impact);
     const candidates: { eye: THREE.Vector3; cost: number }[] = [];
     // A lateral view shows the bend in the knees. Try higher angles over
     // seats and parapets, and on both sides of the incoming shot.
@@ -186,16 +213,22 @@ export class KillCam {
     // character's original standing position. The head and shoulders can
     // finish on the other side of a car even when the hips remain in view.
     const eye = new THREE.Vector3(), axis = new THREE.Vector3(), offset = new THREE.Vector3();
-    const poses: THREE.Vector3[][] = [];
+    const poses: { parts: THREE.Vector3[]; travel: THREE.Vector3 }[] = [];
     const strikeFrame = deck?.matrixWorld.clone();
-    for (const at of [impact, impact + 0.55, impact + 0.95, this.until]) {
+    const times = [impact, impact + 0.55, impact + 0.95, this.until];
+    if (this.fall) {
+      for (let t = 1.3; t < this.fall; t += 0.35) times.push(impact + t);
+      times.push(impact + this.fall);
+    }
+    for (const at of times) {
       sample(at);
+      const travel = this.movement().clone();
       const head = new THREE.Vector3(), chest = new THREE.Vector3(), pelvis = new THREE.Vector3();
       this.target.zonePosition('head', head);
       this.target.zonePosition('chest', chest);
       this.target.zonePosition('pelvis', pelvis);
       for (const c of candidates) {
-        eye.copy(c.eye);
+        eye.copy(c.eye).add(travel);
         if (deck) deck.localToWorld(eye);
         const distance = eye.distanceTo(chest);
         c.cost += 2 * Math.max(0, 2.25 - distance) + 0.4 * Math.max(0, distance - 3.6);
@@ -217,7 +250,7 @@ export class KillCam {
       if (deck && strikeFrame) {
         for (const point of pose) deck.worldToLocal(point).applyMatrix4(strikeFrame);
       }
-      poses.unshift(pose);
+      poses.unshift({ parts: pose, travel });
     }
 
     // Test the most promising angles first. A blocked sightline can only
@@ -227,11 +260,11 @@ export class KillCam {
     candidates.sort((a, b) => a.cost - b.cost);
     angles: for (const c of candidates) {
       if (c.cost >= best) break;
-      eye.copy(c.eye);
-      if (deck) deck.localToWorld(eye);
-      for (const pose of poses) {
-        for (const part of pose) {
-          if (this.world.raycast(eye, part)) c.cost += part === pose[2] ? 2 : 5;
+      for (const { parts, travel } of poses) {
+        eye.copy(c.eye).add(travel);
+        if (deck) deck.localToWorld(eye);
+        for (const part of parts) {
+          if (this.world.raycast(eye, part)) c.cost += part === parts[2] ? 2 : 5;
           if (c.cost >= best) continue angles;
         }
       }
@@ -242,7 +275,7 @@ export class KillCam {
     this.endReady = true;
   }
 
-  /** `dt` is `realDt` slowed down by `timeScale` */
+  /** `dt` is `realDt` multiplied by `timeScale` */
   update(realDt: number, dt: number, camera: THREE.PerspectiveCamera): void {
     const flying = !this.landed;
     this.real += realDt;
@@ -261,15 +294,26 @@ export class KillCam {
     if (!this.landed || this.after < CONTACT) {
       this.follow(camera);
     } else {
-      const close = this.limb ? 1 - smooth(1.2, 2, this.after) : this.zone === 'head' ? 1 - smooth(0.85, 1.95, this.after) : 0;
+      const close = this.limb ? 1 - smooth(CLOSE_UP, this.fall ? 1.65 : 2, this.after) : this.zone === 'head' ? 1 - smooth(0.85, 1.95, this.after) : 0;
       const middle = this.target.zonePosition('chest', this.look).lerp(this.target.zonePosition('pelvis', this.hips), 0.45);
       if (this.zone === 'head' && close > 0) middle.lerp(this.target.zonePosition('head', this.hips), close);
       if (this.carrier) this.carrier.worldToLocal(middle);
-      if (this.limb) middle.addScaledVector(this.limbOffset, close);
+      // Pan relative to the runner so smoothing cannot leave the camera
+      // metres behind when the tape speeds up. Hold the actual strike
+      // point at centre until the limb has separated.
+      const travel = this.movement();
+      middle.sub(travel);
+      if (this.limb) middle.lerp(this.impact, close);
+      travel.multiplyScalar(1 - close);
       if (this.after - realDt < CONTACT) this.targetPoint.copy(middle);
       else this.targetPoint.lerp(middle, 1 - Math.exp(-realDt * lerp(4, 9, smooth(0.6, 1.5, this.after))));
       camera.position.copy(this.endCamera);
-      this.focus.copy(this.targetPoint);
+      if (this.limb && close) {
+        const distance = this.endCamera.distanceTo(this.impact);
+        if (distance > 2.1) camera.position.lerp(this.impact, close * (1 - 2.1 / distance));
+      }
+      camera.position.add(travel);
+      this.focus.copy(this.targetPoint).add(travel);
       if (this.carrier) {
         this.carrier.localToWorld(camera.position);
         this.carrier.localToWorld(this.focus);
@@ -285,8 +329,8 @@ export class KillCam {
       this.lens.bokeh = this.zone === 'head' ? 1.1 : 2.4;
     }
     camera.updateProjectionMatrix();
-    const still = this.firedAt + this.time > this.until + HOLD;
-    if ((still && this.after > 2.5) || this.after > LONGEST) this.finished = true;
+    const still = this.fall ? this.time - this.flightTime >= this.fall + SETTLE : this.firedAt + this.time > this.until + HOLD;
+    if ((still && this.after > 2.5) || this.after > LONGEST + (this.fall ? 3 : 0)) this.finished = true;
   }
 
   /** A high, sunward orbit, then tuck in behind the bullet. Keep the nose and the

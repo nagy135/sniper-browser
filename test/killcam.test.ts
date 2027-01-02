@@ -50,7 +50,7 @@ it('restores the playhead after scouting the fall and keeps the camera on a turn
   }
 });
 
-function makeReplay(zone: BodyZone, range: number, until?: number) {
+function makeReplay(zone: BodyZone, range: number) {
   const body = new THREE.Group();
   const target = {
     object: body,
@@ -71,12 +71,10 @@ function makeReplay(zone: BodyZone, range: number, until?: number) {
   } as unknown as Shot;
   const tape = new Tape([body]);
   tape.record(0);
-  tape.record(2);
-  body.position.x = 50;
-  tape.record(7);
+  tape.record(time + 0.75);
   const camera = new THREE.PerspectiveCamera(45, 16 / 9);
-  const cam = new KillCam(shot, tape, 0, target, zone, new CollisionWorld(), range, [], null, until);
-  return { cam, camera, body, point };
+  const cam = new KillCam(shot, tape, 0, target, zone, new CollisionWorld(), range);
+  return { cam, camera, body, point, shot, target };
 }
 
 it('keeps the round in frame and slows for the final metres without stretching the replay', () => {
@@ -104,9 +102,10 @@ it('keeps the round in frame and slows for the final metres without stretching t
   }
 });
 
-it('frames the struck side, then stops at the requested tape pose even if the actor runs on', () => {
+it('frames the struck side, then stops at the end of a short recording', () => {
   for (const zone of ['arm', 'leg'] as const) {
-    const { cam, camera, body, point } = makeReplay(zone, 350, 1.25);
+    const { cam, camera, body, point } = makeReplay(zone, 350);
+    body.position.x = 50; // The live actor moved on after recording stopped.
     cam.update(0.5, 0.5, camera);
     cam.update(0.5, 0.01, camera);
     camera.updateMatrixWorld();
@@ -117,6 +116,102 @@ it('frames the struck side, then stops at the requested tape pose even if the ac
     expect(cam.finished).toBe(true);
     expect(body.position.x).toBe(0);
   }
+});
+
+it('centres the foot itself above the replay bar even as the torso pitches forward, then widens for the fall', () => {
+  const { camera, body, point, shot, target } = makeReplay('leg', 350);
+  point.y = 0.05;
+  const tape = new Tape([body]);
+  tape.record(0);
+  tape.record(0.5);
+  body.rotation.z = Math.PI / 2;
+  body.position.y = 0.15;
+  tape.record(1.2);
+  tape.record(3);
+  const cam = new KillCam(shot, tape, 0, target, 'leg', new CollisionWorld(), 350);
+  cam.update(0.5, 0.5, camera);
+  for (let frame = 1; frame <= 240; frame++) {
+    cam.update(1 / 60, cam.timeScale() / 60, camera);
+    camera.updateMatrixWorld();
+    if (frame >= 16 && frame <= 72) {
+      const impact = point.clone().project(camera);
+      expect(Math.abs(impact.y)).toBeLessThan(0.05);
+      expect(Math.abs(impact.x)).toBeLessThan(0.05);
+      expect(camera.position.distanceTo(point)).toBeGreaterThan(1.5);
+      expect(camera.position.distanceTo(point)).toBeLessThan(2.5);
+    }
+    if (frame >= 125) {
+      const head = target.zonePosition('head', new THREE.Vector3()).project(camera);
+      expect(Math.abs(head.y)).toBeLessThan(0.8);
+      expect(Math.abs(head.x)).toBeLessThan(0.95);
+    }
+  }
+});
+
+it('ramps through the recorded run, clears cover and slows again before the body lands', () => {
+  for (const fps of [30, 60, 120]) for (const delay of [4.1, 6.3]) {
+    const { shot, camera, body, target } = makeReplay('arm', 350);
+    const tape = new Tape([body]);
+    const fired = 84, impact = fired + 0.5, fell = impact + delay;
+    tape.record(fired);
+    tape.record(impact + 1.5);
+    body.position.z = -9;
+    tape.record(fell - 0.65);
+    body.rotation.z = Math.PI / 2;
+    body.position.y = 0.15;
+    tape.record(fell);
+    tape.record(fell + 2.4);
+    // Cover on the struck side midway along the escape route.
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.6, 3));
+    wall.position.set(-1.3, 0.8, -4.5);
+    const world = new CollisionWorld();
+    world.addStatic(wall);
+    const cam = new KillCam(shot, tape, fired, target, 'arm', world, 350, [], null, fell);
+    cam.update(0.5, 0.5, camera);
+    let elapsed = 0, accelerated = 0, fastest = 0, landing = 0;
+    while (!cam.finished && elapsed < 9) {
+      const rate = cam.timeScale();
+      fastest = Math.max(fastest, rate);
+      if (rate > 1) accelerated += 1 / fps;
+      cam.update(1 / fps, rate / fps, camera);
+      elapsed += 1 / fps;
+      if (elapsed < 1.2) expect(rate).toBeLessThan(0.2);
+      if (elapsed < 1.65) continue;
+      camera.updateMatrixWorld();
+      const chest = target.zonePosition('chest', new THREE.Vector3());
+      expect(world.raycast(camera.position, chest)).toBeNull();
+      const projected = chest.project(camera);
+      expect(Math.abs(projected.x)).toBeLessThan(0.8);
+      expect(Math.abs(projected.y)).toBeLessThan(0.8);
+      if (fired + cam.time >= fell && !landing) {
+        expect(rate).toBeLessThan(0.65);
+        landing = elapsed;
+      }
+    }
+    expect(fastest).toBeGreaterThan(2);
+    expect(accelerated).toBeGreaterThan(1);
+    expect(accelerated).toBeLessThan(1.5);
+    expect(landing).toBeGreaterThan(3.5);
+    expect(landing).toBeLessThan(5);
+    expect(elapsed - landing).toBeGreaterThan(0.7);
+    expect(elapsed).toBeLessThan(8.2);
+    expect(body.position.z).toBeCloseTo(-9);
+    expect(body.rotation.z).toBeCloseTo(Math.PI / 2);
+  }
+});
+
+it('reaches the last recorded pose when the fall has no ground contact event', () => {
+  const { shot, camera, body, target } = makeReplay('arm', 350);
+  const tape = new Tape([body]);
+  tape.record(0);
+  tape.record(4.5);
+  body.position.y = -0.75;
+  tape.record(8);
+  const cam = new KillCam(shot, tape, 0, target, 'arm', new CollisionWorld(), 350);
+  cam.update(0.5, 0.5, camera);
+  for (let frame = 0; frame < 8 * 60 && !cam.finished; frame++) cam.update(1 / 60, cam.timeScale() / 60, camera);
+  expect(cam.finished).toBe(true);
+  expect(body.position.y).toBeCloseTo(-0.75);
 });
 
 it('does not stall when the last recorded step only travelled two centimetres', () => {

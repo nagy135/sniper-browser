@@ -830,9 +830,8 @@ export class Session implements PlayerWorld {
     this.d.ui.subtitle('', '', 0);
     this.flights.length = 0; // a late second round has nothing left to decide
     this.d.effects.tracer.clear();
-    this.killCam = new KillCam(shot, tape, firedAt, target, hit.zone, this.collision, range, this.actors.all().filter((o) => o !== target && o.visible), kill.carrier,
-      // Someone who bled out was seen going down; the replay is about the hit
-      effect(hit) === 'bleeding' ? Math.min(tape.end, at + 2.8) : undefined);
+    this.killCam = new KillCam(shot, tape, firedAt, target, hit.zone, this.collision, range,
+      this.actors.all().filter((o) => o !== target && o.visible), kill.carrier, kill.fell);
     this.killCam.sunDirection.copy(this.d.environment.sunDirection);
     this.broken = this.broken.filter((b) => b.object.userData.onMend && b.at >= firedAt);
     for (const b of this.broken) (b.object.userData.onMend as ((p: THREE.Vector3) => void) | undefined)?.(b.point);
@@ -847,24 +846,31 @@ export class Session implements PlayerWorld {
     if (controllable && cam.skippable && d.input.hit('Mouse0', 'Space', 'Enter')) return this.finish();
     this.timeScale = cam.timeScale();
     const dt = realDt * this.timeScale;
-    const before = cam.time;
     this.time += dt;
     this.runtime.update(dt, this.time);
-    cam.update(realDt, dt, d.camera);
-    const passed = (moment: number) => moment > before && moment <= cam.time;
-    for (const b of this.broken) if (passed(b.at - firedAt)) this.shatter(b.object, b.point, b.normal);
-    const sinceHit = cam.time - cam.shot.hit!.time;
-    kill.target.showWound(sinceHit);
-    if (kill.blood && kill.hit.zone !== 'head') d.effects.blood.replay(sinceHit, cam.struck);
-    if (cam.struck) this.strike(kill.hit, cam.velocity, kill.torn, kill.blood);
-    if (kill.fell !== null && passed(kill.fell - firedAt)) d.audio.play('body-fall', { position: kill.target.position.clone(), volume: 0.5 });
-    if (kill.torn && passed(this.limbFell - firedAt)) d.audio.play('gore-drop', { position: kill.target.position.clone() });
+    this.windAt(player.state.eye, this.time, this.windVector);
+    // Sample the moving stump at least once per 60 Hz pulse tick, even
+    // when several ticks of the recorded run pass in a single frame.
+    const steps = kill.torn ? Math.max(1, Math.ceil(dt * 60)) : 1;
+    for (let i = 0; i < steps; i++) {
+      const before = cam.time;
+      cam.update(realDt / steps, dt / steps, d.camera);
+      const passed = (moment: number) => moment > before && moment <= cam.time;
+      for (const b of this.broken) if (passed(b.at - firedAt)) this.shatter(b.object, b.point, b.normal);
+      const sinceHit = cam.time - cam.shot.hit!.time;
+      kill.target.showWound(sinceHit);
+      if (kill.blood && kill.hit.zone !== 'head') d.effects.blood.replay(sinceHit, cam.struck);
+      if (cam.struck) this.strike(kill.hit, cam.velocity, kill.torn, kill.blood);
+      if (kill.fell !== null && passed(kill.fell - firedAt)) {
+        d.audio.play('body-fall', { position: kill.target.zonePosition('chest', new THREE.Vector3()), volume: 0.5 });
+      }
+      if (kill.torn && passed(this.limbFell - firedAt)) d.audio.play('gore-drop', { position: kill.target.object.position.clone() });
+      d.effects.update(dt / steps, this.windVector);
+    }
     if (cam.showBullet) d.effects.showBullet(cam.tip, cam.velocity, cam.spinTime, cam.wake);
     else d.effects.hideBullet();
     d.environment.focus(cam.progress > 0.78 ? this.focusPoint.copy(d.camera.position) : cam.position, 14);
     this.updateRadio();
-    this.windAt(player.state.eye, this.time, this.windVector);
-    d.effects.update(dt, this.windVector);
     if (cam.finished) this.finish();
   }
 
