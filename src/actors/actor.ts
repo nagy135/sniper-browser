@@ -21,6 +21,7 @@ const VIRTUAL: Record<string, { base: string; overlay: Overlay }> = {
 /** Props a clip brings along */
 const CLIP_PROP: Record<string, PropKind> = { phone: 'phone', 'phone-text': 'phone', drink: 'cup', 'drink-idle': 'cup', smoke: 'cigarette', clipboard: 'clipboard', 'clipboard-write': 'clipboard', umbrella: 'umbrella' };
 const TWO_HANDED = new Set<PropKind>(['rifle']);
+const DROP_ON_STARTLE = new Set<PropKind>(['glass', 'cup', 'phone', 'clipboard', 'pen', 'cigarette', 'radio']);
 const LEFT_HAND = new Set<PropKind>(['clipboard', 'umbrella']);
 /** Finger curl per prop, radians per joint: [fingers, thumb] */
 const CURL: Partial<Record<PropKind, [number, number]>> = { briefcase: [1.15, 0.5], cup: [0.62, 0.35], glass: [0.7, 0.45], umbrella: [1.0, 0.5], phone: [0.42, 0.3], radio: [0.75, 0.4], rifle: [0.95, 0.45], clipboard: [0.55, 0.1], pen: [0.7, 0.45], cigarette: [0.35, 0.2] };
@@ -155,6 +156,8 @@ export class ActorImpl implements Actor {
     if (!this.asset.clips.has(base)) { console.warn(`[actors] unknown clip "${key}"`); base = 'idle-1'; }
     const loco = /^(walk|run)/.test(base);
     this.overlay = virtual?.overlay ?? (this.hasRifle ? 'rifle-low' : null); if (this.overlay === 'startled') this.overlayT = 0;
+    // Release clip props before the crossfade would remove them from the scene.
+    if (key === 'startled' || key === 'cower') this.dropLightProps();
     this.setClipProp(CLIP_PROP[key]);
     const rate = fade > 0 ? 1 / fade : Infinity; let layer = this.layers.find((l) => l.key === base);
     if (!layer) {
@@ -362,7 +365,7 @@ export class ActorImpl implements Actor {
       if (this.alarmT >= this.alarmDelay) {
         this.alarmStage = 'startled'; this.alarmT = 0;
         // Keep the seat or crouch clip running. The standing reaction would lift the pelvis off its support.
-        if (/^(sit|crouch|cower)/.test(this.current)) this.duckedAt = this.time;
+        if (/^(sit|crouch|cower)/.test(this.current)) { this.dropLightProps(); this.duckedAt = this.time; }
         else this.play(role === 'guard' && this.hasRifle ? 'guard-idle' : 'startled', 0.14);
       } else if (!this.moving) {
         this.alarmStage = 'none'; const t = this.alarmT; this.runStep(dt); this.alarmStage = 'wait'; this.alarmT = t;
@@ -461,8 +464,8 @@ export class ActorImpl implements Actor {
       } else this.releasedGrip = undefined;
     }
     this.injury?.pose(B, this.time, f, r, S, this.speed, /^sit/.test(this.current));
-    const po = W('point'); if (po > 0) { const sh = wpos(B.R_UpperArm, V()); const d = V().copy(f).addScaledVector(r, 0.12).addScaledVector(UP, 0.02); twoBone(B.R_UpperArm, B.R_Forearm, B.R_Hand, sh.addScaledVector(d, 0.53 * S), V().copy(UP).negate().add(r), po); this.orientHand('R', d.clone().normalize(), UP, po); this.curl('R', 1.2, 0.6, po, true); }
-    const gd = W('guard'); if (gd > 0) { const p = wpos(B.Pelvis, V()).addScaledVector(f, 0.2).addScaledVector(UP, -0.02); for (const [s, sg] of [['L', -1], ['R', 1]] as const) twoBone(B[`${s}_UpperArm`], B[`${s}_Forearm`], B[`${s}_Hand`], p.clone().addScaledVector(r, sg * 0.06).addScaledVector(f, s === 'R' ? 0.035 : 0), V().copy(r).multiplyScalar(sg).addScaledVector(f, -0.4), gd); }
+    const po = W('point') * unhurt; if (po > 0) { const sh = wpos(B.R_UpperArm, V()); const d = V().copy(f).addScaledVector(r, 0.12).addScaledVector(UP, 0.02); twoBone(B.R_UpperArm, B.R_Forearm, B.R_Hand, sh.addScaledVector(d, 0.53 * S), V().copy(UP).negate().add(r), po); this.orientHand('R', d.clone().normalize(), UP, po); this.curl('R', 1.2, 0.6, po, true); }
+    const gd = W('guard') * unhurt; if (gd > 0) { const p = wpos(B.Pelvis, V()).addScaledVector(f, 0.2).addScaledVector(UP, -0.02); for (const [s, sg] of [['L', -1], ['R', 1]] as const) twoBone(B[`${s}_UpperArm`], B[`${s}_Forearm`], B[`${s}_Hand`], p.clone().addScaledVector(r, sg * 0.06).addScaledVector(f, s === 'R' ? 0.035 : 0), V().copy(r).multiplyScalar(sg).addScaledVector(f, -0.4), gd); }
     for (const h of this.held) { const c = CURL[h.kind]; if (c && h.object.visible && h.hand !== 'back') for (const s of h.hand === 'both' ? (['L', 'R'] as const) : [h.hand]) this.curl(s, c[0], c[1], 1, h.kind === 'rifle' && s === 'R'); }
     const board = this.held.find((h) => h.kind === 'clipboard'); if (board) this.poseBoard(board.object, f, r, Math.max(W('board'), W('write')), W('write'));
     const brolly = this.held.find((h) => h.kind === 'umbrella'); if (brolly?.object.visible) { const g = this.grips.L; g.updateWorldMatrix(true, false); brolly.object.quaternion.copy(wquat(g, Q()).invert().multiply(Q().setFromAxisAngle(r, 0.1).multiply(Q().setFromAxisAngle(UP, this.yaw)))); }
@@ -526,6 +529,14 @@ export class ActorImpl implements Actor {
   /** Keep the feet where the clip put them after the hips moved. */
   private plantFeet(f: THREE.Vector3, _r: THREE.Vector3, ahead: number, w: number): void {
     for (const s of ['L', 'R'] as const) { const foot = this.bones[`${s}_Foot`]; const q = wquat(foot, Q()); const p = wpos(foot, V()); const y = this.position.y + 0.085 * this.scale; p.addScaledVector(f, ahead); p.y = THREE.MathUtils.lerp(p.y, y, w); twoBone(this.bones[`${s}_Thigh`], this.bones[`${s}_Calf`], foot, p, V().copy(f)); setWorldQuat(foot, q); }
+  }
+
+  private dropLightProps(): void {
+    for (const h of [...this.held]) {
+      if (!h.object.visible || !DROP_ON_STARTLE.has(h.kind)) continue;
+      this.release(h, this.dropped);
+      this.held.splice(this.held.indexOf(h), 1);
+    }
   }
 
   /** Rotate around the centre of a dropped object rather than the grip (e.g. the handle of a briefcase). */

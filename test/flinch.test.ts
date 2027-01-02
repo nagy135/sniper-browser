@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { ActorImpl } from '../src/actors/actor';
@@ -53,6 +56,52 @@ describe('nonfatal hits', () => {
     });
   }
 
+  for (const [model, sex, side] of [['suit-navy', 'm', 'L'], ['business-woman-burgundy', 'f', 'R']] as const) {
+    it(`keeps the palm and curled fingers on the ${side} sleeve from the catch through the escape (${model})`, async () => {
+      const file = readFileSync(new URL(`../public/assets/characters/clips-${sex}.glb`, import.meta.url));
+      const { animations } = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(Uint8Array.from(file).buffer, '');
+      const { root, bones } = standing(model), mixer = new THREE.AnimationMixer(root);
+      const other = side === 'R' ? 'L' : 'R', scale = sex === 'm' ? 1 : 0.94;
+      root.scale.setScalar(scale);
+      root.rotation.y = Math.PI / 2;
+      for (const [part, share] of [['Forearm', 0.9], ['Forearm', 0.45], ['Forearm', 0.14], ['UpperArm', 0.38], ['UpperArm', 0.8]] as const) {
+        const joint = bones[`${side}_${part}`], end = bones[`${side}_${part === 'Forearm' ? 'Hand' : 'Forearm'}`];
+        const radius = part === 'Forearm' ? 0.044 : 0.055;
+        const stump = (out: THREE.Vector3) => out.lerpVectors(at(joint), at(end), share);
+        const flinch = new Flinch('arm', side, impulse, 0, true, stump);
+        let maxGap = 0, maxFingerGap = 0, maxSlide = 0, minFacing = 1, maxSetback = 0, minClearance = Infinity;
+        for (let frame = 10; frame <= 100; frame++) {
+          const t = frame / 20, clip = t < 1.4 ? 'idle-breathe' : t < 2.4 ? 'crouch' : 'run';
+          const action = mixer.clipAction(animations.find((a) => a.name === clip)!).play();
+          mixer.setTime(t);
+          root.updateMatrixWorld(true);
+          const feet = [at(bones.L_Foot), at(bones.R_Foot)];
+          flinch.pose(bones, t, V(1), V(0, 0, 1), scale, clip === 'run' ? 2.5 : 0, false);
+          const hand = bones[`${other}_Hand`], palm = at(hand).lerp(at(bones[`${other}_Finger2`]), 0.65);
+          const sleeve = new THREE.Line3(at(joint), stump(V()));
+          const contact = sleeve.closestPointToPoint(palm, true, V());
+          maxSetback = Math.max(maxSetback, sleeve.end.distanceTo(contact) / scale);
+          const inward = contact.sub(palm);
+          maxGap = Math.max(maxGap, Math.abs(inward.length() / scale - radius));
+          minFacing = Math.min(minFacing, inward.normalize().dot(V().setFromMatrixColumn(hand.matrixWorld, 1).normalize()));
+          const finger = at(bones[`${other}_Finger22`]);
+          maxFingerGap = Math.max(maxFingerGap, Math.abs(sleeve.closestPointToPoint(finger, true, V()).distanceTo(finger) / scale - radius));
+          const forearm = new THREE.Line3(at(bones[`${other}_Forearm`]), at(hand));
+          const chin = at(bones.Head).addScaledVector(V().setFromMatrixColumn(bones.Head.matrixWorld, 1).normalize(), 0.052 * scale);
+          minClearance = Math.min(minClearance, forearm.closestPointToPoint(chin, true, V()).distanceTo(chin) / scale);
+          maxSlide = Math.max(maxSlide, feet[0].distanceTo(at(bones.L_Foot)), feet[1].distanceTo(at(bones.R_Foot)));
+          action.stop();
+        }
+        expect(maxGap).toBeLessThan(0.03);
+        expect(maxSetback).toBeLessThan(0.06);
+        expect(minClearance).toBeGreaterThan(0.08);
+        expect(minFacing).toBeGreaterThan(0.8);
+        expect(maxFingerGap).toBeLessThan(0.04);
+        expect(maxSlide).toBeLessThan(0.005);
+      }
+    });
+  }
+
   it('limps in sync with the injured foot reaching the ground', () => {
     const sag = (raised: 'L' | 'R') => {
       const { bones, pose } = standing();
@@ -75,11 +124,11 @@ describe('nonfatal hits', () => {
     }
   });
 
-  function carrying(clip = 'idle-breathe') {
+  function carrying(clip = 'idle-breathe', prop = 'briefcase') {
     const model = 'suit-navy', material = new THREE.MeshBasicMaterial();
-    const clips = new Map(['idle-breathe', 'walk', 'run-panic', 'phone'].map((name) => [name, new THREE.AnimationClip(name, 1, [])]));
+    const clips = new Map(['idle-breathe', 'walk', 'run-panic', 'phone', 'drink', 'crouch'].map((name) => [name, new THREE.AnimationClip(name, 1, [])]));
     const actor = new ActorImpl({
-      id: 'target', role: 'target', model, position: [1, 0, 2], face: 180, prop: 'briefcase',
+      id: 'target', role: 'target', model, position: [1, 0, 2], face: 180, prop,
       script: [{ do: 'play', clip, seconds: 10 }], escape: [{ do: 'run', to: [1, 20] }],
     }, {
       key: model, scene: standing(model).root, mesh: [], hip: 0.9, clips,
@@ -93,6 +142,38 @@ describe('nonfatal hits', () => {
     const hit: ActorHit = { role: 'target', actorId: actor.id, zone: 'arm', side: 'R', point: at(actor.bones.R_Hand), normal: V(0, 0, 1), distance: 100 };
     return { actor, scene, hit };
   }
+
+  it('lets go of visible light props before raising the hands, also on the recording', () => {
+    for (const [clip, prop] of [['idle-breathe', 'glass'], ['drink', 'none'], ['phone', 'none'], ['clipboard', 'none'], ['crouch', 'radio']] as const) {
+      const { actor, scene } = carrying(clip, prop);
+      const tape = new Tape([actor.object, actor.dropped]);
+      tape.record(0);
+      actor.alarm(V(1, 0, 10));
+      for (let frame = 1; frame <= 105; frame++) {
+        actor.think(1 / 60); actor.pose(1 / 60); tape.record(frame / 60);
+      }
+      expect(actor.dropped.children).toHaveLength(1);
+      const item = actor.dropped.children[0].children[0];
+      const centre = () => new THREE.Box3().setFromObject(item).getCenter(V());
+      const grounded = centre();
+      expect(grounded.y).toBeLessThan(0.09);
+      tape.show(0); scene.updateMatrixWorld(true);
+      expect(centre().y).toBeGreaterThan(0.5);
+      tape.show(1.75); scene.updateMatrixWorld(true);
+      expect(centre().distanceTo(grounded)).toBeLessThan(0.01);
+      actor.dispose();
+    }
+  });
+
+  it('keeps a rifle, umbrella or briefcase through an alarm', () => {
+    for (const prop of ['rifle', 'umbrella', 'briefcase']) {
+      const { actor } = carrying('idle-breathe', prop);
+      actor.play('startled');
+      actor.play('cower');
+      expect(actor.dropped.children).toHaveLength(0);
+      actor.dispose();
+    }
+  });
 
   it('releases the phone and lets the injured hand leave the ear without snapping', () => {
     const { actor, hit } = carrying('phone');
