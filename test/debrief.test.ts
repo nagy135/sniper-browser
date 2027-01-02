@@ -38,3 +38,26 @@ describe('mission report', () => {
     expect(report([], false, 1)).toContain('No impact recorded');
   });
 });
+
+describe('campaign progress', () => {
+  const win = score({
+    missionId: 'm08', time: 23, difficulty: 'marksman', detected: false, extra: [], success: true,
+    shots: [{ ...wound, zone: 'chest' }], shotsFired: 1, reason: '',
+  });
+
+  it('returns to Missions after completing the campaign and shows the improvement', () => {
+    const html = debrief(win, undefined, false, { campaignStars: 21, previousBest: win.score - 100 });
+    expect(html).toContain('21/24 stars');
+    expect(html).toContain('data-act="to-missions" data-autofocus>Missions');
+    expect(html.match(/data-act="to-missions"/g)).toHaveLength(1);
+    expect(html).toContain('New personal best · +100');
+  });
+
+  it('keeps Next mission available and reports the previous best on a replay', () => {
+    const html = debrief(win, undefined, true, { previousBest: 99999 });
+    expect(html).toContain('Personal best · 99,999');
+    expect(html).toContain('data-act="next" data-autofocus>Next mission');
+    expect(html).not.toContain('Campaign complete');
+    expect(debrief(win, undefined, true)).not.toContain('personal-best');
+  });
+});

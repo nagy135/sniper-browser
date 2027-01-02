@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import './patchShaders';
+import { campaignStars, nextContract } from './campaign';
 import { Effects } from './effects';
 import { Environment } from './environment';
 import { Input } from './input';
@@ -99,7 +100,9 @@ export class Game implements UiActions {
   }
 
   private next(): MissionDef | undefined {
-    return this.current ? this.m.missions.find((x) => x.index === this.current!.index + 1) : undefined;
+    if (!this.current) return;
+    const id = nextContract(this.current.id, this.progress);
+    return this.m.missions.find((m) => m.id === id);
   }
 
   pause(): void {
@@ -279,9 +282,13 @@ export class Game implements UiActions {
     this.input.enabled = false;
     this.input.reset();
     this.input.unlock();
+    const previousBest = this.progress.completed[result.missionId]?.bestScore;
     if (result.success) this.record(result);
     this.m.ui.killCam(null);
-    this.m.ui.show('debrief', { mission: this.current ?? undefined, result, hasNext: result.success && this.next() !== undefined });
+    this.m.ui.show('debrief', {
+      mission: this.current ?? undefined, result, hasNext: result.success && this.next() !== undefined, previousBest,
+      campaignStars: result.success && this.current?.index ? campaignStars(this.progress) : undefined,
+    });
   }
 
   private record(result: MissionResult): void {

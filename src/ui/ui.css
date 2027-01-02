@@ -216,6 +216,7 @@ html { font-size: clamp(13px, min(5px + 0.7vw, 5px + 1.25vh), 34px); }
 .cb :is(.screen-settings, .screen-controls) { background: rgb(18 23 26 / .93); }
 .cb .settings, .cb .keys { display: grid; grid-template-columns: 1fr 1fr; gap: 1.2rem 5rem; max-width: 84rem; padding: .4rem var(--edge) 2rem; }
 .cb .settings legend, .cb .keys h2 { font-size: 1.25rem; font-weight: 640; padding-bottom: .4rem; }
+.cb #set-difficulty .pending { color: #f3cb7d; }
 .cb .settings fieldset + fieldset { margin-top: 1.5rem; }
 .cb .row { display: flex; align-items: center; justify-content: space-between; gap: 1.5rem; min-height: 2.75rem; padding: .3rem 0; border-top: 1px solid rgb(227 229 218 / .16); }
 .cb label.row { cursor: pointer; }
@@ -246,6 +247,9 @@ html { font-size: clamp(13px, min(5px + 0.7vw, 5px + 1.25vh), 34px); }
 /* ---- debrief ---- */
 .cb .report { display: grid; grid-template-columns: 1fr 1.12fr; grid-template-rows: auto 1fr; gap: 1.6rem 3rem; align-content: start; padding: 2rem var(--edge) 2rem 4.4rem; }
 .cb .score { grid-column: 1; }
+.cb .campaign-complete { font-size: 1.18rem; font-weight: 580; text-shadow: var(--halo); }
+.cb .campaign-complete b { color: #f3cb7d; white-space: nowrap; }
+.cb .personal-best { font-weight: 600; color: var(--ink-soft); text-wrap: balance; }
 .cb .score ul { margin-top: 1rem; }
 .cb .score li, .cb .total { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; padding: .42rem 0; border-top: 1px solid rgb(27 33 30 / .2); animation: cb-line .4s calc(var(--i) * .13s + .2s) both ease-out; }
 .cb .score li small { display: block; color: var(--ink-soft); }

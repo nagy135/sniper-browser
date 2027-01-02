@@ -7,10 +7,36 @@ import { loadMissions } from './missions';
 import { createUi, showUnsupported } from './ui';
 import { createScopeOverlay, createSpotterOverlay, createWeaponView } from './weapon';
 
+const startup = document.getElementById('startup')!;
+const root = document.getElementById('ui')!;
+
+function showFailure(message?: string): void {
+  if (startup.classList.contains('failed')) return;
+  root.inert = true;
+  if (message) startup.querySelector('[role=alert] p')!.textContent = message;
+  startup.classList.add('failed');
+  // A capture request may still be pending when the renderer fails.
+  const release = () => { if (document.pointerLockElement) document.exitPointerLock(); };
+  document.addEventListener('pointerlockchange', release);
+  release();
+  startup.querySelector('a')!.focus();
+}
+
+// Keep global menu shortcuts from resuming the game behind the recovery screen.
+window.addEventListener('keydown', (event) => {
+  if (startup.classList.contains('failed')) event.stopImmediatePropagation();
+}, true);
+
 async function boot(): Promise<void> {
   const hooks = window as unknown as { game?: Game; __ready?: boolean };
   const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
-  const root = document.querySelector<HTMLElement>('#ui')!;
+  let game: Game | undefined;
+  canvas.addEventListener('webglcontextlost', () => {
+    showFailure('The browser lost its connection to the graphics card.');
+    game?.pause();
+    // Cancel a pending load or bank a confirmed shot if the replay was interrupted.
+    if (game?.mode === 'loading' || game?.session?.confirmed()) game.quitToMenu();
+  }, { once: true });
   const touchOnly = navigator.maxTouchPoints > 0 && !matchMedia('(any-pointer: fine)').matches;
   if (touchOnly || !canRender(canvas)) {
     showUnsupported(root, touchOnly ? 'touch' : 'webgl');
@@ -22,7 +48,8 @@ async function boot(): Promise<void> {
   const direct = params.get('mission');
   let missions = await loadMissions(direct);
   if (import.meta.env.DEV && direct && !missions.some((m) => m.id === direct)) missions = await loadMissions();
-  const game = new Game(canvas, root, {
+  if (startup.classList.contains('failed')) return;
+  game = new Game(canvas, root, {
     ui: createUi(), audio: createAudioSystem(), weapon: createWeaponView(), scope: createScopeOverlay(), spotter: createSpotterOverlay(),
     createActors: (hasFlag, anisotropy) => createActorSystem({ hasFlag, anisotropy }), missions,
   });
@@ -39,5 +66,5 @@ async function boot(): Promise<void> {
 
 void boot().catch((error) => {
   console.error(error);
-  document.getElementById('startup')?.classList.add('failed');
+  showFailure();
 });

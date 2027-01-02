@@ -217,9 +217,15 @@ function shotPlot(s: ShotRecord): string {
     <text class="soft" x="${x0}" y="${H - 6}">Muzzle</text><text class="soft" x="${x1}" y="${H - 6}" text-anchor="middle">${metres(s.range)}</text></svg>`;
 }
 
-export function debrief(r: MissionResult, m: MissionDef | undefined, hasNext: boolean): string {
+export function debrief(r: MissionResult, m: MissionDef | undefined, hasNext: boolean,
+  { previousBest, campaignStars }: { previousBest?: number; campaignStars?: number } = {}): string {
   const shot = reportShot(r);
-  const next = r.success && hasNext;
+  const complete = r.success && campaignStars !== undefined;
+  const next = r.success && hasNext && !complete;
+  const primary = complete ? 'to-missions' : next ? 'next' : 'retry';
+  const best = r.success && previousBest !== undefined
+    ? r.score > previousBest ? `New personal best · +${(r.score - previousBest).toLocaleString('en-US')}` : `Personal best · ${previousBest.toLocaleString('en-US')}`
+    : '';
   const plot = shot && shot.range >= 2 ? shotPlot(shot) : ''; // nothing to draw for a round that hit the player's own cover
   const headline = r.success ? 'Target down' : 'Mission failed';
   const reason = r.reason.replace(new RegExp(`^${headline}[.!]?\\s*`, 'i'), '');
@@ -237,12 +243,16 @@ export function debrief(r: MissionResult, m: MissionDef | undefined, hasNext: bo
   const table = (rows: [string, string][]): string => `<dl>${rows.map(([a, b]) => `<div><dt>${esc(a)}</dt><dd>${esc(b)}</dd></div>`).join('')}</dl>`;
   return `<div class="brief-side"><div class="brief-head"><h1 class="display">${headline}</h1>${reason ? `<p class="lede">${esc(reason)}</p>` : ''}
       ${r.success ? stars(r.rating, 'large') : ''}
-      <div class="actions">${next ? '<button class="primary big" data-act="next" data-autofocus>Next mission</button><button class="secondary" data-act="retry">Retry</button>' : '<button class="primary big" data-act="retry" data-autofocus>Retry</button>'}
+      ${complete ? `<p class="campaign-complete">Campaign complete · <b>${campaignStars}/24 stars</b></p>` : ''}
+      <div class="actions">
+        <button class="primary big" data-act="${primary}" data-autofocus>${complete ? 'Missions' : next ? 'Next mission' : 'Retry'}</button>
+        ${next || complete ? '<button class="secondary" data-act="retry">Retry</button>' : ''}
         ${!r.success && m ? '<button class="secondary" data-act="intel">Review target</button>' : ''}
-        <button class="secondary" data-act="to-missions">Missions</button></div></div></div>
+        ${complete ? '' : '<button class="secondary" data-act="to-missions">Missions</button>'}</div></div></div>
     <article class="sheet report" aria-label="Report" tabindex="0">
       <section class="score"><h2>${m ? esc(m.codename) : 'Score'}</h2><ul>${r.breakdown.map((b, i) => `<li style="--i:${i}"><span>${esc(b.label)}<small>${esc(b.value)}</small></span><b>${b.points > 0 ? '+' : b.points < 0 ? '−' : ''}${Math.abs(b.points).toLocaleString('en-US')}</b></li>`).join('')}</ul>
-        <p class="total" style="--i:${r.breakdown.length}"><span>Score</span><b data-total="${r.score}">${r.score.toLocaleString('en-US')}</b></p></section>
+        <p class="total" style="--i:${r.breakdown.length}"><span>Score</span><b data-total="${r.score}">${r.score.toLocaleString('en-US')}</b></p>
+        ${best ? `<p class="personal-best">${best}</p>` : ''}</section>
       <section class="shot"><h3>${shot ? (r.success ? 'The shot' : 'Last shot') : r.shotsFired ? 'No impact recorded' : 'No shots fired'}</h3>${shot ? plot + table(data) : r.shotsFired ? '' : '<p>You never took the shot.</p>'}</section>
       <section class="extra"><h3>Mission</h3>${table(extra)}</section>
     </article>`;

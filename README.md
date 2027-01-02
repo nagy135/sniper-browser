@@ -25,7 +25,7 @@ an Apple Silicon Mac.
 
 ## Controls
 
-The game opens at the rifle in your first unfinished mission. Click the scene to aim. The first click captures the pointer and starts the clock. You can also pick any of the eight missions.
+The game opens at the rifle in your first unfinished mission. Click the scene to aim. The first click captures the pointer and starts the clock. You can also pick any of the eight missions. After a win, Next mission skips completed contracts and wraps around to any you missed.
 
 Open **Briefing** with **B** before you start or **Tab** during play to see the target portrait, identifying details and aiming pictures. During play the briefing also keeps the last four radio messages. The mission waits while you read. Press **H** for a quick identification card while you keep aiming.
 

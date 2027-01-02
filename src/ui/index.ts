@@ -1,6 +1,6 @@
 /** DOM interface: menus, briefing, HUD and debrief. See the contract in src/core/types.ts. */
 import './ui.css';
-import type { MissionDef, MissionResult, Progress, Screen, Settings, Ui, UiActions } from '../core/types';
+import type { MissionDef, Progress, Screen, Settings, Ui, UiActions } from '../core/types';
 import { aimHint } from './aim';
 import { missionPicture } from './art';
 import { Hud, KillCam } from './hud';
@@ -8,7 +8,7 @@ import * as S from './screens';
 import { assetUrl, el, pick, reducedMotion } from './util';
 
 const MENUS: ReadonlySet<Screen> = new Set(['title', 'missions', 'briefing', 'ready', 'pause', 'debrief', 'settings', 'controls']);
-type ShowData = { mission?: MissionDef; result?: MissionResult; hasNext?: boolean };
+type ShowData = NonNullable<Parameters<Ui['show']>[1]>;
 
 export function showUnsupported(root: HTMLElement, kind: 'webgl' | 'touch'): void {
   root.classList.add('cb');
@@ -21,6 +21,7 @@ class GameUi implements Ui {
   private actions!: UiActions;
   private list: MissionDef[] = [];
   private settings!: Settings;
+  private activeDifficulty?: Settings['difficulty'];
   private progress: Progress = { completed: {}, unlocked: [] };
 
   private readonly hudView = new Hud();
@@ -92,7 +93,10 @@ class GameUi implements Ui {
     if (data.mission) this.mission = data.mission;
     if (data.result) this.mission = this.list.find((m) => m.id === data.result?.missionId) ?? this.mission;
     if ((screen === 'settings' || screen === 'controls') && from !== 'settings' && from !== 'controls') this.back = from;
-    if (screen === 'loading') this.transmissions.length = 0;
+    if (screen === 'loading') {
+      this.activeDifficulty = this.settings.difficulty;
+      this.transmissions.length = 0;
+    }
     if (screen === 'ready') this.readyMission = this.mission;
     if (screen === 'loading' || screen === 'hud') this.readyMission = undefined;
     this.current = screen;
@@ -120,7 +124,7 @@ class GameUi implements Ui {
       case 'pause': html = S.pause(m); break;
       case 'settings': html = S.settings(); break;
       case 'controls': html = S.controls(); break;
-      case 'debrief': if (data.result) html = S.debrief(data.result, m, data.hasNext ?? false); break;
+      case 'debrief': if (data.result) html = S.debrief(data.result, m, data.hasNext ?? false, data); break;
       case 'hud': case 'none': break;
     }
     this.menu.className = html ? `screen on screen-${screen}` : 'screen';
@@ -304,6 +308,17 @@ class GameUi implements Ui {
 
   /* ---- settings ---- */
   private fillSettings(): void {
+    const active = this.activeDifficulty;
+    if (this.current === 'settings' && this.back === 'pause' && active) {
+      const row = pick(this.menu, '#set-difficulty');
+      const status = row.querySelector('small')!;
+      const label = (v: string) => v.charAt(0).toUpperCase() + v.slice(1);
+      const next = this.settings.difficulty;
+      status.setAttribute('role', 'status');
+      status.classList.toggle('pending', active !== next);
+      status.textContent = active === next ? 'Ghost gives you no firing solution.'
+        : `${label(active)} is active. ${label(next)} applies on restart.`;
+    }
     for (const n of this.menu.querySelectorAll<HTMLInputElement>('input')) {
       const v = this.settings[n.name as keyof Settings];
       if (n.type === 'radio') n.checked = n.value === v;
@@ -430,7 +445,7 @@ class GameUi implements Ui {
     const open = view >= 0;
     if (open && m) {
       if (!wasOpen) this.aimFrom = document.activeElement as HTMLElement | null;
-      this.aim.innerHTML = aimHint(m, view, this.settings.difficulty);
+      this.aim.innerHTML = aimHint(m, view, this.current === 'pause' ? this.activeDifficulty ?? this.settings.difficulty : this.settings.difficulty);
     }
     this.aim.inert = !open;
     this.menu.inert = open || this.intelOpen;

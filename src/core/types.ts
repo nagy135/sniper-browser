@@ -533,7 +533,7 @@ export type Screen = 'ready' | 'title' | 'missions' | 'briefing' | 'loading' | '
 
 export interface Ui {
   mount(root: HTMLElement, actions: UiActions, missions: MissionDef[], settings: Settings, progress: Progress): void;
-  show(screen: Screen, data?: { mission?: MissionDef; result?: MissionResult; hasNext?: boolean }): void;
+  show(screen: Screen, data?: { mission?: MissionDef; result?: MissionResult; hasNext?: boolean; previousBest?: number; campaignStars?: number }): void;
   screen(): Screen;
   loading(fraction: number, label: string): void;
   hud(state: HudState): void;

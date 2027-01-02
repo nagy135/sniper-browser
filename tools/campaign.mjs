@@ -20,7 +20,8 @@ try {
   await start('m01');
   await page.evaluate(() => game.debug.speed(0));
   let completed = 0;
-  for (const [id, at] of Object.entries({ m01: 3, m02: 65, m03: 64, m04: 76, m05: 85, m06: 60, m07: 110, m08: 42 })) {
+  // Start at the end of the list and save Whiteout for the final contract.
+  for (const [id, at] of Object.entries({ m08: 42, m01: 3, m02: 65, m04: 76, m05: 85, m06: 60, m07: 110, m03: 64 })) {
     const report = await page.evaluate(async ([id, at]) => {
       const g = window.game;
       await g.debug.start(id);
@@ -38,7 +39,8 @@ try {
         if (s.actors.get('angler').alarmed) throw new Error('distant angler reacted across the lake');
       }
       const saved = JSON.parse(localStorage.getItem('cold-bore.progress') || '{}').completed ?? {};
-      return { saved: Object.keys(saved).length, best: saved[id]?.bestScore, shot: s.shots[0]?.outcome, mode: g.mode, replay };
+      return { saved: Object.keys(saved).length, best: saved[id]?.bestScore, shot: s.shots[0]?.outcome,
+        mode: g.mode, replay, next: g.next()?.id, primary: document.activeElement?.dataset.act };
     }, [id, at]);
     console.log(id, report);
     assert.equal(report.mode, 'debrief');
@@ -46,6 +48,10 @@ try {
     assert.equal(report.saved, ++completed);
     assert.ok(report.best > 0);
     assert.equal(report.replay, false);
+    assert.equal(report.primary, completed === 8 ? 'to-missions' : 'next');
+    if (id === 'm08') assert.equal(report.next, 'm01');
+    if (id === 'm07') assert.equal(report.next, 'm03');
+    if (completed === 8) assert.equal(report.next, undefined);
   }
   await start('m01');
   await page.evaluate(() => {

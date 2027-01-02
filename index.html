@@ -15,7 +15,9 @@
         background: #101518; color: #e3e5da; font: 16px/1.5 system-ui, sans-serif; }
       #startup strong { color: #d9ac57; font-size: 13px; letter-spacing: .22em; }
       #startup p { margin: .5em 1em; }
-      #startup a { color: inherit; text-underline-offset: .25em; }
+      #startup a { display: inline-block; margin-top: .8em; padding: .65em 1.2em; background: #e3e5da;
+        color: #101518; font-weight: 650; text-decoration: none; }
+      #startup a:focus-visible { outline: 2px solid #d9ac57; outline-offset: 4px; }
       #ui:not(:empty) + #startup:not(.failed), #startup:not(.failed) [role=alert], #startup.failed [role=status] { display: none; }
     </style>
   </head>
@@ -25,7 +27,7 @@
     <div id="startup">
       <strong>COLD BORE</strong>
       <p role="status">Loading the rifle…</p>
-      <div role="alert"><p>The game couldn’t start.</p><a href="">Try again</a></div>
+      <div role="alert"><p>The game couldn’t start.</p><a href="">Reload game</a></div>
     </div>
     <noscript><style>#startup { display: none; }</style></noscript>
     <noscript style="position:fixed;inset:0;display:grid;place-items:center;color:#fff;font:18px sans-serif">Cold Bore needs JavaScript to run.</noscript>

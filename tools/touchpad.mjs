@@ -64,8 +64,13 @@ try {
   await until('debrief', 60000); await wait(500);
   await page.getByRole('button', { name: 'Retry' }).click();
   await until('hud', 90000); await wait(500);
-  await key('KeyZ', 1500); await key('KeyV', 900);
-  s = await key('Space', 300); check('Space fires in the scope', s.shots === 1);
+  await page.waitForFunction(() => game.input.active && game.session.time > 0);
+  await key('KeyZ', 1500);
+  await page.keyboard.press('KeyV');
+  await page.waitForFunction(() => game.session.player.state.aimBlend === 1);
+  await page.keyboard.press('Space');
+  await page.waitForFunction(() => game.session.rifle.state.shotsFired >= 1);
+  s = await state(); check('Space fires in the scope', s.shots === 1, `shots ${s.shots}`);
   await page.keyboard.press('KeyP'); await until('pause'); await wait(300);
   await page.getByRole('button', { name: 'Settings' }).click(); await until('settings'); await wait(300); await snap('settings');
   await page.locator('label:has(input[name=pointer][value=mouse])').click(); await wait(200); await snap('settings-mouse');
