@@ -366,6 +366,7 @@ export class Session implements PlayerWorld {
     const { d } = this;
     const hit = shot.hit!;
     this.flights.splice(this.flights.indexOf(flight), 1);
+    this.landed = this.time;
     d.effects.hideBullet();
     record.flightTime = hit.time;
     record.impactVelocity = hit.speed;
@@ -415,6 +416,7 @@ export class Session implements PlayerWorld {
       } else {
         // A wrong hit fails the contract immediately, even when the person survives.
         if (!fatal) a.alarm(origin);
+        this.alertWitnesses(hit.actor.point);
         this.end(false, a.spec.role === 'civilian' ? 'You shot a bystander.' : 'Wrong person. That was a guard.', 1.8, true);
       }
     } else {
@@ -436,6 +438,8 @@ export class Session implements PlayerWorld {
 
   /** When the torn off limb reached the ground */
   private limbFell = -1;
+  /** When the last round struck something */
+  private landed = -Infinity;
 
   /** The contract is done: `wound` is the hit that did it */
   private settle(wound: Omit<Kill, 'fell' | 'watched' | 'still' | 'carrier'>): void {
@@ -759,6 +763,7 @@ export class Session implements PlayerWorld {
     this.checkWind(dt);
     player.baseFov = d.settings.fov;
     player.update(dt, d.settings, this, inControl, rifle.allowsAim);
+    rifle.watching = this.flights.length > 0 || this.bleeding !== null || this.time < this.landed + 1.6;
     rifle.update(dt);
     this.rangeCooldown = Math.max(0, this.rangeCooldown - dt);
 

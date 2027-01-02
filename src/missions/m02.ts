@@ -141,7 +141,7 @@ export const mission: MissionDef = {
   },
   wind: { bearingDeg: 78, speed: 2.3, gust: 1.9, gustPeriod: 11 },
   aim: [{ label: 'During the toast', range: 307, inclineDeg: -4.5, bearingDeg: 3.1, at: 65 }],
-  shooter: { position: [0.1, BELL, -1.62], yawDeg: 4, pitchDeg: -7, stance: 'crouch', area: [[-2.1, -1.74], [2.2, -1.74], [2.2, 2.2], [-1.6, 2.2], [-2.1, 1.4]], zeroRange: 300, magazine: 5, reserve: 5, minMagnification: 5, maxMagnification: 25 },
+  shooter: { position: [0.1, BELL, -1.62], yawDeg: 3, pitchDeg: -4.7, stance: 'crouch', area: [[-2.1, -1.74], [2.2, -1.74], [2.2, 2.2], [-1.6, 2.2], [-2.1, 1.4]], zeroRange: 300, magazine: 5, reserve: 5, minMagnification: 5, maxMagnification: 25 },
   timeLimit: 285,
   async build(ctx): Promise<MissionRuntime> {
     ctx.setReverb('urban');

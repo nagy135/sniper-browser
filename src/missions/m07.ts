@@ -52,7 +52,7 @@ export const mission: MissionDef = {
   },
   wind: { bearingDeg: 70, speed: 0.8, gust: 0.6, gustPeriod: 13 },
   aim: [{ label: 'On the pier', range: 407, inclineDeg: -0.6, bearingDeg: -16, at: 54 }, { label: 'On the boat', range: 376, inclineDeg: -0.7, bearingDeg: -7, across: 2.1, at: 110 }],
-  shooter: { position: [0, BALCONY, -0.92], yawDeg: 342, pitchDeg: -1, stance: 'crouch', area: [[-3.9, -0.95], [3.9, -0.95], [3.9, 0.7], [-3.9, 0.7]], zeroRange: 100, magazine: 5, reserve: 5, minMagnification: 5, maxMagnification: 25 },
+  shooter: { position: [0, BALCONY, -0.92], yawDeg: 340.3, pitchDeg: -0.45, stance: 'crouch', area: [[-3.9, -0.95], [3.9, -0.95], [3.9, 0.7], [-3.9, 0.7]], zeroRange: 100, magazine: 5, reserve: 5, minMagnification: 5, maxMagnification: 25 },
   // No fixed escapeSeconds countdown: the distance to the island depends on when the alarm sounds.
   timeLimit: 230,
 

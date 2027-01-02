@@ -9,6 +9,8 @@ export class Rifle {
     zeroRange: 100, shotsFired: 0, sinceShot: 1e6,
   };
   private lowered = false;
+  /** A round is in the air or has just landed: no reload by itself, which would take the eye off the glass */
+  watching = false;
 
   constructor(private readonly audio: AudioSystem) {}
 
@@ -51,7 +53,7 @@ export class Rifle {
 
   reload(): void {
     const s = this.state;
-    if (s.phase !== 'ready' && s.phase !== 'empty') return;
+    if (s.phase !== 'ready' && s.phase !== 'empty' && !(s.phase === 'recoil' && s.phaseT === 1)) return;
     if (s.reserve <= 0 || s.rounds >= s.magazineSize) return;
     this.enter('reload');
   }
@@ -74,6 +76,7 @@ export class Rifle {
     if (s.phaseT < 1) return;
     if (s.phase === 'recoil') {
       if (s.rounds > 0) this.enter('bolt');
+      else if (this.watching && s.reserve > 0) return;
       else this.enter(s.reserve > 0 ? 'reload' : 'empty');
     } else if (s.phase === 'bolt') {
       s.chambered = true;
