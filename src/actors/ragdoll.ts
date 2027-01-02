@@ -81,7 +81,7 @@ export class Ragdoll {
 
   constructor(
     private readonly bones: BoneMap, private readonly root: THREE.Bone, private readonly scale: number, velocity: Vec, impulse: Vec, zone: BodyZone, hit: Vec,
-    private readonly ground: (x: number, z: number, y: number) => number, private readonly onImpact: () => void, dress = false, private readonly walls: THREE.Plane[] = [],
+    private readonly ground: (x: number, z: number, y: number) => number, private readonly onImpact: () => void, dress = false, private walls: THREE.Plane[] = [],
   ) {
     this.build(dress);
     this.muscles(zone, hit, impulse);
@@ -353,18 +353,17 @@ export class Ragdoll {
     this.apply();
   }
 
-  /** Something the body lies on moved: a boat, for example. `inside` may push a point back to where there is room. */
-  carry(by: Vec, inside?: (point: Vec) => void): void {
+  /** Carry body poses and update the moving contact planes for the next solver step. */
+  carry(by: Vec, walls?: THREE.Plane[], turn?: Quat): void {
+    if (walls) this.walls = walls;
     for (const b of this.bodies) {
-      b.x.add(by);
-      if (inside && !this.settled) {
-        t1.copy(b.x);
-        inside(b.x);
-        t1.subVectors(b.x, t1);
-        // Stopped by the side: no speed left in that direction
-        if (t1.x * b.v.x < 0) b.v.x = 0;
-        if (t1.z * b.v.z < 0) b.v.z = 0;
+      if (turn) {
+        b.x.applyQuaternion(turn);
+        b.q.premultiply(turn);
+        b.v.applyQuaternion(turn);
+        b.w.applyQuaternion(turn);
       }
+      b.x.add(by);
       for (const ball of b.balls) ball.age = 0;
     }
     // At rest update() no longer runs. Keep the sleeping pose rigid on its deck.

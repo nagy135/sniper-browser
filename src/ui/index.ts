@@ -45,6 +45,7 @@ class GameUi implements Ui {
   private intelFrom: HTMLElement | null = null;
   private aimView = -1; // which picture of the aiming hint is open
   private aimFrom: HTMLElement | null = null;
+  private readonly transmissions: S.Transmission[] = [];
   private subTimer = 0;
   private subEnd = 0;
   private subLeft = 0; // seconds a paused line still has to stay
@@ -89,6 +90,7 @@ class GameUi implements Ui {
     if (data.mission) this.mission = data.mission;
     if (data.result) this.mission = this.list.find((m) => m.id === data.result?.missionId) ?? this.mission;
     if ((screen === 'settings' || screen === 'controls') && from !== 'settings' && from !== 'controls') this.back = from;
+    if (screen === 'loading') this.transmissions.length = 0;
     if (screen === 'ready') this.readyMission = this.mission;
     if (screen === 'loading' || screen === 'hud') this.readyMission = undefined;
     this.current = screen;
@@ -265,7 +267,7 @@ class GameUi implements Ui {
   }
 
   private moveFocus(dialog: HTMLElement, backwards: boolean): void {
-    const controls = [...dialog.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+    const controls = [...dialog.querySelectorAll<HTMLElement>('button:not(:disabled), [tabindex="0"]')];
     const i = controls.findIndex((button) => button === document.activeElement);
     const next = i < 0 ? (backwards ? controls.length - 1 : 0) : (i + (backwards ? -1 : 1) + controls.length) % controls.length;
     controls[next]?.focus();
@@ -381,7 +383,8 @@ class GameUi implements Ui {
     if (open && this.mission) {
       this.navigatingIntel = false;
       this.intelFrom = document.activeElement as HTMLElement | null;
-      this.intel.innerHTML = `<button class="intel-close" data-act="close-intel" aria-label="Close briefing"><kbd>Esc</kbd>${this.resumeAfterIntel ? 'Resume' : 'Close'}</button>${S.dossier(this.mission)}`;
+      const log = this.current === 'pause' ? S.radioLog(this.transmissions) : '';
+      this.intel.innerHTML = `<button class="intel-close" data-act="close-intel" aria-label="Close briefing"><kbd>Esc</kbd>${this.resumeAfterIntel ? 'Resume' : 'Close'}</button>${log}${S.dossier(this.mission)}`;
     }
     this.intel.inert = !open;
     this.menu.inert = open;
@@ -413,9 +416,13 @@ class GameUi implements Ui {
     else if (this.aimFrom?.isConnected) this.aimFrom.focus({ preventScroll: true });
   }
 
-  subtitle(speaker: string, text: string, seconds: number): void {
-    if (!this.settings.subtitles) return;
+  subtitle(speaker: string, text: string, seconds: number, at?: number): void {
     if (!text) { this.clearSubtitle(); return; }
+    if (at !== undefined) {
+      this.transmissions.unshift({ speaker, text, at });
+      if (this.transmissions.length > 4) this.transmissions.pop();
+    }
+    if (!this.settings.subtitles) return;
     clearTimeout(this.subTimer);
     const p = document.createElement('p');
     if (speaker) { const b = document.createElement('b'); b.textContent = speaker; p.append(b, ' '); }

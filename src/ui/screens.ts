@@ -51,6 +51,19 @@ export function missions(list: MissionDef[], progress: Progress): string {
   }).join('')}</ol>`;
 }
 
+export interface Transmission { speaker: string; text: string; at: number }
+
+export function radioLog(lines: readonly Transmission[]): string {
+  if (!lines.length) return '';
+  return `<aside class="radio-log" aria-label="Recent radio messages" tabindex="0">
+    <h2>Radio log</h2>
+    <ol>${lines.map(({ speaker, text, at }) => `<li>
+      <header><span>${esc(speaker)}</span><span>${clock(Math.floor(at))}</span></header>
+      <p>${esc(text)}</p>
+    </li>`).join('')}</ol>
+  </aside>`;
+}
+
 export function dossier(m: MissionDef): string {
   const b = m.brief;
   return `<article class="sheet dossier" aria-label="Briefing for ${esc(m.codename)}" tabindex="-1">
@@ -123,7 +136,7 @@ const GROUPS: { name: string; rows: Row[] }[][] = [
       { k: 'difficulty', label: 'Difficulty', kind: 'choice', options: [['recruit', 'Recruit'], ['marksman', 'Marksman'], ['ghost', 'Ghost']], note: 'Ghost gives you no firing solution.' },
       { k: 'killCam', label: 'Kill cam', kind: 'switch' },
       { k: 'blood', label: 'Blood', kind: 'switch' },
-      { k: 'subtitles', label: 'Subtitles', kind: 'switch' },
+      { k: 'subtitles', label: 'Radio subtitles', kind: 'switch', note: 'Press Tab during a mission to read recent messages.' },
     ] },
     { name: 'Aiming', rows: [
       { k: 'pointer', label: 'Aim with', kind: 'choice', options: POINTERS },
@@ -164,7 +177,7 @@ const row = (r: Row): string => {
   if (r.kind === 'range') {
     return `<label class="${cls}"><span>${r.label}</span><span class="slider"><input type="range" name="${r.k}" min="${r.min}" max="${r.max}" step="${r.step}" data-unit="${r.unit}"><output></output></span></label>`;
   }
-  return `<label class="${cls}"><span>${r.label}</span><input type="checkbox" role="switch" class="switch" name="${r.k}"></label>`;
+  return `<label class="${cls}"><span>${r.label}${r.note ? `<small>${r.note}</small>` : ''}</span><input type="checkbox" role="switch" class="switch" name="${r.k}"></label>`;
 };
 
 export const settings = (): string => `${topbar('Settings')}<form class="settings">${GROUPS.map((col) => `<div>${col.map((g) => `<fieldset><legend>${g.name}</legend>${g.rows.map(row).join('')}</fieldset>`).join('')}</div>`).join('')}</form>`;

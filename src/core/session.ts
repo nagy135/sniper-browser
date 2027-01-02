@@ -265,7 +265,7 @@ export class Session implements PlayerWorld {
     this.radioBusyUntil = this.time + line.seconds + 0.35;
     this.d.audio.play('radio-open', { volume: 0.5 });
     this.d.audio.play('radio-close', { volume: 0.4, delay: line.seconds });
-    if (this.d.settings.subtitles) this.d.ui.subtitle(line.speaker, line.text, line.seconds);
+    this.d.ui.subtitle(line.speaker, line.text, line.seconds, this.time);
   }
 
   raiseAlarm(source: THREE.Vector3): void {
@@ -431,10 +431,10 @@ export class Session implements PlayerWorld {
   /** What the round throws up where it enters a body */
   private strike(hit: ActorHit, velocity: THREE.Vector3, blood = this.d.settings.blood): void {
     const { effects, audio } = this.d;
-    if (blood && hit.zone === 'head') {
-      effects.burst(hit.point, velocity.clone().normalize());
-      audio.play('impact', { position: hit.point.clone(), surface: 'fabric' });
-    } else effects.impact(hit.point, hit.normal, 'fabric', 1);
+    // The world audio bus applies distance, sound travel time and the replay rate.
+    audio.play('impact', { position: hit.point.clone(), surface: 'fabric' });
+    if (blood && hit.zone === 'head') effects.burst(hit.point, velocity.clone().normalize());
+    else effects.impact(hit.point, hit.normal, 'fabric', 1);
   }
 
   private stainWall(a: Actor, from: THREE.Vector3, direction: THREE.Vector3): void {
@@ -496,7 +496,9 @@ export class Session implements PlayerWorld {
   private watchVehicles(): void {
     for (const o of this.shadowOnlyDynamic) {
       const last = this.places.get(o);
-      if (!last) this.places.set(o, { at: o.position.clone(), since: this.time });
+      // Vehicles already standing in the opening view provide cover from
+      // the first frame. Only a vehicle seen moving needs the settling delay.
+      if (!last) this.places.set(o, { at: o.position.clone(), since: -Infinity });
       else if (last.at.distanceToSquared(o.position) > 1e-8) {
         last.at.copy(o.position);
         last.since = this.time;

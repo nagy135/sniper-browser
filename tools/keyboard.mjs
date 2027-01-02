@@ -45,6 +45,7 @@ await check([ANGLE, '--enable-gpu'], async (page) => {
   await key('ArrowRight'); await focus('[name=pointer][value=touchpad]');
   await key('ArrowLeft'); await key('Shift+Tab'); await focus('.ready-intel');
   await key('Enter'); await focus('.dossier');
+  assert.equal(await page.locator('.radio-log').count(), 0);
   await key('Tab'); await focus('.intel-close');
   await key('Tab'); await focus('.aim-hint');
   await key('Enter'); await focus('[data-view="0"]');
@@ -54,7 +55,10 @@ await check([ANGLE, '--enable-gpu'], async (page) => {
   await key('KeyB'); await focus('.dossier'); await key('Escape');
   await key('Shift+Tab'); await focus('.take-rifle');
   await key('Enter'); await screen('hud');
+  await page.locator('.subtitles p').filter({ hasText: 'Harrow' }).waitFor({ timeout: 8000 });
   await key('Tab'); await screen('pause');
+  assert.equal(await page.locator('.radio-log li').count(), 1);
+  assert.match(await page.locator('.radio-log p').innerText(), /Harrow/);
   await key('Tab'); await screen('hud');
   await key('Tab'); await screen('pause');
   await key('Shift+Tab'); await focus('.aim-hint'); await key('Enter'); await focus('[data-view="0"]');
@@ -62,5 +66,5 @@ await check([ANGLE, '--enable-gpu'], async (page) => {
   assert.equal(await page.evaluate(() => document.pointerLockElement === document.querySelector('#view')), true);
   await page.locator('.rounds i').first().waitFor({ state: 'attached' });
   assert.equal(await page.locator('.rounds .spent').count(), 0);
-  console.log('Keyboard navigation, briefing, scope pictures, pointer capture and return passed');
+  console.log('Keyboard navigation, briefing, radio log, scope pictures, pointer capture and return passed');
 });

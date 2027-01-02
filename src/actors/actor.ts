@@ -234,10 +234,17 @@ export class ActorImpl implements Actor {
     this.pool.t += dt; this.pool.mesh.scale.setScalar((0.2 + 0.8 * Math.sqrt(Math.min(1, this.pool.t / 6))) / this.scale);
   }
   private lastHead = V();
-  /** The surface a body lies on moved, a deck for example. `inside` pushes a point back to where there is room. */
-  carry(by: THREE.Vector3, inside?: (point: THREE.Vector3) => void): void {
-    this.ragdoll?.carry(by, inside); if (!this.ragdoll) return; const d = by.clone().applyQuaternion(wquat(this.object, Q()).invert()).divideScalar(this.scale);
-    for (const s of this.stains) s.mesh.position.add(d); for (const f of this.falling) if (f.object.parent === this.object) f.object.position.add(d); for (const o of this.landed) o.position.add(d);
+  /** Carry the whole actor, including detached props and stains, in the deck's frame. */
+  carry(by: THREE.Vector3, walls?: THREE.Plane[], turn?: THREE.Quaternion): void {
+    if (!this.ragdoll) return;
+    if (turn) {
+      this.object.position.applyQuaternion(turn);
+      this.object.quaternion.premultiply(turn);
+      for (const f of this.falling) if (f.object.parent === this.object) f.v.applyQuaternion(turn);
+    }
+    this.object.position.add(by);
+    this.position.copy(this.object.position);
+    this.ragdoll.carry(by, walls, turn);
   }
   private landed: THREE.Object3D[] = [];
   get settled(): boolean { return !!this.ragdoll?.settled && !this.falling.length; }

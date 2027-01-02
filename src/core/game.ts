@@ -296,12 +296,14 @@ export class Game implements UiActions {
   /* ---------------------------------------------------------------- */
   private readonly frame = (now: number): void => {
     requestAnimationFrame(this.frame);
+    // Let slow displays keep real time down to 10 fps. After a longer stall,
+    // discard the excess instead of advancing an entire shot in one picture.
     const dt = Math.min(0.1, Math.max(0.0001, (now - this.last) / 1000));
     this.last = now;
     this.fps += (1 / dt - this.fps) * 0.06;
     if (!this.session || this.mode === 'loading') return;
     if (this.mode === 'play' || this.mode === 'debrief') {
-      this.step(Math.min(dt, 0.05) * this.clockSpeed.value, true);
+      this.step(dt * this.clockSpeed.value, true);
       if (!this.automated) this.pipeline.adapt(dt);
     } else if (this.redraw) this.step(0, true); // resizing clears the canvas behind the pause menu
     this.redraw = false;
@@ -311,10 +313,19 @@ export class Game implements UiActions {
   step(dt: number, draw: boolean): void {
     const s = this.session!;
     const { audio, ui, weapon } = this.m;
-    s.update(dt, this.mode === 'play');
     const p = s.player.state;
+    // At 15 fps take four ordinary ticks but draw once. The input delta, wheel
+    // and key edges belong to the first tick. Held keys span the whole frame.
+    const ticks = Math.max(1, Math.min(6, Math.round(dt * 60)));
+    const h = dt / ticks;
+    let scaled = 0;
+    for (let i = 0; i < ticks; i++) {
+      if (i === 1) this.input.endFrame();
+      s.update(h, this.mode === 'play');
+      scaled += h * s.timeScale;
+      weapon?.update(h, p, s.rifle.state);
+    }
     const kill = s.inKillCam;
-    const scaled = dt * s.timeScale;
     if (this.freeCamera) {
       const f = this.freeCamera;
       this.camera.position.copy(f.position);
@@ -331,7 +342,6 @@ export class Game implements UiActions {
     audio.focus(p.holdingBreath && !s.killCam ? 0.75 : 0);
     audio.setListener(this.camera);
     audio.update(dt);
-    weapon?.update(dt, p, s.rifle.state);
     this.pipeline.desaturate = kill ? 0.18 : 0;
     if (kill && s.killCam) {
       const shots = s.killCamInfo();

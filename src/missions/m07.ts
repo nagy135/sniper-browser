@@ -68,18 +68,24 @@ export const mission: MissionDef = {
     const launch = await createLaunch({ color: '#e9e6dc', trim: '#5a2a1c', lights: false });
     ctx.addDynamic(launch.object);
     const hull = launch.object, path = new THREE.CatmullRomCurve3(ROUTE.map(([x, z]) => new THREE.Vector3(x, 0, z)), false, 'centripetal'); path.arcLengthDivisions = 800;
-    const length = path.getLength(), tangent = new THREE.Vector3(0, 0, 1), delta = new THREE.Vector3(), before = new THREE.Vector3(), v = new THREE.Vector3();
+    const length = path.getLength(), tangent = new THREE.Vector3(0, 0, 1), delta = new THREE.Vector3(), v = new THREE.Vector3();
+    const previousDeck = new THREE.Matrix4(), deckMotion = new THREE.Matrix4(), deckTurn = new THREE.Quaternion();
+    const sides = [
+      new THREE.Plane(new THREE.Vector3(1, 0, 0), 1.01), new THREE.Plane(new THREE.Vector3(-1, 0, 0), 1.01),
+      new THREE.Plane(new THREE.Vector3(0, 0, 1), 4), new THREE.Plane(new THREE.Vector3(0, 0, -1), 1.65),
+    ];
+    const deckWalls = sides.map(w => w.clone());
     let stopAt = 0; for (let i = 0, best = Infinity; i <= 1200; i++) { const d = Math.abs(path.getPointAt(i / 1200, v).x - FLOAT_STOP); if (d < best) { best = d; stopAt = (i / 1200) * length; } }
     let s = 0, speed = 0, state: 'berth' | 'slow' | 'float' | 'open' = 'berth', wait = 0, fleeing = false, castOff = false, dead = false;
     const place = () => { path.getPointAt(Math.min(1, s / length), hull.position); path.getTangentAt(Math.min(1, s / length), tangent); hull.rotation.y = Math.atan2(tangent.x, tangent.z); };
-    place(); hull.updateMatrixWorld(true);
+    place(); hull.updateMatrixWorld(true); previousDeck.copy(launch.deck.matrixWorld);
 
     ctx.setGround((x, z) => {
       const dx = x - hull.position.x, dz = z - hull.position.z, c = Math.cos(hull.rotation.y), n = Math.sin(hull.rotation.y), lx = dx * c - dz * n, lz = dx * n + dz * c;
       if (Math.abs(lx) < 1.15 && lz > -4.16 && lz < 2.4) {
         // The narrow standing area is between the engine cover and the padded
         // stern bench. Both must support a fall as the launch travels.
-        const cover = 0.4 * smooth(0.62, 0.3, Math.abs(lx)) * smooth(0.62, 0.3, Math.abs(lz + 2.58));
+        const cover = 0.4 * smooth(0.56, 0.44, Math.abs(lx)) * smooth(0.56, 0.44, Math.abs(lz + 2.52));
         const bench = (0.495 + 0.3 * smooth(-3.94, -4.04, lz)) * smooth(-3.47, -3.56, lz) * smooth(1, 0.88, Math.abs(lx));
         return launch.deckPoint('stern', v).y + Math.max(cover, bench);
       }
@@ -110,10 +116,8 @@ export const mission: MissionDef = {
     const ride = (r: Rider, dt: number) => {
       const a = r.actor; if (!r.on) return;
       if (!a.alive) { // the body travels with the deck
-        a.carry(delta, (p) => {
-          hull.worldToLocal(v.copy(p)); const x = THREE.MathUtils.clamp(v.x, -0.94, 0.94), z = THREE.MathUtils.clamp(v.z, -3.9, 1.6);
-          if (x !== v.x || z !== v.z) { hull.localToWorld(v.set(x, v.y, z)); p.x = v.x; p.z = v.z; } // hull sides
-        });
+        sides.forEach((side, i) => deckWalls[i].copy(side).applyMatrix4(launch.deck.matrixWorld));
+        a.carry(delta, deckWalls, deckTurn);
         return;
       }
       r.blend = Math.min(1, r.blend + dt / 1.1);
@@ -165,7 +169,12 @@ export const mission: MissionDef = {
         if (fleeing || (target.alarmed && castOff && state !== 'berth')) { goal = 8.5; rate = 0.95; if (state !== 'open') state = 'open'; }
         if (dead) { goal = 0; rate = 0.7; }
         speed += THREE.MathUtils.clamp(goal - speed, -rate * dt * (state === 'slow' ? 2 : 1), rate * dt);
-        before.copy(hull.position); s = Math.min(length, s + Math.max(0, speed) * dt); place(); delta.copy(hull.position).sub(before); hull.updateMatrixWorld(true);
+        s = Math.min(length, s + Math.max(0, speed) * dt); place(); hull.updateMatrixWorld(true);
+        // Keep contact points in deck space while the hull turns, pitches and heaves.
+        deckMotion.multiplyMatrices(launch.deck.matrixWorld, previousDeck.invert());
+        previousDeck.copy(launch.deck.matrixWorld);
+        deckTurn.setFromRotationMatrix(deckMotion);
+        delta.setFromMatrixPosition(deckMotion);
         launch.setSpeed(speed); lake.water.setWake(hull.position.x, hull.position.z, Math.atan2(tangent.x, -tangent.z), speed);
         engine.move(hull.position); engine.volume(0.3 + Math.min(1, speed / 8) * 0.7);
         for (const r of riders) ride(r, dt);

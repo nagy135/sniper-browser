@@ -191,7 +191,8 @@ export interface Actor {
   readonly dropped: THREE.Group;
   /** Passenger motion is supplied by the deck, including after the hit. */
   carrier?: THREE.Object3D;
-  carry(by: THREE.Vector3, inside?: (point: THREE.Vector3) => void): void;
+  /** Apply the deck's world rotation followed by its translation. */
+  carry(by: THREE.Vector3, walls?: THREE.Plane[], turn?: THREE.Quaternion): void;
   readonly position: THREE.Vector3; // feet
   readonly velocity: THREE.Vector3;
   alive: boolean;
@@ -534,7 +535,8 @@ export interface Ui {
   screen(): Screen;
   loading(fraction: number, label: string): void;
   hud(state: HudState): void;
-  subtitle(speaker: string, text: string, seconds: number): void;
+  /** A timestamp also saves this transmission in the current mission’s radio log. */
+  subtitle(speaker: string, text: string, seconds: number, at?: number): void;
   toast(text: string, tone?: 'neutral' | 'good' | 'bad'): void;
   hitMarker(kind: 'target' | 'wounded' | 'civilian' | 'guard' | 'miss'): void;
   /** Kill-cam letterbox and data read-out; null hides it */

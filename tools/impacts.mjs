@@ -12,7 +12,7 @@ try {
   await page.waitForFunction('window.__ready', null, { timeout: 90000 });
   await page.evaluate(() => game.debug.speed(0));
   for (const [mission, at, zone, blood] of [
-    ['m01', 1, 'chest', true], ['m01', 4, 'head', false], ['m01', 2, 'leg', false],
+    ['m01', 0.25, 'chest', true], ['m01', 4, 'head', false], ['m01', 2, 'leg', false],
     ['m01', 84, 'head', true], ['m07', 110, 'chest', true],
   ]) {
     const report = await page.evaluate(async ({ mission, at, zone, blood }) => {
@@ -28,6 +28,7 @@ try {
       };
       g.debug.skip(at);
       check(t.visible && t.alive, 'target unavailable');
+      if (mission === 'm01' && at < 1) check(s.wallsAround(t.position).length, 'parked car missing at opening');
       const start = pos('chest');
       if (zone === 'leg') {
         // Aim midway down the shin, away from the torso.

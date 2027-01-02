@@ -426,6 +426,18 @@ html { font-size: clamp(13px, min(5px + 0.7vw, 5px + 1.25vh), 34px); }
 .cb.intel-open .intel-layer { visibility: visible; pointer-events: auto; }
 .cb.intel-open .screen-pause { visibility: hidden; }
 .cb.intel-open .intel-layer .sheet { transform: none; }
+/* The log shares the unused margin beside the open field notes. */
+.cb .radio-log {
+  position: absolute; bottom: calc(var(--edge) + 4rem); left: var(--edge);
+  width: min(25rem, calc(max(26vw, 100vw - 64rem) - 2 * var(--edge)));
+  max-height: calc(100% - 2 * var(--edge) - 4rem); overflow: auto;
+  padding: 1.15rem; background: rgb(12 17 17 / .81); border-top: .13rem solid var(--brass);
+}
+.cb .radio-log h2 { font-size: .9rem; font-weight: 670; letter-spacing: .12em; text-transform: uppercase; }
+.cb .radio-log li { margin-top: .9rem; }
+.cb .radio-log li + li { border-top: 1px solid rgb(227 229 218 / .22); padding-top: .85rem; color: var(--bone-soft); }
+.cb .radio-log header { display: flex; justify-content: space-between; gap: .5rem; color: #f3cb7d; font-weight: 620; font-size: .93rem; }
+.cb .radio-log p { margin-top: .18rem; text-wrap: pretty; }
 .cb .intel-close { position: absolute; left: var(--edge); bottom: var(--edge); display: flex; align-items: center; gap: .6rem; font-size: 1.1rem; font-weight: 560; text-shadow: var(--halo); }
 .cb.intel-open :is(.ballistics, .status, .prompts, .self, .spot, .screen-pause .title-wrap) { visibility: hidden; }
 
@@ -526,6 +538,9 @@ html { font-size: clamp(13px, min(5px + 0.7vw, 5px + 1.25vh), 34px); }
   .cb .dossier, .cb .report, .cb .settings, .cb .keys { display: flex; flex-direction: column; }
   .cb .intel-layer .sheet { width: 100%; top: 4rem; overflow: auto; }
   .cb .intel-close { top: 0; bottom: auto; height: 4rem; }
+  .cb .intel-layer:has(.radio-log) { display: flex; flex-direction: column; padding-top: 4rem; }
+  .cb .radio-log { position: static; width: 100%; max-height: 25vh; flex-shrink: 0; }
+  .cb .radio-log + .sheet { position: relative; top: 0; flex: 1; }
   .cb [data-mode=hip] .self { flex-wrap: wrap; gap: 1rem; max-width: 50vw; }
   .cb [data-mode=hip] .ballistics { flex-direction: column; align-items: flex-end; gap: .8rem; }
   .cb .display, .cb .panel-info h2 { font-size: 2.8rem; }

@@ -32,7 +32,7 @@ export class KillCam {
   private readonly hips = new THREE.Vector3();
   private readonly targetPoint = new THREE.Vector3();
   private readonly endCamera = new THREE.Vector3();
-  private readonly berth = new THREE.Vector3();
+  private readonly focus = new THREE.Vector3();
   private endReady = false;
 
   /** `firedAt`: when the shot broke on the clock of `tape`. `carrier`: the moving vehicle the target stands on */
@@ -70,48 +70,97 @@ export class KillCam {
     return average * (0.5 + 1.15 * Math.sin(Math.PI * clamp(p, 0.02, 0.98))) * (p > 0.9 ? 0.62 : 1);
   }
 
+  /** Choose one uninterrupted view of the strike, collapse and landing.
+   * Keep the camera and its pan in the boat's frame so turns and lateral
+   * motion don't drag the subject out from under the lens. */
   private prepareEnd(): void {
-    this.target.zonePosition(this.zone, this.targetPoint);
-    const from = this.targetPoint;
-    let best = -1;
-    // Free share of the line between two points
-    const clear = (a: THREE.Vector3, b: THREE.Vector3) => {
-      const hit = this.world.raycast(a, b);
-      return hit ? hit.distance / b.distanceTo(a) : 1;
+    const now = this.firedAt + this.time;
+    const impact = this.firedAt + this.flightTime;
+    const deck = this.carrier;
+    const sample = (at: number) => {
+      this.tape.show(at);
+      // The tape sets local transforms. Raycasts need the recorded world
+      // matrices, even when the last rendered frame was metres away.
+      deck?.updateWorldMatrix(true, true);
     };
-    // Both ways: from inside a car its panels may only stop what comes from the other side
-    const open = (a: THREE.Vector3, b: THREE.Vector3) => Math.min(clear(a, b), clear(b, a));
-    // The recorded place: scripts may have moved on since
-    const feet = this.target.object.position.clone();
-    const low = feet.clone();
-    low.y += 0.35;
-    if (this.carrier) this.berth.copy(this.carrier.position);
-    // The recording knows where the body will lie
-    this.tape.show(this.tape.end);
-    const fallen = this.target.zonePosition('chest', new THREE.Vector3()).lerp(this.target.zonePosition('pelvis', this.hips), 0.4);
-    fallen.y += 0.15;
-    if (this.carrier) fallen.sub(this.carrier.position).add(this.berth);
-    this.tape.show(this.firedAt + this.time);
-    // Pick the angle with the most clear room, both at the wound and down where the body will lie.
-    for (const [side, back, rise] of [this.side, -this.side].flatMap((s) => [0.22, 0.95].flatMap((up) => [-1.5, 0.9, -0.3, 2].map((b) => [s, b, up])))) {
-      const c = from.clone().addScaledVector(this.right, 2.5 * side).addScaledVector(this.forward, back).add(new THREE.Vector3(0, rise, 0));
-      const room = open(from, c);
-      const camera = room < 1 ? from.clone().lerp(c, Math.max(0.25, room * 0.85)) : c;
-      // Walls beside the sightline would fill the frame, people in it would hide the target
-      const across = camera.clone().sub(from).setY(0).normalize().cross(new THREE.Vector3(0, 0.75, 0));
-      const beside = clear(from.clone().add(across), camera) + clear(from.clone().sub(across), camera);
-      const crowd = this.others.filter((o) => {
-        const x = camera.x - from.x, z = camera.z - from.z, at = o.object.position, dx = at.x - from.x, dz = at.z - from.z;
-        const along = clamp((dx * x + dz * z) / (x * x + z * z), 0.12, 1.15);
-        return Math.abs(at.y - feet.y) < 1.5 && Math.hypot(dx - x * along, dz - z * along) < 0.55;
-      }).length;
-      const seen = open(fallen, camera);
-      const score = room * 2 + open(low, camera) + seen + (seen === 1 ? 1.5 : 0) + beside - crowd * 1.5 - (rise > 0.5 ? 0.3 : 0);
-      if (score > best + 0.1) {
-        best = score;
-        this.endCamera.copy(camera);
+    sample(impact);
+    const from = this.target.zonePosition(this.zone, new THREE.Vector3());
+    const candidates: { eye: THREE.Vector3; cost: number }[] = [];
+    // A lateral view shows the bend in the knees. Try higher angles over
+    // seats and parapets, and on both sides of the incoming shot.
+    const elevations = deck ? [1.35, 2.15, 2.75] : [0.35, 1.15, 2.05];
+    for (const rise of elevations) {
+      const radius = Math.sqrt(3.1 ** 2 - rise ** 2);
+      for (const flank of [this.side, -this.side]) for (const angle of [-0.55, 0.3, -1.2, 1.05]) {
+        const eye = from.clone().addScaledVector(this.right, flank * radius * Math.cos(angle))
+          .addScaledVector(this.forward, radius * Math.sin(angle));
+        eye.y += rise;
+        // A tight interior may only have room for a shorter lens.
+        const wall = this.world.raycast(from, eye);
+        if (wall) eye.lerp(from, 1 - 0.88 * wall.distance / from.distanceTo(eye));
+        const short = Math.max(0, 2.65 - from.distanceTo(eye));
+        const cost = short * 3 + Math.abs(angle) * 0.18 + (deck ? Math.abs(rise - 2) : rise) * 0.28;
+        candidates.push({ eye: deck ? deck.worldToLocal(eye) : eye, cost });
       }
     }
+
+    // Score each placement against the actual recorded poses, not the
+    // character's original standing position. The head and shoulders can
+    // finish on the other side of a car even when the hips remain in view.
+    const eye = new THREE.Vector3(), axis = new THREE.Vector3(), offset = new THREE.Vector3();
+    const poses: THREE.Vector3[][] = [];
+    const strikeFrame = deck?.matrixWorld.clone();
+    for (const at of [impact, impact + 0.55, impact + 0.95, this.tape.end]) {
+      sample(at);
+      const head = new THREE.Vector3(), chest = new THREE.Vector3(), pelvis = new THREE.Vector3();
+      this.target.zonePosition('head', head);
+      this.target.zonePosition('chest', chest);
+      this.target.zonePosition('pelvis', pelvis);
+      for (const c of candidates) {
+        eye.copy(c.eye);
+        if (deck) deck.localToWorld(eye);
+        const distance = eye.distanceTo(chest);
+        c.cost += 2 * Math.max(0, 2.25 - distance) + 0.4 * Math.max(0, distance - 3.6);
+        // Avoid looking along the length of the body or through a bystander.
+        axis.subVectors(eye, chest).normalize();
+        c.cost += 0.55 * Math.abs(axis.dot(offset.subVectors(head, pelvis).normalize()));
+        const horizontal = Math.max(0.001, Math.hypot(axis.x, axis.z));
+        for (const other of this.others) {
+          if (!other.object.visible) continue;
+          offset.subVectors(other.object.position, chest);
+          const along = (offset.x * axis.x + offset.z * axis.z) / (horizontal * horizontal);
+          if (along <= 0 || along >= distance) continue;
+          const side = Math.abs(offset.x * axis.z - offset.z * axis.x);
+          if (side < 0.48 * horizontal && offset.y + 1.8 > along * axis.y && offset.y < along * axis.y + 0.4) c.cost += 1.5;
+        }
+      }
+      // Compare all poses with the deck in its impact position.
+      const pose = [head, chest, pelvis];
+      if (deck && strikeFrame) {
+        for (const point of pose) deck.worldToLocal(point).applyMatrix4(strikeFrame);
+      }
+      poses.unshift(pose);
+    }
+
+    // Test the most promising angles first. A blocked sightline can only
+    // increase the cost, so skip the remaining rays once an angle loses.
+    sample(impact);
+    let best = Infinity;
+    candidates.sort((a, b) => a.cost - b.cost);
+    angles: for (const c of candidates) {
+      if (c.cost >= best) break;
+      eye.copy(c.eye);
+      if (deck) deck.localToWorld(eye);
+      for (const pose of poses) {
+        for (const part of pose) {
+          if (this.world.raycast(eye, part)) c.cost += part === pose[2] ? 2 : 5;
+          if (c.cost >= best) continue angles;
+        }
+      }
+      best = c.cost;
+      this.endCamera.copy(c.eye);
+    }
+    sample(now);
     this.endReady = true;
   }
 
@@ -147,22 +196,25 @@ export class KillCam {
       this.lens.bokeh = 3.2;
     } else {
       if (!this.endReady) this.prepareEnd();
-      if (!this.landed) this.target.zonePosition(this.zone, this.targetPoint);
-      else {
-        // Drift down with the falling body
-        const middle = this.target.zonePosition('chest', this.look).lerp(this.target.zonePosition('pelvis', this.hips), 0.4);
-        // After a head shot the head stays in the picture until the body drops
-        if (this.zone === 'head') middle.lerp(this.target.zonePosition('head', this.hips), 1 - smooth(0.9, 1.9, this.after));
-        this.targetPoint.lerp(middle, 1 - Math.exp(-realDt * lerp(1.5, 5, smooth(0.6, 1.5, this.after))));
-      }
+      const close = this.zone === 'head' ? 1 - smooth(0.85, 1.95, this.after) : 0;
+      const middle = this.target.zonePosition('chest', this.look).lerp(this.target.zonePosition('pelvis', this.hips), 0.45);
+      if (close > 0) middle.lerp(this.target.zonePosition('head', this.hips), close);
+      if (this.carrier) this.carrier.worldToLocal(middle);
+      if (!this.landed || this.struck) this.targetPoint.copy(middle);
+      else this.targetPoint.lerp(middle, 1 - Math.exp(-realDt * lerp(4, 9, smooth(0.6, 1.5, this.after))));
       camera.position.copy(this.endCamera);
-      if (this.carrier) camera.position.add(this.carrier.position).sub(this.berth); // sail along
-      camera.position.addScaledVector(this.forward, this.after * 0.05);
+      this.focus.copy(this.targetPoint);
+      if (this.carrier) {
+        this.carrier.localToWorld(camera.position);
+        this.carrier.localToWorld(this.focus);
+      }
       camera.up.set(0, 1, 0);
-      camera.lookAt(this.targetPoint);
-      // A head is small: closer at first, wider as the body goes down
-      camera.fov = this.zone === 'head' ? lerp(18, 44, smooth(0.95, 2.1, this.after)) : 44;
-      this.lens.distance = camera.position.distanceTo(this.targetPoint);
+      camera.lookAt(this.focus);
+      this.lens.distance = camera.position.distanceTo(this.focus);
+      // Maintain a readable silhouette inside the letterbox even in the
+      // office, where the nearest wall may force the camera in close.
+      const height = lerp(2.62, 0.96, close);
+      camera.fov = clamp(2 * Math.atan2(height * 0.5, this.lens.distance) * 180 / Math.PI, 14, 65);
       this.lens.range = this.lens.distance * 0.9;
       this.lens.bokeh = this.zone === 'head' ? 1.1 : 2.4;
     }
