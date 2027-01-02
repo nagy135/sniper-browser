@@ -2,7 +2,8 @@
 
 `src/world/vehicles.ts` and `src/world/port.ts`. Metres, +Y up, origin on the ground in the centre, front towards +Z (rotate `part.object.rotation.y`; `Math.PI` faces north).
 Everything returned is a `WorldPart` (`object`, `update`, `dispose`) that `updateWorld` / `disposeWorld` drive. All creators are async.
-`ctx.addDynamic(part.object)` for things that move, `ctx.addStatic(part.object)` otherwise. Glass is `breakable`, bodies are `metal`; both levels of detail are handled inside.
+`ctx.addDynamic(part.object)` for things that move, `ctx.addStatic(part.object)` otherwise. Glass is `breakable`, bodies are `metal`; both levels of detail are handled inside. The first round covers a side
+window with cracks and the second knocks it out; a windscreen only collects cracks (`panes.ts`).
 
 ## Road vehicles
 ```ts

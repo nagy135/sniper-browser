@@ -4,6 +4,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { clamp01, kit, register, rng, worldUniforms, type WorldPart } from './core';
 import { patchSurface } from './materials';
+import { crack, findPanes, nearest, outward, prepareCracks, withoutPanes, type Panes } from './panes';
 
 export type VehicleKind = 'pickup' | 'box-truck' | 'tipper-truck' | 'sedan' | 'suv' | 'van';
 export type BoatKind = 'launch' | 'rowboat' | 'yacht';
@@ -303,7 +304,7 @@ function createCaster(geometry: THREE.BufferGeometry): THREE.Mesh {
 }
 interface Model {
   /** [body, body + doors, body + doors + wheels] */
-  opaque: THREE.BufferGeometry[]; glass: THREE.BufferGeometry[]; plate: THREE.BufferGeometry | null; far: THREE.BufferGeometry | null; caster: THREE.BufferGeometry;
+  opaque: THREE.BufferGeometry[]; glass: THREE.BufferGeometry[]; panes: Panes; plate: THREE.BufferGeometry | null; far: THREE.BufferGeometry | null; caster: THREE.BufferGeometry;
   doors: Partial<Record<'left' | 'right', { opaque: THREE.BufferGeometry; glass: THREE.BufferGeometry | null; at: THREE.Vector3 }>>;
   wheels: { name: string; geometry: THREE.BufferGeometry; at: THREE.Vector3; turn: THREE.Quaternion }[]; points: Map<string, THREE.Vector3>;
 }
@@ -316,14 +317,14 @@ function modelOf(key: string, source: THREE.Group): Model {
   const parts = near.children.filter((c) => c !== farNode), wheelNodes = parts.filter((c) => /^wheel_/.test(c.name)), doorNodes = parts.filter((c) => /^door_F[LR]$/.test(c.name)), rest = parts.filter((c) => !wheelNodes.includes(c) && !doorNodes.includes(c));
   const join = (nodes: THREE.Object3D[], own: boolean, kindOf: keyof Batch) => nodes.flatMap((n) => collect(n, source, own ? at(n) : zero)[kindOf]);
   const body = merge([join(rest, false, 'opaque'), join(doorNodes, true, 'opaque'), join(wheelNodes, true, 'opaque')]), panes = merge([join(rest, false, 'glass'), join(doorNodes, true, 'glass')]), plates = join(parts, false, 'plate');
-  const model: Model = { opaque: body, glass: panes, plate: plates.length ? merge([plates], true)[0] : null, far: null, caster: body[2], doors: {}, wheels: [], points: new Map() };
+  const model: Model = { opaque: body, glass: panes, panes: findPanes(panes[1], panes.map((g) => g.index!.count)), plate: plates.length ? merge([plates], true)[0] : null, far: null, caster: body[2], doors: {}, wheels: [], points: new Map() };
   for (const d of doorNodes) { const b = collect(d, d, zero); model.doors[d.name === 'door_FL' ? 'left' : 'right'] = { opaque: merge([b.opaque])[0], glass: b.glass.length ? merge([b.glass])[0] : null, at: at(d) }; }
   const seen = new Map<THREE.BufferGeometry, THREE.BufferGeometry>();
   for (const w of wheelNodes) { const b = collect(w, w, zero).opaque, id = b[0].mesh.geometry; let g = seen.get(id); if (!g) seen.set(id, (g = merge([b])[0])); model.wheels.push({ name: w.name, geometry: g, at: at(w), turn: w.getWorldQuaternion(new THREE.Quaternion()) }); }
   if (farNode) { const f = collect(farNode, source, zero); for (const g of f.glass) g.id = idOf(finishName(g.mesh) === 'lensRed' ? 'lampTail' : 'farGlass'); for (const g of f.plate) g.id = idOf('farPlate'); model.far = merge([[...f.opaque, ...f.plate, ...f.glass]])[0]; }
   model.caster = casterGeometry(model.far ?? body[2], new Set([idOf('farGlass')]));
   source.traverse((o) => { if (o.name.startsWith('at_')) model.points.set(o.name, at(o)); });
-  models.set(key, model); return model;
+  prepareCracks(); models.set(key, model); return model;
 }
 function draw(geometry: THREE.BufferGeometry, material: THREE.Material, name: string, collide: boolean): THREE.Mesh {
   const m = new THREE.Mesh(geometry, material), glass = material.transparent; m.name = name; m.receiveShadow = true; m.renderOrder = glass ? 2 : 0;
@@ -389,7 +390,10 @@ export async function createVehicle(options: VehicleOptions): Promise<VehiclePar
   const sprung = new THREE.Group(); sprung.name = 'sprung'; root.add(sprung);
   const last = model.opaque.length - 1, shell = draw(model.opaque[last], skin.opaque, 'shell', false), panes = draw(model.glass[1], skin.glass, 'panes', false); sprung.add(shell, panes);
   const plates = model.plate ? draw(model.plate, plateMaterial, 'plates', false) : null; if (plates) sprung.add(plates);
-  const hits = [draw(model.opaque[0], skin.opaque, 'body', true), draw(model.glass[0], skin.glass, 'glass', true)]; sprung.add(...hits); hits.forEach((m) => setLayer(m, false));
+  // Every window of its own, so that a round breaks one of them. The glass of the doors follows below.
+  const gone = new Set<number>(), glazing = (g: THREE.BufferGeometry) => (gone.size ? withoutPanes(g, model.panes.of, gone) : g);
+  const windows = model.panes.list.map((p) => (p.group ? null : draw(p.geometry, skin.glass, 'glass', true)));
+  const hits = [draw(model.opaque[0], skin.opaque, 'body', true), ...windows.filter((m) => m !== null)]; sprung.add(...hits); hits.forEach((m) => setLayer(m, false));
   const far = model.far ? draw(model.far, skin.opaque, 'far', false) : null; if (far) { sprung.add(far); setLayer(far, false); }
   const caster = createCaster(model.caster); sprung.add(caster);
   const wheels = model.wheels.map((x) => {
@@ -404,13 +408,36 @@ export async function createVehicle(options: VehicleOptions): Promise<VehiclePar
   let near = true, rolling = false;
   const arrange = () => {
     const open = Object.values(doors).some((d) => d.amount > 0.001), split = open || rolling;
-    shell.geometry = model.opaque[open ? 0 : split ? 1 : last]; panes.geometry = model.glass[open ? 0 : 1];
+    shell.geometry = model.opaque[open ? 0 : split ? 1 : last]; panes.geometry = glazing(model.glass[open ? 0 : 1]);
     for (const m of [shell, panes, plates]) if (m) setLayer(m, near);
     for (const x of wheels) setLayer(x.mesh, near && split);
     for (const d of Object.values(doors)) { d.meshes.forEach((m) => setLayer(m, near && open)); d.opaque.castShadow = caster.castShadow && d.amount > 0.001; }
     if (far) setLayer(far, !near);
   };
   const roll = () => { if (!rolling) { rolling = true; arrange(); } };
+
+  // The first round covers a side window with cracks, the next one knocks it out. A windscreen only collects cracks.
+  // The replay mends what broke during the last shot and breaks it again at the same points.
+  interface Hurt { pane: number; cracks: THREE.Mesh | null; before: number }
+  const hurt = new Map<string, Hurt>(), worn = model.panes.list.map(() => 0), webs = new Map<number, THREE.Mesh>(), name = (p: THREE.Vector3) => p.toArray().join();
+  const wear = (i: number, level: number) => {
+    worn[i] = level; const out = level > 1, web = webs.get(i); if (web) { if (level === 1) (Object.values(doors).find((d) => d.meshes.some((m) => m.userData.pane === i))?.group ?? sprung).add(web); else web.removeFromParent(); }
+    if (out === gone.has(i)) return; if (out) gone.add(i); else gone.delete(i);
+    for (const m of [windows[i], ...Object.values(doors).flatMap((d) => d.meshes)]) if (m && (m === windows[i] || m.userData.pane === i)) m.visible = !out; arrange();
+  };
+  const breaks = (m: THREE.Mesh, shift: THREE.Vector3) => {
+    m.userData.onBreak = (point: THREE.Vector3) => {
+      const key = name(point); let h = hurt.get(key);
+      if (!h) {
+        const at = m.worldToLocal(point.clone()).add(shift), pane = nearest(model.panes.list, at), p = model.panes.list[pane]; h = { pane, before: worn[pane], cracks: null };
+        if (p.laminated || !worn[pane]) { h.cracks = crack(p, at, outward(p, at)); h.cracks.position.copy(shift).negate(); if (!p.laminated) webs.set(pane, h.cracks); } hurt.set(key, h);
+      }
+      if (model.panes.list[h.pane].laminated) sprung.add(h.cracks!); else wear(h.pane, h.before + 1);
+    };
+    m.userData.onMend = (point: THREE.Vector3) => { const h = hurt.get(name(point)); if (!h) return; if (model.panes.list[h.pane].laminated) h.cracks!.removeFromParent(); else wear(h.pane, Math.min(worn[h.pane], h.before)); };
+  };
+  windows.forEach((m) => m && breaks(m, new THREE.Vector3()));
+  for (const d of Object.values(doors)) for (const m of d.meshes) if (m !== d.opaque) { m.userData.pane = nearest(model.panes.list, m.geometry.boundingBox!.getCenter(new THREE.Vector3()).add(d.group.position)); breaks(m, d.group.position.clone()); }
 
   // Lamp positions come from empties in the model, with sensible defaults.
   const at = (name: string, d: THREE.Vector3) => model.points.get(name)?.clone() ?? d;
