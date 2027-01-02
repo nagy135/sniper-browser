@@ -178,6 +178,7 @@ export class Effects {
       this.blood.update(1 / 60);
       this.blood.clear();
     }
+    this.particles.length = 0; // the mist of the rehearsal must not hang over the opening view
     const cool = this.blood.warm(camera, scene);
     this.tracer.warm();
     const hole = new THREE.Mesh(new THREE.PlaneGeometry(0.001, 0.001), this.decalMaterial);

@@ -18,6 +18,8 @@ const step = (text) => console.log(`${(performance.now() / 1000).toFixed(1)}s ${
 try {
   await page.goto(base);
   await until('ready', 90000); await page.waitForTimeout(400); await snap('ready'); step('at the rifle');
+  const left = await page.evaluate(() => window.game?.effects.particles.length ?? 0);
+  if (left) problems.add(`${left} particles in the air before the first shot`);
   await page.mouse.click(800, 450);
   await until('hud'); step('mission running');
   await page.keyboard.press('KeyH');

@@ -241,6 +241,7 @@ export class Game implements UiActions {
     cool();
     p.usingSpotter = false;
     p.aimBlend = 0;
+    this.step(1 / 60, true); // what the ready screen shows
     session.time = 0;
   }
 
