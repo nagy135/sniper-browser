@@ -102,6 +102,7 @@ class GameUi implements Ui {
     this.current = screen;
     this.shownAt = performance.now();
     this.root.dataset.screen = screen;
+    this.root.classList.toggle('practice', this.mission?.practice === true);
     this.root.classList.toggle('at-title', screen === 'title' || ((screen === 'settings' || screen === 'controls') && this.back === 'title'));
     this.resumeAfterIntel = false;
     this.toggleIntel(false);
@@ -172,6 +173,7 @@ class GameUi implements Ui {
     const m = this.mission;
     switch (name) {
       case 'play': { const n = this.nextUp(); if (n) this.deploy(n.id); break; }
+      case 'training': if (this.readyMission?.practice) this.actions.resume(); else this.actions.startMission('training'); break;
       case 'missions': this.selected = this.readyMission?.id ?? ''; this.show('missions'); break;
       case 'settings': case 'controls': this.show(name); break;
       case 'brief': this.openBriefing(this.selected); break;
@@ -218,10 +220,11 @@ class GameUi implements Ui {
         take();
         if (e.repeat) return;
         this.actions.pause();
+        if (this.mission?.practice) return;
         this.resumeAfterIntel = true;
         this.toggleIntel(true);
       }
-      if (e.code === 'KeyH' && this.mission) {
+      if (e.code === 'KeyH' && this.mission && !this.mission.practice) {
         take();
         if (e.repeat) return;
         this.hudView.showTarget(this.hudView.targetShown ? null : this.mission);
@@ -244,7 +247,7 @@ class GameUi implements Ui {
       if (e.code === 'Enter' && document.activeElement?.matches('.dossier')) { take(); if (!e.repeat) this.showAim(0); }
       return;
     }
-    if (this.current === 'ready' && e.code === 'KeyB') { take(); if (!e.repeat) this.toggleIntel(true); return; }
+    if (this.current === 'ready' && e.code === 'KeyB' && !this.mission?.practice) { take(); if (!e.repeat) this.toggleIntel(true); return; }
     if (e.code === 'Escape') {
       // The key press that opened the pause menu must not close it again.
       if (e.repeat || (this.current === 'pause' && performance.now() - this.shownAt < 250)) return;
@@ -288,7 +291,7 @@ class GameUi implements Ui {
       panel.prepend(this.picture(m, 900, 640));
       pick(panel, '.panel-hit').addEventListener('focus', () => { if (this.keyboardFocus()) this.select(m.id); });
     }
-    this.select(this.selected || this.nextUp()?.id || this.list[0]?.id || '', true);
+    this.select((this.list.some((m) => m.id === this.selected) && this.selected) || this.nextUp()?.id || this.list[0]?.id || '', true);
   }
 
   private keyboardFocus(): boolean { return document.activeElement?.matches(':focus-visible') ?? false; }

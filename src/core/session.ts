@@ -285,7 +285,7 @@ export class Session implements PlayerWorld {
   }
 
   raiseAlarm(source: THREE.Vector3): void {
-    if (this.alarm === 'alarmed' || this.ending || this.kill) return;
+    if (this.alarm === 'alarmed' || this.ending || this.kill || this.mission.practice) return;
     this.alarm = 'alarmed';
     this.alarmAt = this.time;
     this.detected = true;
@@ -386,7 +386,10 @@ export class Session implements PlayerWorld {
       const a = this.actors.get(hit.actor.actorId)!;
       record.zone = hit.actor.zone;
       record.outcome = a.spec.role;
-      if (!a.alive) return; // a second round committed to the same target
+      if (!a.alive) { // a second round committed to the same target
+        if (this.mission.practice) { this.strikeSound(hit.actor, false); this.strike(hit.actor, shot.bullet.velocity, false); }
+        return;
+      }
       const impulse = shot.bullet.velocity.clone().multiplyScalar(LOAD.massGrams / 1000);
       const isTarget = a.id === this.runtime.targetId;
       const fatal = effect(hit.actor) === 'dead';
@@ -407,8 +410,13 @@ export class Session implements PlayerWorld {
       if (fatal) {
         a.kill(hit.actor, impulse, walls, d.settings.blood);
         if (d.settings.blood && hit.actor.zone === 'head') this.stainWall(a, hit.actor.point, impulse.clone().normalize());
-      } else a.flinch(hit.actor, impulse, true);
+      } else if (!this.mission.practice) a.flinch(hit.actor, impulse, true);
       this.tape?.record(this.time, true);
+      if (this.mission.practice) {
+        d.ui.hitMarker(fatal ? 'target' : 'standing', hit.actor.zone, record.severed);
+        this.runtime.onHit?.(a, fatal);
+        return;
+      }
       d.ui.hitMarker(isTarget && !fatal ? 'wounded' : a.spec.role, hit.actor.zone, record.severed);
       if (isTarget) {
         const wound = { shot, target: a, hit: hit.actor, at: this.time, range: record.range, blood: d.settings.blood, torn };
@@ -619,7 +627,7 @@ export class Session implements PlayerWorld {
 
   /** Spotter correction after a miss, in mils from the target's chest */
   private callMiss(hit: ShotHit): void {
-    if (this.kill || this.ending || (this.alarm === 'alarmed' && this.radio.length > 0)) return; // something more urgent is waiting
+    if (this.kill || this.ending || this.mission.practice || (this.alarm === 'alarmed' && this.radio.length > 0)) return; // something more urgent is waiting
     const target = this.actors.get(this.runtime.targetId);
     if (!target || hit.kind !== 'world' || this.difficulty === 'ghost') {
       this.say('Overwatch', 'Miss.', 0.4);
@@ -761,6 +769,10 @@ export class Session implements PlayerWorld {
       if (input.hit('Backspace')) rifle.dial(-rifle.state.elevationMil, -rifle.state.windageMil);
       if (input.hit('KeyG') && this.solution) rifle.dial(this.solution.elevationMil - rifle.state.elevationMil, this.solution.windageMil - rifle.state.windageMil);
       if (input.hit('KeyR')) rifle.reload();
+      if (input.hit('KeyT') && this.runtime.reset) {
+        d.effects.blood.clear();
+        this.runtime.reset();
+      }
       if (input.hit('KeyF')) this.measure();
       if (input.hit('Mouse0') || (player.spaceFires && input.hit('Space'))) {
         if (player.state.usingSpotter) this.measure();

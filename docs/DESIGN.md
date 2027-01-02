@@ -46,7 +46,7 @@ opening itself is switched with `showWound()` when the replay starts. All its ma
 
 ## Controls
 Mouse aim · RMB scope · LMB fire · Wheel zoom · Shift hold breath · C crouch · Z prone (X = prone too) · WASD move inside the hide ·
-Q/E lean · R reload/cycle · B binocular rangefinder · F range the point under the crosshair · ↑↓ elevation turret · ←→ windage turret · Backspace zero turrets · Tab briefing · H target card · Esc pause
+Q/E lean · R reload/cycle · B binocular rangefinder · F range the point under the crosshair · ↑↓ elevation turret · ←→ windage turret · Backspace zero turrets · Tab briefing · H target card · T put everyone back (training) · Esc pause
 
 ## Missions
 | # | Codename | Setting | Range | Twist |

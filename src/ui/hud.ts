@@ -52,7 +52,7 @@ export class Hud {
     this.root = el(`<div class="hud" data-mode="hip" aria-hidden="true">
       <div class="dot"></div>
       <svg class="breath-arc" viewBox="0 0 200 200" fill="none"><path class="track" d="M8 100A92 92 0 0 1 34.900 34.900" pathLength="100"/><path class="fill" d="M8 100A92 92 0 0 1 34.900 34.900" pathLength="100"/></svg>
-      <div class="objective"><p></p><span><kbd>H</kbd>Target <kbd>Tab</kbd>Briefing</span></div>
+      <div class="objective"><p></p><span><kbd>H</kbd>Target <kbd>Tab</kbd>Briefing</span><span class="practice-keys"><kbd>T</kbd>Put everyone back <kbd>Esc</kbd>Menu</span></div>
       <div class="target-card"></div>
       <div class="status">
         <div class="status-line"><p class="marker"></p><div class="time"></div></div>
@@ -92,7 +92,7 @@ export class Hud {
     const incline = (k: number): string => (k === 0 ? 'Level' : `${Math.abs(k)}° ${k > 0 ? 'up' : 'down'}`);
     const dist = (k: number): string => `${k.toLocaleString('en-US')} m`;
     this.c = {
-      reserve: new Cell(q('.reserve'), (k) => `${k} spare`),
+      reserve: new Cell(q('.reserve'), (k) => (k === Infinity ? 'Unlimited' : `${k} spare`)),
       wind: new Cell(q('.wind b'), (k) => `${(k / 10).toFixed(1)} m/s`),
       heart: new Cell(q('.pulse b'), (k) => `${k} bpm`),
       range: new Cell(q('.range b'), dist),
@@ -246,11 +246,11 @@ export class Hud {
     }));
   }
 
-  hit(kind: 'target' | 'wounded' | 'civilian' | 'guard' | 'miss', zone?: BodyZone, severed?: string): void {
+  hit(kind: 'target' | 'wounded' | 'standing' | 'civilian' | 'guard' | 'miss', zone?: BodyZone, severed?: string): void {
     const where = severed ? `${severed} torn off` : zone ? `${ZONES[zone]} hit` : 'Hit';
     // A new element restarts the animation without a forced layout, which took 2 ms of the frame of the hit
     const marker = document.createElement('p');
-    marker.textContent = { target: `${where}, target down`, wounded: `${where}, still moving`, civilian: 'Civilian hit', guard: 'Guard hit', miss: 'Miss' }[kind];
+    marker.textContent = { target: `${where}, target down`, wounded: `${where}, still moving`, standing: `${where}, still standing`, civilian: 'Civilian hit', guard: 'Guard hit', miss: 'Miss' }[kind];
     marker.className = `marker on ${kind}`;
     this.marker.replaceWith(marker);
     this.marker = marker;

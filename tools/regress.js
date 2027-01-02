@@ -67,5 +67,14 @@
   tab(); g.step(1 / 60, false);
   ok('back at the rifle without a stray shot', g.mode === 'play' && s.time > time && s.rifle.state.shotsFired === 0);
   const mem = []; for (let i = 0; i < 3; i++) { await g.debug.start('range'); g.debug.bench(2); mem.push(g.debug.info().textures); } ok('textures do not grow', mem[2] <= mem[0], mem);
+  await g.debug.start('training'); s = g.session; g.debug.skip(0.5);
+  const shoot = (id, zone) => { const n = s.shots.length; Object.assign(s.rifle.state, { phase: 'ready', chambered: true, rounds: 5 }); g.debug.autoShot(zone, id); run(3, () => s.shots.length > n); return s.actors.get(id); };
+  const calm = () => s.actors.all().every((a) => !a.alarmed) && s.alarm === 'none' && g.mode === 'play' && !s.ending && !s.killCam;
+  const stands = shoot('dummy-3', 'R_Hand'); run(7); ok('training: a lost hand leaves the person standing still', stands.alive && s.shots[0]?.severed === 'Hand' && calm(), s.shots[0]);
+  const falls = shoot('dummy-2', 'chest'); run(1); ok('training: a chest hit drops the person and nobody reacts', !falls.alive && calm());
+  s.lookBearing(0, 60); Object.assign(s.rifle.state, { phase: 'ready', chambered: true, rounds: 1 }); s.fire(); run(9); ok('training: ammunition never runs out', s.rifle.state.rounds === 5 && calm(), s.rifle.state);
+  await new Promise((r) => setTimeout(r, 100)); ok('training: somebody new takes the place', s.actors.get('dummy-2') !== falls && s.actors.get('dummy-2').alive);
+  g.input.set('KeyT', true); g.step(1 / 60, false); g.input.reset(); run(0.5); await new Promise((r) => setTimeout(r, 100)); ok('training: T puts everyone back', s.actors.get('dummy-3') !== stands && s.actors.all().length === 17);
+  g.quitToMenu(); ok('training: nothing is saved', !g.progress.completed.training);
   return bad.length ? bad : 'all session checks passed';
 })()

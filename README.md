@@ -54,6 +54,7 @@ Choose **Mouse** or **Touchpad** on the opening screen or in Settings. Mouse is 
 | Arrow keys | Elevation and windage turrets, Backspace returns them to zero |
 | Tab | Briefing |
 | H | Who to look for, while you keep aiming |
+| T | In training: put everyone back |
 | Esc | Pause |
 
 ## Missions
@@ -68,6 +69,9 @@ Choose **Mouse** or **Touchpad** on the opening screen or in Settings. Mouse is 
 | 6 | Glasshouse | Office towers, blue hour | Shoot through glass in a short window |
 | 7 | Slack Water | Lake pier | Lead a target on a moving boat |
 | 8 | The Long One | Desert fort at noon | More than a kilometre, about two seconds of flight |
+
+**Training** in the menu is a shooting range. People stand 25 to 300 metres away, face you and react to nothing. Hits do full
+damage, ammunition never runs out, and somebody new takes the place of a person who fell. Nothing is scored.
 
 ## Development
 
@@ -88,7 +92,7 @@ node tools/aim.mjs m03           # renders the “Where to aim” pictures of a 
 node tools/aim.mjs --check m03   # fires with the chest on the mark of the hint
 ```
 
-Open a mission directly with `/?mission=m01`. `/?mission=range` is a firing range for testing.
+Open a mission directly with `/?mission=m01`. `/?mission=training` opens the training range. `/?mission=range` is a bare firing range for automated tests.
 
 - [docs/DESIGN.md](docs/DESIGN.md): design pillars and code layout
 - [docs/MISSIONS.md](docs/MISSIONS.md): how to build a mission

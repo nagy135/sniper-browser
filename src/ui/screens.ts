@@ -24,12 +24,12 @@ export const title = (next: MissionDef | undefined, started: boolean): string =>
   <h1>${WORDMARK}</h1>
   ${menu([
     ['play', started ? 'Continue' : 'Play', next ? `${next.codename}, ${next.rangeLabel}` : undefined],
-    ['missions', 'Missions'], ['settings', 'Settings'], ['controls', 'Controls'],
+    ['missions', 'Missions'], ['training', 'Training', 'People who stand still'], ['settings', 'Settings'], ['controls', 'Controls'],
   ])}</div>`;
 
 export const pause = (m: MissionDef | undefined): string => `<div class="title-wrap">
   <h1 class="display">Paused</h1>${m ? `<p class="lede">${esc(m.codename)}, ${esc(m.location)}</p>` : ''}
-  ${menu([['resume', 'Resume'], ['intel', 'Briefing'], ['retry', 'Restart mission'], ['settings', 'Settings'], ['controls', 'Controls'], ['quit', 'Quit to missions']])}</div>
+  ${menu([['resume', 'Resume'], ...(m?.practice ? [] : [['intel', 'Briefing'] as [string, string]]), ['retry', m?.practice ? 'Restart training' : 'Restart mission'], ['settings', 'Settings'], ['controls', 'Controls'], ['quit', 'Quit to missions']])}</div>
   <button class="refocus" data-act="resume"><span class="display">Click to continue</span><span>The game paused when the window lost focus.</span></button>`;
 
 export const topbar = (heading: string, right = ''): string =>
@@ -37,7 +37,7 @@ export const topbar = (heading: string, right = ''): string =>
 
 export function missions(list: MissionDef[], progress: Progress): string {
   const earned = list.reduce((n, m) => n + (progress.completed[m.id]?.rating ?? 0), 0);
-  return `${topbar('Missions', `${earned} of ${list.length * 3} stars`)}
+  return `${topbar('Missions', `<button class="secondary" data-act="training">Training</button><span>${earned} of ${list.length * 3} stars</span>`)}
   <ol class="reel" aria-label="Missions">${list.map((m, i) => {
     const done = progress.completed[m.id];
     const open = progress.unlocked.includes(m.id);
@@ -90,16 +90,16 @@ const aimWith = (note = true): string => `<div class="aim-with" role="radiogroup
 
 export const ready = (m: MissionDef): string => `<div class="ready-view">
   <header>${WORDMARK}<nav aria-label="Menu">
-    <button data-act="missions">Missions</button><button data-act="settings">Settings</button><button data-act="controls">Controls</button>
+    <button data-act="missions">Missions</button>${m.practice ? '' : '<button data-act="training">Training</button>'}<button data-act="settings">Settings</button><button data-act="controls">Controls</button>
   </nav></header>
   <footer>
     <div class="ready-contract">
-      <p class="ready-number">Target ${String(m.index).padStart(2, '0')} &nbsp; / &nbsp; ${esc(m.codename)} &nbsp; · &nbsp; ${esc(m.rangeLabel)}</p>
+      <p class="ready-number">${m.practice ? esc(m.location) : `Target ${String(m.index).padStart(2, '0')} &nbsp; / &nbsp; ${esc(m.codename)}`} &nbsp; · &nbsp; ${esc(m.rangeLabel)}</p>
       <h1 class="display">${esc(m.brief.target.name)}</h1>
       <p class="ready-tell">${esc(m.brief.target.tells[0] ?? m.brief.target.description)}</p>
       <div class="actions">
         <button class="primary take-rifle" data-act="resume" data-autofocus>Click to aim</button>
-        <button class="ready-intel" data-act="intel"><kbd>B</kbd> Briefing</button>
+        ${m.practice ? '' : '<button class="ready-intel" data-act="intel"><kbd>B</kbd> Briefing</button>'}
       </div>
     </div>
     <div class="ready-pointer">${aimWith(false)}
@@ -195,7 +195,7 @@ const KEYS: [string, [keys: string[], action: string, only?: Pointer][]][] = [
   ['Range and turrets', [
     [['B'], 'Binocular rangefinder'], [['F'], 'Range the point you are aiming at'], [['G'], 'Dial in the firing solution'], [['↑', '↓'], 'Elevation turret'], [['←', '→'], 'Windage turret'], [['Backspace'], 'Zero the turrets'],
   ]],
-  ['Mission', [[['Tab'], 'Briefing'], [['H'], 'Who to look for'], [['Esc', 'P'], 'Pause']]],
+  ['Mission', [[['Tab'], 'Briefing'], [['H'], 'Who to look for'], [['Esc', 'P'], 'Pause'], [['T'], 'Put everyone back, in training']]],
 ];
 export const controls = (): string => `${topbar('Controls', aimWith(false))}<div class="keys" tabindex="0">${KEYS.map(([name, rows]) => `<section><h2>${name}</h2><dl>${rows.map(([k, t, only]) => `<div${only ? ` class="for-${only}"` : ''}><dt>${k.map((x) => `<kbd>${x}</kbd>`).join('')}</dt><dd>${t}</dd></div>`).join('')}</dl></section>`).join('')}</div>`;
 

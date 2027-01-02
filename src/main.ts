@@ -57,7 +57,7 @@ async function boot(): Promise<void> {
   if (automation && direct && missions.some((m) => m.id === direct)) await game.debug.start(direct);
   else {
     const contracts = missions.filter((m) => m.index > 0);
-    const first = contracts.find((m) => m.id === direct) ?? contracts.find((m) => !game.progress.completed[m.id]) ?? contracts[0];
+    const first = missions.find((m) => m.id === direct && (m.practice || m.index > 0)) ?? contracts.find((m) => !game.progress.completed[m.id]) ?? contracts[0];
     if (first) await game.load(first);
     else game.m.ui.show('title');
   }

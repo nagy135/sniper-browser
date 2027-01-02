@@ -312,7 +312,9 @@ export interface ShooterConfig {
 
 export interface MissionDef {
   id: string; // 'm01'
-  index: number; // 1-based
+  index: number; // 1-based, 0 keeps it out of the mission list
+  /** Free shooting: nobody reacts, nothing ends the session */
+  practice?: boolean;
   codename: string; // 'First Light'
   location: string; // fictional place
   localTime: string; // '05:42'
@@ -390,6 +392,10 @@ export interface MissionRuntime {
   noiseMask?(time: number): number;
   onShot?(shot: ShotEvent): void;
   onImpact?(point: THREE.Vector3, surface: SurfaceKind): void;
+  /** Practice only: somebody was hit */
+  onHit?(actor: Actor, fatal: boolean): void;
+  /** Practice only: the player wants everybody back in place */
+  reset?(): void;
   onAlarm?(source: THREE.Vector3): void;
   /** Extra lines for the debrief */
   debrief?(): { label: string; value: string }[];
@@ -559,7 +565,7 @@ export interface Ui {
   subtitle(speaker: string, text: string, seconds: number, at?: number): void;
   toast(text: string, tone?: 'neutral' | 'good' | 'bad'): void;
   /** `severed`: what the round took off */
-  hitMarker(kind: 'target' | 'wounded' | 'civilian' | 'guard' | 'miss', zone?: BodyZone, severed?: string): void;
+  hitMarker(kind: 'target' | 'wounded' | 'standing' | 'civilian' | 'guard' | 'miss', zone?: BodyZone, severed?: string): void;
   /** Kill-cam letterbox and data read-out; null hides it */
   killCam(data: { range: number; speed: number; elapsed: number; zone?: BodyZone; severed?: string } | null): void;
   fade(to: number, seconds: number): Promise<void>;

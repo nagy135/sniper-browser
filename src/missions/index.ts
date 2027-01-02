@@ -15,5 +15,6 @@ export async function loadMissions(only?: string | null): Promise<MissionDef[]> 
     const modules = import.meta.glob<Module>('./m[0-9][0-9].ts', { eager: true });
     list = Object.values(modules).map((m) => m.mission);
   }
+  list.push((await import('./training')).mission);
   return list.sort((a, b) => a.index - b.index);
 }
