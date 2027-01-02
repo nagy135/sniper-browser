@@ -165,6 +165,10 @@ html { font-size: clamp(13px, min(5px + 0.7vw, 5px + 1.25vh), 34px); }
 
 .cb :is(.screen-briefing, .screen-debrief).on { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr); overflow: hidden; }
 .cb .screen-debrief { background: linear-gradient(90deg, rgb(0 0 0 / .7), rgb(0 0 0 / .45)); }
+.cb .screen-debrief .brief-side { overflow: auto; }
+.cb .screen-debrief .actions { column-gap: 1.25rem; }
+.cb .screen-debrief .primary[data-act="retry"] { min-width: 8rem; }
+.cb .screen-debrief .actions .secondary { white-space: nowrap; }
 .cb .brief-side { position: relative; display: flex; flex-direction: column; justify-content: space-between; padding: 1.7rem 2rem var(--edge) var(--edge); min-height: 0; }
 .cb .screen-briefing .brief-side { background: linear-gradient(rgb(0 0 0 / .4), rgb(0 0 0 / .12) 25%, rgb(0 0 0 / .8) 80%); }
 .cb .brief-head { margin-top: auto; display: grid; gap: 1.1rem; justify-items: start; }
@@ -432,7 +436,7 @@ html { font-size: clamp(13px, min(5px + 0.7vw, 5px + 1.25vh), 34px); }
 .cb .intel-layer { position: absolute; inset: 0; visibility: hidden; z-index: 3; background: rgb(0 0 0 / .35); }
 .cb .intel-layer .sheet { position: absolute; right: 0; top: 0; bottom: 0; width: min(64rem, 74vw); transform: translateX(102%); transition: transform .28s var(--ease); }
 .cb.intel-open .intel-layer { visibility: visible; pointer-events: auto; }
-.cb.intel-open .screen-pause { visibility: hidden; }
+.cb.intel-open :is(.screen-pause, .screen-debrief) { visibility: hidden; }
 .cb.intel-open .intel-layer .sheet { transform: none; }
 /* The log shares the unused margin beside the open field notes. */
 .cb .radio-log {

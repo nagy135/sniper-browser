@@ -81,6 +81,7 @@ const progress: Progress = q.has('new') ? { completed: {}, unlocked: ['m01'] } :
 };
 const result = (success: boolean): MissionResult => ({
   missionId: 'm02', success, reason: success ? 'Target down. The party went on for another minute.' : 'You shot a guest. The host left by the stairs.', time: 187,
+  shotsFired: 1,
   shots: [{ range: 312, flightTime: 0.41, impactVelocity: 684, drop: 0.86, windDrift: 0.07, magnification: 10, stance: 'crouch', heldBreath: true, high: 0.04, heartRate: 71, zone: 'head', outcome: success ? 'target' : 'civilian' }],
   detected: !success, rating: success ? 2 : 0, score: success ? 3920 : 0,
   breakdown: success ? [

@@ -68,6 +68,34 @@ export class LimbMotion {
     }
   }
 
+  /** Motion of any point rigidly attached to the bone, relative to the actor's travel. */
+  private measure(bone: THREE.Bone, last: THREE.Matrix4, align: THREE.Matrix4, point: Vec, scale: number, v: Vec, w: Vec): void {
+    const back = m1.copy(bone.matrixWorld).invert().premultiply(last).premultiply(align);
+    v.copy(point).applyMatrix4(back).sub(point).multiplyScalar(-1 / this.dt);
+    const q = q1.setFromRotationMatrix(back);
+    w.set(q.x, q.y, q.z).multiplyScalar((q.w < 0 ? 2 : -2) / this.dt);
+    // Discontinuous poses (a clip cut or a flipped IK elbow) are not physical swings.
+    if (v.lengthSq() > (12 * scale) ** 2 || w.lengthSq() > 32 ** 2) {
+      v.setScalar(0);
+      w.setScalar(0);
+    }
+  }
+
+  /** A dropped item follows its grip, including the arc of its centre around the wrist. */
+  release(bones: BoneMap, hand: 'L' | 'R' | 'both', centre: Vec, scale: number): { v: Vec; spin: Vec } {
+    const v = V(), spin = V();
+    if (this.dt && this.actor) {
+      const align = this.last.clone().invert().premultiply(this.actor.matrixWorld);
+      for (const side of hand === 'both' ? ['L', 'R'] : [hand]) {
+        const l = this.limbs.find(l => l.bone === `${side}_Hand`)!;
+        this.measure(bones[l.bone], l.last, align, centre, scale, t1, t2);
+        v.addScaledVector(t1, hand === 'both' ? 0.5 : 1);
+        spin.addScaledVector(t2, hand === 'both' ? 0.5 : 1);
+      }
+    }
+    return { v: v.clampLength(0, 3 * scale), spin: spin.clampLength(0, 7) };
+  }
+
   seed(bodies: Body[], bones: BoneMap, scale: number): void {
     if (!this.dt || !this.actor) return;
     // The deck can move between animation and impact. Align the last pose with the actor at the actual hit.
@@ -75,15 +103,9 @@ export class LimbMotion {
     const momentum = V();
     for (const l of this.limbs) {
       const b = bodies.find(b => b.name === l.body)!;
-      // Move the centre of mass back with the bone, including its rotation around the joint.
-      const back = m1.copy(bones[l.bone].matrixWorld).invert().premultiply(l.last).premultiply(align);
-      const v = t1.copy(b.x).applyMatrix4(back).sub(b.x).multiplyScalar(-1 / this.dt);
-      const q = q1.setFromRotationMatrix(back);
-      const w = t2.set(q.x, q.y, q.z).multiplyScalar((q.w < 0 ? 2 : -2) / this.dt);
-      // Discontinuous poses (a clip cut or a flipped IK elbow) are not physical swings.
-      if (v.lengthSq() > (12 * scale) ** 2 || w.lengthSq() > 32 ** 2) continue;
-      b.v.copy(v).clampLength(0, 5 * scale);
-      b.w.copy(w).clampLength(0, 12);
+      this.measure(bones[l.bone], l.last, align, b.x, scale, b.v, b.w);
+      b.v.clampLength(0, 5 * scale);
+      b.w.clampLength(0, 12);
       momentum.addScaledVector(b.v, b.m);
     }
     // The animation can redistribute momentum between limbs but must never launch the body.

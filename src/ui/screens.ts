@@ -1,5 +1,6 @@
 /** Markup for the menu screens. Pure functions of the data; behaviour lives in index.ts. */
 import type { MissionDef, MissionResult, Progress, Settings, ShotRecord } from '../core/types';
+import { reportShot } from '../core/score';
 import { LOCK, WORDMARK, stars } from './art';
 import { assetUrl, clock, esc, metres } from './util';
 
@@ -217,13 +218,13 @@ function shotPlot(s: ShotRecord): string {
 }
 
 export function debrief(r: MissionResult, m: MissionDef | undefined, hasNext: boolean): string {
-  const shot = r.shots.findLast((s) => s.outcome === 'target') ?? r.shots.at(-1);
+  const shot = reportShot(r);
   const next = r.success && hasNext;
   const plot = shot && shot.range >= 2 ? shotPlot(shot) : ''; // nothing to draw for a round that hit the player's own cover
   const headline = r.success ? 'Target down' : 'Mission failed';
   const reason = r.reason.replace(new RegExp(`^${headline}[.!]?\\s*`, 'i'), '');
   const data: [string, string][] = shot ? [
-    ...(shot.miss ? [['Impact', shot.miss] as [string, string]] : []),
+    ['Impact', shot.miss ?? { guard: 'Guard', civilian: 'Civilian', target: 'Target', miss: 'Miss' }[shot.outcome]],
     ['Flight time', `${shot.flightTime.toFixed(2)} s`],
     ['Impact speed', `${Math.round(shot.impactVelocity)} m/s`],
     ['Wind drift', Math.abs(shot.windDrift) < 0.005 ? 'None' : `${cm(shot.windDrift)} ${shot.windDrift > 0 ? 'right' : 'left'}`],
@@ -232,15 +233,17 @@ export function debrief(r: MissionResult, m: MissionDef | undefined, hasNext: bo
     ['Breath', shot.heldBreath ? 'Held' : 'Not held'],
     ['Heart rate', `${Math.round(shot.heartRate)} bpm`],
   ] : [];
-  const extra: [string, string][] = [['Shots fired', String(r.shots.length)], ...(r.breakdown.some((b) => b.label === 'Time') ? [] : [['Time', clock(Math.floor(r.time))] as [string, string]]), ...r.extra.map((e): [string, string] => [e.label, e.value])];
+  const extra: [string, string][] = [['Shots fired', String(r.shotsFired)], ...(r.breakdown.some((b) => b.label === 'Time') ? [] : [['Time', clock(Math.floor(r.time))] as [string, string]]), ...r.extra.map((e): [string, string] => [e.label, e.value])];
   const table = (rows: [string, string][]): string => `<dl>${rows.map(([a, b]) => `<div><dt>${esc(a)}</dt><dd>${esc(b)}</dd></div>`).join('')}</dl>`;
   return `<div class="brief-side"><div class="brief-head"><h1 class="display">${headline}</h1>${reason ? `<p class="lede">${esc(reason)}</p>` : ''}
       ${r.success ? stars(r.rating, 'large') : ''}
-      <div class="actions">${next ? '<button class="primary big" data-act="next" data-autofocus>Next mission</button><button class="secondary" data-act="retry">Retry</button>' : '<button class="primary big" data-act="retry" data-autofocus>Retry</button>'}<button class="secondary" data-act="to-missions">Missions</button></div></div></div>
+      <div class="actions">${next ? '<button class="primary big" data-act="next" data-autofocus>Next mission</button><button class="secondary" data-act="retry">Retry</button>' : '<button class="primary big" data-act="retry" data-autofocus>Retry</button>'}
+        ${!r.success && m ? '<button class="secondary" data-act="intel">Review target</button>' : ''}
+        <button class="secondary" data-act="to-missions">Missions</button></div></div></div>
     <article class="sheet report" aria-label="Report" tabindex="0">
       <section class="score"><h2>${m ? esc(m.codename) : 'Score'}</h2><ul>${r.breakdown.map((b, i) => `<li style="--i:${i}"><span>${esc(b.label)}<small>${esc(b.value)}</small></span><b>${b.points > 0 ? '+' : b.points < 0 ? '−' : ''}${Math.abs(b.points).toLocaleString('en-US')}</b></li>`).join('')}</ul>
         <p class="total" style="--i:${r.breakdown.length}"><span>Score</span><b data-total="${r.score}">${r.score.toLocaleString('en-US')}</b></p></section>
-      <section class="shot"><h3>${shot ? (shot.outcome === 'target' ? 'The shot' : 'Last shot') : 'No shots fired'}</h3>${shot ? plot + table(data) : '<p>You never took the shot.</p>'}</section>
+      <section class="shot"><h3>${shot ? (r.success ? 'The shot' : 'Last shot') : r.shotsFired ? 'No impact recorded' : 'No shots fired'}</h3>${shot ? plot + table(data) : r.shotsFired ? '' : '<p>You never took the shot.</p>'}</section>
       <section class="extra"><h3>Mission</h3>${table(extra)}</section>
     </article>`;
 }

@@ -98,5 +98,17 @@ await check([ANGLE, '--enable-gpu'], async (page) => {
       await key('Shift+Tab'); await focus('[data-act=to-missions]');
     }
     console.log('Arrow keys scroll the report on both wide and narrow screens');
+
+    await page.goto(base + '/dev-ui.html?screen=fail');
+    await screen('debrief');
+    const report = await page.locator('.report').innerText();
+    await key('Tab'); await focus('[data-act=intel]');
+    await key('Enter'); await focus('.dossier');
+    await page.waitForFunction(() => document.querySelector('.dossier img')?.naturalWidth > 0);
+    await key('Enter'); await page.waitForFunction(() => document.querySelector('.aim-card img')?.naturalWidth > 0);
+    await key('Escape'); await key('Escape'); await focus('[data-act=intel]');
+    assert.equal(await page.locator('.report').innerText(), report);
+    await key('Shift+Tab'); await focus('[data-act=retry]');
+    console.log('Reviewing the target and aiming picture keeps the failed report and restores keyboard focus');
   }
 });

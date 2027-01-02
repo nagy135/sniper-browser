@@ -61,6 +61,7 @@ export class ActorImpl implements Actor {
   private raw = new Map<THREE.Bone, THREE.Quaternion>(); private rawPos = V(); private hasRaw = false;
   private alarmT = 0; private alarmDelay = 0; private alarmStage: 'none' | 'wait' | 'startled' | 'act' = 'none'; private source = V(); private reaction: 'cower' | 'run' | 'aim' | 'escape' = 'cower';
   private injury: Flinch | null = null;
+  private releasedGrip?: { at: number; duration: number; joints: { bone: THREE.Bone; rotation: THREE.Quaternion }[] };
   private duckedAt = -Infinity;
   private readonly motion = new LimbMotion();
   private cloth: Bleeding | null = null;
@@ -174,8 +175,20 @@ export class ActorImpl implements Actor {
     if (hit.zone === 'arm') {
       for (const h of [...this.held]) {
         if (!h.object.visible || (h.hand !== hit.side && h.hand !== 'both')) continue;
+        // Ease out of the solved grip, otherwise a swinging arm can jump straight back to the walking clip.
+        const sides = h.hand === 'both' ? ['L', 'R'] : [h.hand];
+        const joints = sides.flatMap(side => ['UpperArm', 'Forearm', 'Hand'].map(part => {
+          const bone = this.bones[`${side}_${part}`];
+          return { bone, rotation: bone.quaternion.clone() };
+        }));
+        this.releasedGrip = { at: this.time, duration: h.kind === 'phone' ? 0.25 : 0.14, joints };
         this.release(h, this.dropped);
         this.held.splice(this.held.indexOf(h), 1);
+        if (h.kind === 'phone') {
+          // Neither the clip nor its wrist constraint should keep the injured hand at the ear.
+          this.overlayW.call = 0;
+          if (this.current === 'phone' || this.current === 'phone-text') this.play('idle-breathe', 0.22);
+        }
       }
     }
   }
@@ -190,7 +203,7 @@ export class ActorImpl implements Actor {
     if (!this.alive) return; this.walls = walls; this.clothAtImpact = this.time; this.fresh(); this.alive = false; this.overlay = null; const v = this.velocity.clone();
     for (const m of this.meshes) m.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.6, 0), 4.5);
     this.ragdoll = new Ragdoll(this.bones, this.rootBone, this.scale, v, impulse, hit.zone, hit.point, this.host.ground, () => this.host.emit(this, 'fell'), this.spec.model.startsWith('party-woman'), walls, this.motion);
-    for (const h of this.held) if (h.hand !== 'back') this.release(h, this.object);
+    for (const h of this.held) if (h.object.visible) this.release(h, this.object);
     if (blood && hit.zone === 'head') this.burstHead(hit.point, impulse, v);
     this.held = []; this.velocity.set(0, 0, 0); this.host.emit(this, 'killed');
   }
@@ -396,6 +409,16 @@ export class ActorImpl implements Actor {
       for (const [s, sg] of [['L', -1], ['R', 1]] as const) this.orientHand(s, V().copy(UP).multiplyScalar(0.55).addScaledVector(r, -sg * 0.75).addScaledVector(f, -0.35).normalize(), V().copy(f).negate().addScaledVector(UP, 0.2).normalize(), co);
     }
     this.footing(f);
+    if (this.releasedGrip) {
+      const { at, duration, joints } = this.releasedGrip;
+      const weight = smooth(1 - (this.time - at) / duration);
+      if (weight > 0) {
+        for (const { bone, rotation } of joints) {
+          bone.quaternion.slerp(rotation, weight);
+          bone.updateWorldMatrix(false, false);
+        }
+      } else this.releasedGrip = undefined;
+    }
     this.injury?.pose(B, this.time, f, r, S, this.speed, /^sit/.test(this.current));
     const po = W('point'); if (po > 0) { const sh = wpos(B.R_UpperArm, V()); const d = V().copy(f).addScaledVector(r, 0.12).addScaledVector(UP, 0.02); twoBone(B.R_UpperArm, B.R_Forearm, B.R_Hand, sh.addScaledVector(d, 0.53 * S), V().copy(UP).negate().add(r), po); this.orientHand('R', d.clone().normalize(), UP, po); this.curl('R', 1.2, 0.6, po, true); }
     const gd = W('guard'); if (gd > 0) { const p = wpos(B.Pelvis, V()).addScaledVector(f, 0.2).addScaledVector(UP, -0.02); for (const [s, sg] of [['L', -1], ['R', 1]] as const) twoBone(B[`${s}_UpperArm`], B[`${s}_Forearm`], B[`${s}_Hand`], p.clone().addScaledVector(r, sg * 0.06).addScaledVector(f, s === 'R' ? 0.035 : 0), V().copy(r).multiplyScalar(sg).addScaledVector(f, -0.4), gd); }
@@ -466,15 +489,25 @@ export class ActorImpl implements Actor {
 
   /** Rotate around the centre of a dropped object rather than the grip (e.g. the handle of a briefcase). */
   private release({ object, hand }: Held, parent: THREE.Group): void {
+    if (hand === 'back') return;
     const pivot = new THREE.Group(), bounds = new THREE.Box3().setFromObject(object);
-    pivot.position.copy(parent.worldToLocal(bounds.getCenter(V())));
+    const centre = bounds.getCenter(V());
+    const { v, spin } = this.motion.release(this.bones, hand, centre, this.scale);
+    // The opening hand nudges the item away from the body. A handle above the centre makes it tip.
+    const outward = this.yaw + (hand === 'L' ? Math.PI / 2 : hand === 'R' ? -Math.PI / 2 : 0);
+    const nudge = V().set(Math.sin(outward), 0, Math.cos(outward)).multiplyScalar(0.35);
+    if (hand !== 'both') {
+      const lever = wpos(this.grips[hand], V()).sub(centre);
+      spin.addScaledVector(_v.crossVectors(lever, nudge), 1 / (0.015 + lever.lengthSq()));
+    }
+    // add travel once in world space, integrate spin in the pivot's local axes
+    v.add(nudge).clampLength(0, 3 * this.scale).add(this.velocity);
+    spin.clampLength(0, 7).applyQuaternion(wquat(object, Q()).invert());
+    pivot.position.copy(parent.worldToLocal(centre));
     pivot.quaternion.copy(wquat(parent, Q()).invert().multiply(wquat(object, Q())));
     parent.add(pivot);
     pivot.attach(object);
-    // A one-handed item leaves the outside of the thigh. Give it room to tip without rolling under the feet.
-    const outward = this.yaw + (hand === 'L' ? Math.PI / 2 : hand === 'R' ? -Math.PI / 2 : 0);
-    const v = this.velocity.clone().addScaledVector(_v.set(Math.sin(outward), 0, Math.cos(outward)), 0.36 + Math.random() * 0.3);
-    this.falling.push({ object: pivot, bounds, v, spin: V().randomDirection().multiplyScalar(2.6), flat: null, t: 0 });
+    this.falling.push({ object: pivot, bounds, v, spin, flat: null, t: 0 });
   }
 
   private fall(dt: number): void {
@@ -495,7 +528,11 @@ export class ActorImpl implements Actor {
         const world = wquat(o, Q()).slerp(p.flat, 1 - Math.exp(-dt * 12));
         o.quaternion.copy(wquat(parent, Q()).invert().multiply(world));
         if (p.t > (p.scrap ? 1.4 : 2)) { this.falling.splice(i, 1); if (parent === this.object) this.landed.push(o); }
-      } else { o.rotateX(p.spin.x * dt); o.rotateY(p.spin.y * dt); if (p.t > 2.5) { o.visible = false; this.falling.splice(i, 1); } } // over an edge and gone
+      } else {
+        if (p.bounds) o.rotateOnAxis(_w.copy(p.spin).normalize(), p.spin.length() * dt);
+        else { o.rotateX(p.spin.x * dt); o.rotateY(p.spin.y * dt); }
+        if (p.t > 2.5) { o.visible = false; this.falling.splice(i, 1); } // over an edge and gone
+      }
     }
   }
   dispose(): void { this.mixer.stopAllAction(); this.mixer.uncacheRoot(this.mixer.getRoot()); this.object.removeFromParent();

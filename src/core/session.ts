@@ -371,17 +371,17 @@ export class Session implements PlayerWorld {
       this.strike(hit.actor, shot.bullet.velocity);
       const impulse = shot.bullet.velocity.clone().multiplyScalar(LOAD.massGrams / 1000);
       const isTarget = a.id === this.runtime.targetId;
-      if (d.settings.blood && hit.actor.zone !== 'head') this.bleed(a, hit.actor, shot.bullet.velocity.clone().normalize(), lethal(hit.actor.zone) || !isTarget);
-      if (lethal(hit.actor.zone) || !isTarget) {
+      const fatal = lethal(hit.actor.zone);
+      if (d.settings.blood && hit.actor.zone !== 'head') this.bleed(a, hit.actor, shot.bullet.velocity.clone().normalize(), fatal);
+      if (fatal) {
         // A passenger is carried every frame by the deck. Start the fall at rest relative to it.
         if (a.carrier) a.velocity.set(0, 0, 0);
         a.kill(hit.actor, impulse, this.wallsAround(a.position), d.settings.blood);
         if (d.settings.blood && hit.actor.zone === 'head') this.stainWall(a, hit.actor.point, impulse.normalize());
       }
-      d.ui.hitMarker(isTarget && !lethal(hit.actor.zone) ? 'wounded' : a.spec.role);
-      if (isTarget && lethal(hit.actor.zone)) {
-        const others = this.actors.all().filter((o) => o.alive);
-        others.forEach((o) => o.alarm(hit.actor.point));
+      d.ui.hitMarker(isTarget && !fatal ? 'wounded' : a.spec.role);
+      if (isTarget && fatal) {
+        this.alertWitnesses(hit.actor.point);
         this.pendingAlarm = null;
         this.deferred = null;
         this.radio.length = 0;
@@ -395,6 +395,11 @@ export class Session implements PlayerWorld {
         this.raiseAlarm(origin); // empties the radio queue
         this.say('Overwatch', 'Hit, but not down. Send another.', 0.3);
       } else {
+        // A wrong hit fails the contract immediately, even when the person survives.
+        if (!fatal) {
+          a.flinch(hit.actor, impulse);
+          a.alarm(origin);
+        }
         this.end(false, a.spec.role === 'civilian' ? 'You shot a bystander.' : 'Wrong person. That was a guard.', 1.8, true);
       }
     } else {
@@ -412,6 +417,22 @@ export class Session implements PlayerWorld {
     }
     this.shots.push(record);
     if (!this.ending && this.rifle.state.rounds === 0 && this.rifle.state.reserve === 0) this.end(false, 'Out of ammunition.', 2.5);
+  }
+
+  /** A confirmed hit cancels the general alarm, but nearby people still
+   * react to the impact. Farther away they need a view of what happened. */
+  private alertWitnesses(point: THREE.Vector3): void {
+    const eye = new THREE.Vector3();
+    for (const actor of this.actors.all()) {
+      if (!actor.alive || !actor.visible || actor.alarmed) continue;
+      const distance = actor.position.distanceTo(point);
+      if (distance > NEARBY) continue;
+      if (distance >= 9) {
+        const obstruction = this.collision.raycast(actor.zonePosition('head', eye), point);
+        if (obstruction && !obstruction.breakable && obstruction.surface !== 'glass') continue;
+      }
+      actor.alarm(point);
+    }
   }
 
   private bleed(a: Actor, hit: ActorHit, direction: THREE.Vector3, dies: boolean): void {
@@ -573,7 +594,7 @@ export class Session implements PlayerWorld {
   private result(): MissionResult {
     const e = this.ending!;
     return score({
-      missionId: this.mission.id, success: e.success, reason: e.reason, time: e.at, shots: this.shots, detected: this.detected,
+      missionId: this.mission.id, success: e.success, reason: e.reason, time: e.at, shotsFired: this.rifle.state.shotsFired, shots: this.shots, detected: this.detected,
       difficulty: this.difficulty, extra: this.runtime.debrief?.() ?? [],
     });
   }

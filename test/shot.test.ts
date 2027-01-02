@@ -100,9 +100,22 @@ describe('shot', () => {
 });
 
 describe('score', () => {
+  it('counts an unresolved round when the player leaves immediately after a hit', () => {
+    const result = score({
+      missionId: 'm', success: true, reason: '', time: 60, detected: false, difficulty: 'marksman', extra: [], shotsFired: 2,
+      shots: [{ range: 400, zone: 'chest', outcome: 'target', flightTime: 0.6, impactVelocity: 620, drop: 1, windDrift: 0,
+        magnification: 8, stance: 'prone', heldBreath: true, heartRate: 60, high: 0 }],
+    });
+    expect(result.shotsFired).toBe(2);
+    expect(result.shots).toHaveLength(1);
+    expect(result.breakdown.find((b) => b.label === 'Rounds used')).toMatchObject({ value: '2', points: 100 });
+    expect(result.rating).toBe(1);
+  });
+
+
   it('counts the lethal round when an earlier miss lands after it', () => {
     const base = { flightTime: 1, impactVelocity: 500, drop: 1, windDrift: 0, magnification: 8, stance: 'prone', heldBreath: true, heartRate: 60, high: 0 } as const;
-    const r = score({ missionId: 'm', success: true, reason: '', time: 60, detected: false, difficulty: 'marksman', extra: [], shots: [{ ...base, range: 400, zone: 'chest', outcome: 'target' }, { ...base, range: 1800, outcome: 'miss' }] });
+    const r = score({ missionId: 'm', success: true, reason: '', time: 60, detected: false, difficulty: 'marksman', extra: [], shotsFired: 2, shots: [{ ...base, range: 400, zone: 'chest', outcome: 'target' }, { ...base, range: 1800, outcome: 'miss' }] });
     expect(r.breakdown.find((b) => b.label === 'Range')?.value).toBe('400 m');
     expect(r.breakdown.some((b) => b.label === 'Placement')).toBe(true);
   });

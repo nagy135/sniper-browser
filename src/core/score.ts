@@ -5,6 +5,8 @@ export interface ScoreInput {
   success: boolean;
   reason: string;
   time: number;
+  /** Includes rounds still airborne when the result was confirmed. */
+  shotsFired: number;
   shots: ShotRecord[];
   detected: boolean;
   difficulty: Difficulty;
@@ -23,21 +25,27 @@ export function outcomeOf(role: ActorRole): ShotRecord['outcome'] {
   return role;
 }
 
+/** Shots are recorded in arrival order. A previous miss can land after the winning hit. */
+export function reportShot({ success, shots }: Pick<MissionResult, 'success' | 'shots'>): ShotRecord | undefined {
+  if (!success) return shots.at(-1);
+  return shots.find((s) => s.outcome === 'target' && s.zone && lethal(s.zone)) ?? shots.at(-1);
+}
+
 export function score(i: ScoreInput): MissionResult {
   const breakdown: MissionResult['breakdown'] = [];
   let total = 0;
   let stars: MissionResult['rating'] = 0;
   if (i.success) {
-    // An earlier miss may still be in the air when the target falls
-    const last = i.shots.find((s) => s.outcome === 'target' && s.zone && lethal(s.zone)) ?? i.shots[i.shots.length - 1];
+    const last = reportShot(i);
+    if (!last) throw new Error('A successful mission requires a confirmed shot');
     const add = (label: string, value: string, points: number) => {
       breakdown.push({ label, value, points });
       total += points;
     };
     add('Contract', 'Complete', 1000);
     add('Range', `${Math.round(last.range)} m`, Math.round(last.range * 1.2));
-    const first = i.shots.length === 1;
-    add('Rounds used', first ? 'One' : String(i.shots.length), first ? 800 : Math.max(0, 300 - i.shots.length * 100));
+    const first = i.shotsFired === 1;
+    add('Rounds used', first ? 'One' : String(i.shotsFired), first ? 800 : Math.max(0, 300 - i.shotsFired * 100));
     if (last.zone) add('Placement', ZONE_NAME[last.zone], ZONE_POINTS[last.zone]);
     add('Shot heard', i.detected ? 'Yes' : 'No', i.detected ? 0 : 400);
     const pace = Math.max(0, Math.round(300 - i.time / 2));
@@ -49,5 +57,5 @@ export function score(i: ScoreInput): MissionResult {
     const clean = last.zone === 'head' || last.zone === 'neck' || last.zone === 'chest';
     stars = (1 + (first ? 1 : 0) + (first && clean && !i.detected ? 1 : 0)) as MissionResult['rating'];
   }
-  return { missionId: i.missionId, success: i.success, reason: i.reason, time: i.time, shots: i.shots, detected: i.detected, rating: stars, score: total, breakdown, extra: i.extra };
+  return { missionId: i.missionId, success: i.success, reason: i.reason, time: i.time, shotsFired: i.shotsFired, shots: i.shots, detected: i.detected, rating: stars, score: total, breakdown, extra: i.extra };
 }

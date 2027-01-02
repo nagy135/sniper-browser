@@ -32,6 +32,11 @@ try {
         g.step(1 / 60, false);
         replay ||= !!s.killCam;
       }
+      if (id === 'm02' && !s.actors.get('double-1').alarmed) throw new Error('nearby guest ignored the hit');
+      if (id === 'm07') {
+        if (!s.actors.get('driver').alarmed) throw new Error('boat driver missed the impact');
+        if (s.actors.get('angler').alarmed) throw new Error('distant angler reacted across the lake');
+      }
       const saved = JSON.parse(localStorage.getItem('cold-bore.progress') || '{}').completed ?? {};
       return { saved: Object.keys(saved).length, best: saved[id]?.bestScore, shot: s.shots[0]?.outcome, mode: g.mode, replay };
     }, [id, at]);

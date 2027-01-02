@@ -411,6 +411,8 @@ export interface MissionResult {
   success: boolean;
   reason: string;
   time: number;
+  /** Includes rounds still airborne when the result was confirmed. */
+  shotsFired: number;
   shots: ShotRecord[];
   detected: boolean;
   rating: 0 | 1 | 2 | 3; // stars

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { ActorImpl } from '../src/actors/actor';
 import { Flinch } from '../src/actors/flinch';
+import { LimbMotion } from '../src/actors/ragdoll';
 import { makeCapsules, updateCapsules, wpos } from '../src/actors/rig';
 import { rng } from '../src/core/math';
 import { Tape } from '../src/core/tape';
@@ -74,12 +75,12 @@ describe('nonfatal hits', () => {
     }
   });
 
-  it('drops the briefcase from the struck hand, then keeps it on the ground through escape and replay', () => {
+  function carrying(clip = 'idle-breathe') {
     const model = 'suit-navy', material = new THREE.MeshBasicMaterial();
-    const clips = new Map(['idle-breathe', 'run-panic'].map((name) => [name, new THREE.AnimationClip(name, 1, [])]));
+    const clips = new Map(['idle-breathe', 'walk', 'run-panic', 'phone'].map((name) => [name, new THREE.AnimationClip(name, 1, [])]));
     const actor = new ActorImpl({
       id: 'target', role: 'target', model, position: [1, 0, 2], face: 180, prop: 'briefcase',
-      script: [{ do: 'play', clip: 'idle-breathe', seconds: 10 }], escape: [{ do: 'run', to: [1, 20] }],
+      script: [{ do: 'play', clip, seconds: 10 }], escape: [{ do: 'run', to: [1, 20] }],
     }, {
       key: model, scene: standing(model).root, mesh: [], hip: 0.9, clips,
       headFit: { halfWidth: 0.1, front: 0.1, back: -0.1, top: 0.2, chest: [] },
@@ -89,9 +90,74 @@ describe('nonfatal hits', () => {
     });
     const scene = new THREE.Scene();
     scene.add(actor.object, actor.dropped);
+    const hit: ActorHit = { role: 'target', actorId: actor.id, zone: 'arm', side: 'R', point: at(actor.bones.R_Hand), normal: V(0, 0, 1), distance: 100 };
+    return { actor, scene, hit };
+  }
+
+  it('releases the phone and lets the injured hand leave the ear without snapping', () => {
+    const { actor, hit } = carrying('phone');
+    const advance = () => { actor.think(1 / 60); actor.pose(1 / 60); };
+    advance();
+    const { R_Hand: hand, Head: head } = actor.bones;
+    const before = at(hand);
+    expect(before.distanceTo(at(head))).toBeLessThan(0.25);
+    actor.flinch(hit, impulse);
+    expect(actor.dropped.children).toHaveLength(1);
+    advance();
+    expect(at(hand).distanceTo(before)).toBeLessThan(0.08);
+    for (let i = 0; i < 30; i++) advance();
+    expect(at(hand).distanceTo(at(head))).toBeGreaterThan(0.35);
+    for (let i = 0; i < 240; i++) advance();
+    expect(at(hand).distanceTo(at(head))).toBeGreaterThan(0.5);
+    actor.dispose();
+  });
+
+  it('transfers wrist rotation and swing to the item once, independently of deck travel', () => {
+    const sample = (angle: number, travel: number) => {
+      const { root, bones, pose } = standing(), motion = new LimbMotion();
+      motion.sample(root, bones, 1 / 60);
+      pose('R_Hand', V(1), angle);
+      root.position.x += travel;
+      root.updateMatrixWorld(true);
+      motion.sample(root, bones, 1 / 60);
+      return motion.release(bones, 'R', at(bones.R_Hand).add(V(0, -0.22, 0)), 1);
+    };
+    const still = sample(0, 0.1);
+    expect(still.v.length()).toBeLessThan(1e-6);
+    expect(still.spin.length()).toBeLessThan(1e-6);
+    for (const sign of [-1, 1]) {
+      const { v, spin } = sample(sign * 3, 0.1);
+      expect(spin.x).toBeCloseTo(sign * Math.PI, 2);
+      expect(v.z).toBeCloseTo(-sign * 0.22 * Math.PI, 2);
+      expect(v.x).toBeCloseTo(0);
+    }
+    const fast = sample(20, 0);
+    expect(fast.v.length()).toBeCloseTo(3);
+    expect(fast.spin.length()).toBeCloseTo(7);
+    expect(sample(90, 0).v.length()).toBe(0);
+  });
+
+  it('lets a briefcase tip around its centre while retaining the carrier’s speed exactly once', () => {
+    for (const walking of [false, true]) {
+      const { actor, hit } = carrying();
+      if (walking) actor.setScript([{ do: 'walk', to: [1, 20] }]);
+      for (let i = 0; i < 50; i++) { actor.think(1 / 60); actor.pose(1 / 60); }
+      const speed = actor.velocity.z;
+      expect(speed).toBeCloseTo(walking ? 1.35 : 0);
+      actor.flinch(hit, impulse);
+      const item = actor.dropped.children[0], z = item.position.z, rotation = item.quaternion.clone();
+      actor.think(1 / 60);
+      // The procedural grip contributes a small residual even on a stationary clip.
+      expect(Math.abs((item.position.z - z) * 60 - speed)).toBeLessThan(0.01);
+      expect(item.quaternion.angleTo(rotation)).toBeGreaterThan(0.01);
+      actor.dispose();
+    }
+  });
+
+  it('drops the briefcase from the struck hand, then keeps it on the ground through escape and replay', () => {
+    const { actor, scene, hit } = carrying();
     const tape = new Tape([actor.object, actor.dropped]);
     tape.record(0);
-    const hit: ActorHit = { role: 'target', actorId: actor.id, zone: 'arm', side: 'R', point: at(actor.bones.R_Hand), normal: V(0, 0, 1), distance: 100 };
     actor.flinch(hit, impulse);
     actor.alarm(V(1, 0, 10));
     const bag = actor.dropped.children[0].children[0];
