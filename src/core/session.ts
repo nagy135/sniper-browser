@@ -118,6 +118,7 @@ export class Session implements PlayerWorld {
   private readonly rangedAlong = new THREE.Vector3();
   private stale = false;
   private covered = false;
+  private clear = 0;
   private staleCheck = 0;
   private rangeCooldown = 0;
   private alarm: HudState['alarm'] = 'none';
@@ -935,7 +936,10 @@ export class Session implements PlayerWorld {
     if (p.usingSpotter) {
       camera.fov = p.aimBlend > 0.85 ? this.player.spotterFov / DEG : base * (1 - p.aimBlend * 0.2);
     } else camera.fov = this.scoped ? p.scopedFov / DEG : base * (1 - p.aimBlend * 0.24);
-    camera.near = this.optical && !this.covered ? 0.6 : 0.07;
+    // Far away, depth is as coarse as the near plane is close, and thin layers start to flicker. What the plane cuts off lies within
+    // 3 cm of the line of sight, which is clear. The smoke of a shot stays visible.
+    const narrow = this.scoped && this.rifle.state.sinceShot > 2 ? Math.min(0.03 / Math.tan((camera.fov * DEG) / 2), 3, this.clear * 0.4) : 0;
+    camera.near = this.optical && !this.covered ? Math.max(0.6, narrow) : 0.07;
     camera.far = 9000;
     camera.updateProjectionMatrix();
 
@@ -946,7 +950,8 @@ export class Session implements PlayerWorld {
         this.lookTimer = 0.1;
         const dir = this.aimDirection(this.tmp);
         const hit = this.cast(p.eye, dir, 3000);
-        this.covered = hit !== null && hit.distance < 1.2; // the glass must show the wall that would stop the round
+        this.clear = hit?.distance ?? 3000;
+        this.covered = this.clear < 1.2; // the glass must show the wall that would stop the round
         this.lookRange += ((hit?.distance ?? this.lookRange) - this.lookRange) * 0.6;
       }
       const half = this.lookRange * Math.tan((camera.fov * DEG) / 2) * camera.aspect;

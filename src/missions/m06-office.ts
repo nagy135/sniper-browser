@@ -29,14 +29,20 @@ function indoor(color: string, o: { roughness?: number; metalness?: number; macr
 }
 /** Thin layers on a wall (panel, frame, canvas) lie closer together than the depth buffer can tell apart at 540 m, so each level is drawn a little nearer. */
 function raised<T extends THREE.Material>(m: T, level: number): T { m.polygonOffset = true; m.polygonOffsetFactor = 0; m.polygonOffsetUnits = -2.3 * level; return m; }
+/** Each screen shows one picture. Its number comes along in u, two per screen: worked out per pixel from the position it would change within a screen and from frame to frame. */
 function screenMaterial(): THREE.MeshStandardMaterial {
   return Object.assign(paint('#050607', { roughness: 0.2, macro: 0, wet: false, snow: false, key: 'scr', vertexPars: 'varying vec2 vS;', vertexEnd: 'vS=uv;', fragmentPars: 'varying vec2 vS;',
-    emissiveCode: /* glsl */ `{ float id=floor(dot(floor(kPos*0.8),vec3(3.0,17.0,29.0))); float k=kHash(vec2(id,2.0)); vec3 bg=mix(vec3(0.75,0.80,0.84),vec3(0.05,0.08,0.13),step(0.4,k)); vec2 q=vec2(vS.x*2.0,vS.y*16.0); float row=floor(q.y); float ink=step(0.25,fract(q.y))*step(fract(q.y),0.72)*step(vS.x,0.25+0.65*kHash(vec2(row,id)))*step(0.06,vS.x);
-      vec3 c=mix(bg,mix(vec3(0.18,0.22,0.28),vec3(0.35,0.72,0.62),step(0.4,k)),ink*0.8); float g=0.25+0.4*kFbm(vec2(vS.x*5.0+id,1.0))+0.2*vS.x; if(k>0.65&&vS.y<0.62) c=mix(vec3(0.04,0.06,0.10),vec3(0.20,0.62,0.85),smoothstep(0.0,0.02,g-vS.y)*0.35+smoothstep(0.012,0.0,abs(vS.y-g))); totalEmissiveRadiance+=c*step(0.02,vS.x)*step(vS.x,0.98)*step(0.03,vS.y)*step(vS.y,0.97)*1.15; }` }), { name: 'screen' });
+    emissiveCode: /* glsl */ `{ float id=floor(vS.x*0.5); vec2 s=vec2(vS.x-2.0*id,vS.y); float k=kHash(vec2(id,2.0)); vec3 bg=mix(vec3(0.75,0.80,0.84),vec3(0.05,0.08,0.13),step(0.4,k)); vec2 q=vec2(s.x*2.0,s.y*16.0); float row=floor(q.y); float ink=step(0.25,fract(q.y))*step(fract(q.y),0.72)*step(s.x,0.25+0.65*kHash(vec2(row,id)))*step(0.06,s.x);
+      ink=mix(ink,0.47*step(0.06,s.x)*step(s.x,0.58),smoothstep(0.4,1.0,fwidth(q.y))); // too small to read: an even grey instead of shimmering lines
+      vec3 c=mix(bg,mix(vec3(0.18,0.22,0.28),vec3(0.35,0.72,0.62),step(0.4,k)),ink*0.8); float g=0.25+0.4*kFbm(vec2(s.x*5.0+id,1.0))+0.2*s.x; if(k>0.65&&s.y<0.62) c=mix(vec3(0.04,0.06,0.10),vec3(0.20,0.62,0.85),smoothstep(0.0,0.02,g-s.y)*0.35+smoothstep(0.012,0.0,abs(s.y-g))); totalEmissiveRadiance+=c*step(0.02,s.x)*step(s.x,0.98)*step(0.03,s.y)*step(s.y,0.97)*1.15; }` }), { name: 'screen' });
 }
 
 const plane = new THREE.PlaneGeometry(1, 1);
-const screen = (b: Batch, x: number, y: number, z: number, w: number, h: number, yaw = 0, key = 'screen'): void => b.add(key, plane, new THREE.Matrix4().makeRotationY((yaw * Math.PI) / 180).scale(new THREE.Vector3(w, h, 1)).setPosition(x, y, z));
+const screen = (b: Batch, x: number, y: number, z: number, w: number, h: number, yaw = 0, key = 'screen'): void => {
+  const at = new THREE.Vector3(x, y, z).applyMatrix4(b.m).multiplyScalar(0.8).floor(), id = (((at.x * 3 + at.y * 17 + at.z * 29) % 64) + 64) % 64;
+  const g = plane.clone(), uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) + 2 * id);
+  b.add(key, g, new THREE.Matrix4().makeRotationY((yaw * Math.PI) / 180).scale(new THREE.Vector3(w, h, 1)).setPosition(x, y, z));
+};
 const dark: RGB = [0.035, 0.037, 0.04], steel: RGB = [0.42, 0.43, 0.44], walnut: RGB = [0.2, 0.115, 0.06], /** Cool panels behind the places where Rehn stops, so that her burgundy jacket stands out */ slate: RGB = [0.27, 0.34, 0.35], white: RGB = [0.46, 0.45, 0.42];
 
 /** Local +Z points towards the backrest. The seated clips put the pelvis at the actor origin. */
@@ -175,9 +181,9 @@ export async function buildOffice(ctx: MissionContext, kit: Kit06): Promise<Offi
   level.upper.value = level.lower.value = 1;
   const panelU = glowMaterial(2.6), panelL = glowMaterial(2.3), frost = new THREE.MeshStandardMaterial({ color: '#cfd6d6', transparent: true, opacity: 0.35, roughness: 0.6, depthWrite: false, vertexColors: true }); frost.userData.bulletproof = false; frost.userData.noShadow = true;
   const cloth = indoor('#ffffff', { roughness: 0.95 }, 'fabric'); cloth.userData.bulletproof = false; cloth.side = THREE.DoubleSide; const leaf = indoor('#ffffff', { roughness: 0.6 }, 'foliage'); leaf.userData.bulletproof = false; leaf.side = THREE.DoubleSide;
-  const materials: Record<string, THREE.Material> = { ...kit.materials, iWall: indoor('#ffffff', { roughness: 0.85 }, 'plaster'), iFloor: indoor('#ffffff', { roughness: 0.5, macro: 0.25 }, 'fabric'), iWood: indoor('#ffffff', { roughness: 0.45, macro: 0.3 }, 'wood'), iMetal: indoor('#ffffff', { roughness: 0.35, metalness: 0.35 }, 'metal'), iFabric: indoor('#ffffff', { roughness: 0.9 }, 'fabric'), iGlass: indoor('#ffffff', { roughness: 0.05 }, 'glass'), iLeaf: leaf, iBlind: cloth, iFrost: frost, screen: screenMaterial(), warm: glowMaterial(3.2), crown: raised(glowMaterial(1.5), 2), green: glowMaterial(2), panelU, panelL,
+  const materials: Record<string, THREE.Material> = { ...kit.materials, iWall: indoor('#ffffff', { roughness: 0.85 }, 'plaster'), iFloor: indoor('#ffffff', { roughness: 0.5, macro: 0.25 }, 'fabric'), iWood: indoor('#ffffff', { roughness: 0.45, macro: 0.3 }, 'wood'), iMetal: indoor('#ffffff', { roughness: 0.35, metalness: 0.35 }, 'metal'), iFabric: indoor('#ffffff', { roughness: 0.9 }, 'fabric'), iGlass: indoor('#ffffff', { roughness: 0.05 }, 'glass'), iLeaf: leaf, iBlind: cloth, iFrost: frost, warm: glowMaterial(3.2), crown: raised(glowMaterial(1.5), 2), green: glowMaterial(2), panelU, panelL,
     iWall1: raised(indoor('#ffffff', { roughness: 0.85 }, 'plaster'), 1), iWood1: raised(indoor('#ffffff', { roughness: 0.45, macro: 0.3 }, 'wood'), 1), iMetal1: raised(indoor('#ffffff', { roughness: 0.35, metalness: 0.35 }, 'metal'), 1), iMetal2: raised(indoor('#ffffff', { roughness: 0.35, metalness: 0.35 }, 'metal'), 2),
-    iFabric3: raised(indoor('#ffffff', { roughness: 0.9 }, 'fabric'), 3), iFabric4: raised(indoor('#ffffff', { roughness: 0.9 }, 'fabric'), 4), screen3: raised(screenMaterial(), 1.7) };
+    iFabric3: raised(indoor('#ffffff', { roughness: 0.9 }, 'fabric'), 3), iFabric4: raised(indoor('#ffffff', { roughness: 0.9 }, 'fabric'), 4), screen: raised(screenMaterial(), 1), screen3: raised(screenMaterial(), 1.7) };
   /* exterior */
   const o = new Batch(), T = TOWER, top = T.upper + T.storey * 13, frame: RGB = [0.24, 0.25, 0.27];
   o.with(T.x, 0, T.z, 0, () => {
