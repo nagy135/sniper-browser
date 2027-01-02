@@ -45,7 +45,6 @@ export class Hud {
   private lastLabel: string | undefined = '';
   private promptKeys: string[] = [];
   private promptTexts: string[] = [];
-  private markerTimer = 0;
   showFps = false;
   targetShown = false;
 
@@ -56,7 +55,7 @@ export class Hud {
       <div class="objective"><p></p><span><kbd>H</kbd>Target <kbd>Tab</kbd>Briefing</span></div>
       <div class="target-card"></div>
       <div class="status">
-        <div class="time"></div>
+        <div class="status-line"><p class="marker"></p><div class="time"></div></div>
         <div class="alarm"><span class="alarm-text suspicious-text">Someone is about to notice you</span><span class="notice-bar"><i></i></span><span class="alarm-text alarmed-text">Target alarmed</span><span class="escape"></span></div>
         <div class="masked">Noise covers your shot</div>
       </div>
@@ -82,7 +81,6 @@ export class Hud {
         <p class="spot-empty">Press F to range</p>
       </div>
       <div class="prompts"></div>
-      <div class="marker"><svg viewBox="0 0 64 64"><path d="M14 14l9 9M50 14l-9 9M14 50l9-9M50 50l-9-9"/></svg><p></p></div>
       <div class="fps"></div>
     </div>`);
     const q = (s: string): HTMLElement => pick(this.root, s);
@@ -90,6 +88,7 @@ export class Hud {
     this.breathBar = q('.bar i'); this.noticeBar = q('.notice-bar i'); this.breathArc = pick<SVGElement>(this.root, '.breath-arc .fill');
     this.prompts = q('.prompts'); this.objective = q('.objective'); this.objectiveText = q('.objective p');
     this.marker = q('.marker'); this.rangeLabel = q('.range-label');
+    this.marker.addEventListener('animationend', () => { this.marker.className = 'marker'; });
     const incline = (k: number): string => (k === 0 ? 'Level' : `${Math.abs(k)}° ${k > 0 ? 'up' : 'down'}`);
     const dist = (k: number): string => `${k.toLocaleString('en-US')} m`;
     this.c = {
@@ -248,19 +247,28 @@ export class Hud {
   }
 
   hit(kind: 'target' | 'wounded' | 'civilian' | 'guard' | 'miss'): void {
-    const text = { target: '', wounded: 'Hit, still moving', civilian: 'You hit a civilian', guard: 'You hit a guard', miss: 'Miss' }[kind];
-    pick(this.marker, 'p').textContent = text;
+    this.marker.textContent = { target: 'Target down', wounded: 'Hit, still moving', civilian: 'Civilian hit', guard: 'Guard hit', miss: 'Miss' }[kind];
     this.marker.className = 'marker';
     void this.marker.offsetWidth; // restart the animation; happens once per shot
     this.marker.className = `marker on ${kind}`;
-    clearTimeout(this.markerTimer);
-    this.markerTimer = window.setTimeout(() => { this.marker.className = 'marker'; }, kind === 'target' ? 700 : 1700);
   }
 }
 
 export class KillCam {
-  readonly root = el(`<div class="killcam" aria-hidden="true"><div class="bar top"></div><div class="bar bottom"><dl>
-    <div><dt>Range</dt><dd class="kc-range"></dd></div><div><dt>Speed</dt><dd class="kc-speed"></dd></div><div><dt>Time of flight</dt><dd class="kc-time"></dd></div></dl><p class="kc-zone"></p><p class="kc-skip">Click to skip</p></div></div>`);
+  readonly root = el(`<div class="killcam" aria-hidden="true">
+    <div class="bar top">
+      <p class="kc-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 4v6h6M3.3 10a9 9 0 1 1 .8 6.5"/><path d="M10 8v8l6-4Z" fill="currentColor" stroke="none"/></svg>Shot replay</p>
+      <p class="kc-skip"><kbd>Space</kbd> or click to skip</p>
+    </div>
+    <div class="bar bottom">
+      <dl>
+        <div><dt>Range</dt><dd class="kc-range"></dd></div>
+        <div><dt>Speed</dt><dd class="kc-speed"></dd></div>
+        <div><dt>Flight time</dt><dd class="kc-time"></dd></div>
+      </dl>
+      <p class="kc-zone">In flight</p>
+    </div>
+  </div>`);
   private readonly range = new Cell(pick(this.root, '.kc-range'), (k) => `${k.toLocaleString('en-US')} m`);
   private readonly speed = new Cell(pick(this.root, '.kc-speed'), (k) => `${k} m/s`);
   private readonly time = new Cell(pick(this.root, '.kc-time'), (k) => `${(k / 100).toFixed(2)} s`);
@@ -275,7 +283,7 @@ export class KillCam {
     this.speed.set(Math.round(d.speed));
     this.time.set(Math.round(d.elapsed * 100));
     this.zoneOn.set(d.zone !== undefined);
-    if (d.zone && d.zone !== this.zone) pick(this.root, '.kc-zone').textContent = `${ZONES[d.zone]} shot`;
+    if (d.zone !== this.zone) pick(this.root, '.kc-zone').textContent = d.zone ? `${ZONES[d.zone]} shot` : 'In flight';
     this.zone = d.zone;
   }
 }

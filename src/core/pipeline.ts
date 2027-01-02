@@ -174,6 +174,13 @@ class OpticsPass extends Pass {
 }
 
 const PIXEL_RATIO: Record<Quality, number> = { low: 0.75, medium: 1, high: 1.35, ultra: 2 };
+const GL_OPTIONS = { antialias: false, powerPreference: 'high-performance', stencil: false, depth: false } as const;
+
+/** Request the actual game context once. Three reuses it when it constructs the renderer. */
+export function canRender(canvas: HTMLCanvasElement): boolean {
+  try { return canvas.getContext('webgl2', GL_OPTIONS) !== null; }
+  catch { return false; }
+}
 
 export class Pipeline {
   readonly renderer: THREE.WebGLRenderer;
@@ -196,7 +203,7 @@ export class Pipeline {
   private grainBase = 0.3;
 
   constructor(canvas: HTMLCanvasElement, private readonly scene: THREE.Scene, readonly camera: THREE.PerspectiveCamera) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false, depth: false });
+    this.renderer = new THREE.WebGLRenderer({ canvas, ...GL_OPTIONS });
     this.renderer.toneMapping = THREE.NoToneMapping;
     this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace; // the grade pass encodes
     this.renderer.shadowMap.enabled = true;

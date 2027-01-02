@@ -1,7 +1,7 @@
 /** Markup for the menu screens. Pure functions of the data; behaviour lives in index.ts. */
 import type { MissionDef, MissionResult, Progress, Settings, ShotRecord } from '../core/types';
 import { LOCK, WORDMARK, stars } from './art';
-import { clock, esc, metres } from './util';
+import { assetUrl, clock, esc, metres } from './util';
 
 export const TIPS = [
   'Breathe out, hold, then fire in the pause. The hold is steadiest in its first few seconds.',
@@ -54,7 +54,13 @@ export function missions(list: MissionDef[], progress: Progress): string {
 export function dossier(m: MissionDef): string {
   const b = m.brief;
   return `<article class="sheet dossier" aria-label="Briefing for ${esc(m.codename)}" tabindex="-1">
-    <div><section class="who"><h2>${esc(b.target.name)}</h2>${b.target.alias ? `<p class="alias">Known as ${esc(b.target.alias)}</p>` : ''}
+    <div><section class="who">
+      <header class="identity">
+        ${m.index > 0 ? `<img src="${assetUrl('assets/ui/portrait-' + m.id + '.webp')}" width="360" height="450" alt="Identification photo of ${esc(b.target.name)}" draggable="false">` : ''}
+        <div><p class="file-number">Target ${String(m.index).padStart(2, '0')} / ${esc(m.codename)}</p>
+          <h2>${esc(b.target.name)}</h2>${b.target.alias ? `<p class="alias">Known as ${esc(b.target.alias)}</p>` : ''}
+        </div>
+      </header>
       <p class="desc">${esc(b.target.description)}</p>
       ${b.target.tells.length ? `<h3 class="pencil">How to know the target</h3><ul class="tells">${b.target.tells.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}</section>
     ${b.hints.length || m.aim.length ? `<section class="hints"><h3>Advice</h3>${m.aim.length ? '<button class="aim-hint" data-act="aim-hint">Show me where to aim</button>' : ''}${b.hints.map((x) => `<p>${esc(x)}</p>`).join('')}</section>` : ''}</div>
@@ -79,7 +85,7 @@ export const ready = (m: MissionDef): string => `<div class="ready-view">
       <p class="ready-tell">${esc(m.brief.target.tells[0] ?? m.brief.target.description)}</p>
       <div class="actions">
         <button class="primary take-rifle" data-act="resume">Click to aim</button>
-        <button class="ready-intel" data-act="intel"><kbd>Tab</kbd> Briefing</button>
+        <button class="ready-intel" data-act="intel"><kbd>B</kbd> Briefing</button>
       </div>
     </div>
     <div class="ready-pointer">${aimWith(false)}

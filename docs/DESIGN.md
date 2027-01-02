@@ -14,7 +14,7 @@ a small hide and never clears rooms. Shooting anyone except the target fails the
 
 ## Taking the rifle
 The first unfinished contract opens in the hide. One gesture captures the pointer and starts the mission. Every contract is
-available from Missions. Tab opens the full briefing and pauses play. H keeps the live view and shows identification details.
+available from Missions. B opens the briefing before taking the rifle. During play, Tab pauses for the briefing. H keeps the live view and shows identification details.
 First Light opens with Harrow beside the car, with a second stationary opportunity during his phone call.
 
 ## After the hit

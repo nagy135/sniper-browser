@@ -23,7 +23,7 @@ const key = async (k, ms = 700) => { await page.keyboard.press(k); await wait(ms
 try {
   await page.goto(base, { timeout: 60000 });
   await until('ready', 90000); await wait(400); await snap('ready-mouse');
-  await page.keyboard.press('Tab'); await page.locator('.intel-layer .dossier').waitFor({ state: 'visible' });
+  await page.keyboard.press('KeyB'); await page.locator('.intel-layer .dossier').waitFor({ state: 'visible' });
   await wait(400); await snap('briefing');
   await page.getByRole('button', { name: 'Close briefing' }).click();
   await page.locator('label:has(input[name=pointer][value=touchpad])').click(); await wait(200); await snap('ready');

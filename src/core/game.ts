@@ -175,7 +175,6 @@ export class Game implements UiActions {
     this.mode = 'loading';
     this.current = mission;
     ui.show('loading', { mission });
-    if (ui.screen() !== 'loading') return; // the device cannot play
     ui.loading(0.02, 'Preparing');
     const session = new Session(mission, {
       scene: this.scene, camera: this.camera, renderer: this.pipeline.renderer, environment: this.environment, effects: this.effects, audio, ui, weapon,

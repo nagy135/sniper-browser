@@ -32,8 +32,10 @@ try {
   await page.keyboard.press('Tab'); await until('hud');
   await page.waitForFunction(() => document.pointerLockElement === document.querySelector('#view')); step('back at the rifle');
   await page.waitForTimeout(800); await snap('hip');
+  // A deliberate miss. Move up enough to clear the yard at every frame rate.
   await page.keyboard.press('KeyC');
   await page.mouse.move(800, 450);
+  await page.mouse.move(800, 280);
   await page.mouse.down({ button: 'right' });
   await page.waitForTimeout(900);
   await page.mouse.wheel(0, -400);
@@ -44,8 +46,36 @@ try {
   await page.keyboard.up('Shift'); await page.mouse.up({ button: 'right' });
   step('fired');
   await until('debrief', 45000); await page.waitForTimeout(1500); await snap('debrief'); step('debrief');
+  await page.getByRole('heading', { name: 'Mission failed' }).waitFor();
+  await page.mouse.move(800, 450);
   await page.keyboard.press('Enter');
   await until('hud', 90000); step('next attempt runs');
+  // At 9× on a fresh attempt, Harrow stands nine mouse counts left of centre.
+  await page.mouse.down({ button: 'right' });
+  await page.waitForTimeout(1000);
+  await page.mouse.wheel(0, -400);
+  await page.keyboard.down('Shift');
+  await page.waitForTimeout(1050);
+  await page.mouse.move(791, 450);
+  await page.waitForTimeout(150);
+  await page.keyboard.press('KeyF'); await page.waitForTimeout(200);
+  await page.keyboard.press('KeyG'); await page.waitForTimeout(200);
+  await snap('aimed');
+  await page.mouse.down(); await page.waitForTimeout(80); await page.mouse.up();
+  await page.waitForTimeout(370); await snap('hit');
+  await page.keyboard.up('Shift');
+  await page.waitForTimeout(1200); await snap('fall');
+  await page.mouse.up({ button: 'right' });
+  await page.locator('.killcam.on').waitFor({ timeout: 10000 });
+  await page.waitForTimeout(900); await snap('replay'); step('hit and replay');
+  await page.keyboard.press('Space'); await until('debrief', 3000);
+  await page.getByRole('heading', { name: 'Target down' }).waitFor();
+  await page.waitForTimeout(800); await snap('won');
+  await page.getByRole('button', { name: 'Next mission' }).click();
+  await until('hud', 90000);
+  await page.keyboard.press('Tab'); await until('pause');
+  await page.getByRole('article', { name: 'Briefing for Last Toast' }).waitFor();
+  step('second mission and its briefing');
 } catch (e) {
   step(`stopped on screen "${await screen()}": ${e.message.split('\n')[0]}`); await snap('stopped'); process.exitCode = 1;
 }

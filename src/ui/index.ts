@@ -10,14 +10,11 @@ import { assetUrl, el, pick, reducedMotion } from './util';
 const MENUS: ReadonlySet<Screen> = new Set(['title', 'missions', 'briefing', 'ready', 'pause', 'debrief', 'settings', 'controls']);
 type ShowData = { mission?: MissionDef; result?: MissionResult; hasNext?: boolean };
 
-function webgl2(): boolean {
-  try {
-    const gl = document.createElement('canvas').getContext('webgl2');
-    gl?.getExtension('WEBGL_lose_context')?.loseContext();
-    return gl !== null;
-  } catch { return false; }
+export function showUnsupported(root: HTMLElement, kind: 'webgl' | 'touch'): void {
+  root.classList.add('cb');
+  root.dataset.screen = 'unsupported';
+  root.innerHTML = `<main class="screen on screen-unsupported">${S.unsupported(kind)}</main>`;
 }
-const touchOnly = (): boolean => navigator.maxTouchPoints > 0 && !matchMedia('(any-pointer: fine)').matches;
 
 class GameUi implements Ui {
   private root!: HTMLElement;
@@ -42,9 +39,10 @@ class GameUi implements Ui {
   private selected = '';
   private shownAt = 0;
   private lastTip = -1;
-  private blocked = false;
   private intelOpen = false;
   private resumeAfterIntel = false;
+  private navigatingIntel = false;
+  private intelFrom: HTMLElement | null = null;
   private aimView = -1; // which picture of the aiming hint is open
   private aimFrom: HTMLElement | null = null;
   private subTimer = 0;
@@ -82,20 +80,11 @@ class GameUi implements Ui {
     window.addEventListener('keydown', (e) => this.onKey(e), { capture: true });
     // Pointer lock can drop a moment before the window reports the blur.
     window.addEventListener('blur', () => { if (this.current === 'pause' && performance.now() - this.shownAt < 600) this.loseFocus(); });
-    if (!webgl2()) this.block('webgl');
-    else if (touchOnly()) this.block('touch');
-  }
-
-  private block(kind: 'webgl' | 'touch'): void {
-    this.blocked = true;
-    this.menu.className = 'screen on screen-unsupported';
-    this.menu.innerHTML = S.unsupported(kind);
   }
 
   screen(): Screen { return this.current; }
 
   show(screen: Screen, data: ShowData = {}): void {
-    if (this.blocked) return;
     const from = this.current;
     if (data.mission) this.mission = data.mission;
     if (data.result) this.mission = this.list.find((m) => m.id === data.result?.missionId) ?? this.mission;
@@ -141,7 +130,9 @@ class GameUi implements Ui {
     if (screen === 'loading') this.setupLoading();
     if (screen === 'pause' && from === 'hud' && !document.hasFocus()) { this.loseFocus(); return; }
     if (screen === 'debrief') this.countScore();
-    const focus = this.menu.querySelector<HTMLElement>('[data-autofocus]');
+    const returning = from === 'settings' || from === 'controls' || from === 'missions';
+    const previous = returning ? this.menu.querySelector<HTMLElement>(`[data-act="${from}"]`) : null;
+    const focus = previous ?? this.menu.querySelector<HTMLElement>('[data-autofocus]');
     focus?.focus({ preventScroll: true });
   }
 
@@ -210,7 +201,7 @@ class GameUi implements Ui {
   }
 
   private onKey(e: KeyboardEvent): void {
-    if (this.blocked || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const take = (): void => { e.preventDefault(); e.stopImmediatePropagation(); };
     if (this.current === 'hud') {
       if (e.code === 'Tab') {
@@ -230,15 +221,21 @@ class GameUi implements Ui {
     if (!MENUS.has(this.current)) return;
     if (this.aimView >= 0) {
       if (e.code === 'Escape') { take(); if (!e.repeat) this.showAim(-1); }
+      if (e.code === 'Tab') { take(); this.moveFocus(this.aim, e.shiftKey); }
       return;
     }
     if (this.intelOpen) {
-      if (e.code === 'Escape' || e.code === 'Tab') { take(); if (!e.repeat) this.closeIntel(); }
+      // In play a second Tab goes straight back to the rifle. Shift+Tab
+      // enters keyboard navigation, after which both directions cycle normally.
+      if (e.code === 'Escape' || (e.code === 'Tab' && this.resumeAfterIntel && !this.navigatingIntel && !e.shiftKey)) {
+        take(); if (!e.repeat) this.closeIntel(); return;
+      }
+      if (e.code === 'Tab') { take(); this.navigatingIntel = true; this.moveFocus(this.intel, e.shiftKey); }
       if (e.code === 'Enter' && document.activeElement?.matches('.dossier')) { take(); if (!e.repeat) this.showAim(0); }
       return;
     }
     if (this.current === 'ready') {
-      if (e.code === 'Tab' && !e.shiftKey) { take(); if (!e.repeat) this.toggleIntel(true); return; }
+      if (e.code === 'KeyB') { take(); if (!e.repeat) this.toggleIntel(true); return; }
       if (e.code === 'Enter' && document.activeElement === document.body) { take(); if (!e.repeat) this.actions.resume(); return; }
     }
     if (e.code === 'Escape') {
@@ -265,6 +262,13 @@ class GameUi implements Ui {
       take();
       items[at < 0 ? 0 : (at + (e.code === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
     }
+  }
+
+  private moveFocus(dialog: HTMLElement, backwards: boolean): void {
+    const controls = [...dialog.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+    const i = controls.findIndex((button) => button === document.activeElement);
+    const next = i < 0 ? (backwards ? controls.length - 1 : 0) : (i + (backwards ? -1 : 1) + controls.length) % controls.length;
+    controls[next]?.focus();
   }
 
   /* ---- missions ---- */
@@ -335,7 +339,7 @@ class GameUi implements Ui {
 
   setProgress(progress: Progress): void {
     this.progress = progress;
-    if (!this.blocked && (this.current === 'title' || this.current === 'missions')) this.show(this.current);
+    if (this.current === 'title' || this.current === 'missions') this.show(this.current);
   }
 
   /* ---- loading ---- */
@@ -375,7 +379,9 @@ class GameUi implements Ui {
     this.intelOpen = open;
     if (!open) this.showAim(-1);
     if (open && this.mission) {
-      this.intel.innerHTML = `<button class="intel-close" data-act="close-intel" aria-label="Close briefing"><kbd>Tab</kbd>${this.resumeAfterIntel ? 'Resume' : 'Close'}</button>${S.dossier(this.mission)}`;
+      this.navigatingIntel = false;
+      this.intelFrom = document.activeElement as HTMLElement | null;
+      this.intel.innerHTML = `<button class="intel-close" data-act="close-intel" aria-label="Close briefing"><kbd>Esc</kbd>${this.resumeAfterIntel ? 'Resume' : 'Close'}</button>${S.dossier(this.mission)}`;
     }
     this.intel.inert = !open;
     this.menu.inert = open;
@@ -383,7 +389,8 @@ class GameUi implements Ui {
     if (open) pick(this.intel, '.sheet').focus({ preventScroll: true });
     else {
       this.hudView.recallObjective();
-      this.menu.querySelector<HTMLElement>(this.current === 'ready' ? '.take-rifle' : '[data-act="intel"]')?.focus({ preventScroll: true });
+      if (this.intelFrom && this.menu.contains(this.intelFrom)) this.intelFrom.focus({ preventScroll: true });
+      this.intelFrom = null;
     }
   }
 
