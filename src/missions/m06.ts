@@ -5,7 +5,7 @@ import type { ActorSpec, ActorStep, MissionDef, MissionRuntime } from '../core/t
 import { createRain, setWetness } from '../world';
 import { traffic } from './city-traffic';
 import { buildCity06, materials06, SLAB, TOWER } from './m06-city';
-import { buildOffice, spot, STAIRS } from './m06-office';
+import { BOARD, buildOffice, chairSolids, DESK_SEATS, spot, STAIRS } from './m06-office';
 
 const U = TOWER.upper, L = TOWER.lower;
 const SEAT: [number, number] = [4.2, -5.54];
@@ -30,15 +30,13 @@ const fromOffice: ActorStep[] = [run(6.4, -5.2), run(6.6, -2.2), run(8.6, -2.1)]
 type Extra = Omit<ActorSpec, 'role' | 'position' | 'face'> & { at: [number, number, number]; face: number };
 const sit = (clips: [string, number][]): ActorStep[] => clips.map(([c, s]) => play(c, s));
 const typing = (n: number): ActorStep[] => sit([['sit-table', 11 + n], ['sit-idle', 5], ['sit-table', 9], ['sit-look', 4 + (n % 3)]]);
-/** Someone sitting at a desk from the office kit; `yaw` as passed to desk() */
-const seat = (x: number, z: number, yaw: number, y: number): Pick<Extra, 'at' | 'face'> => { const a = (yaw * Math.PI) / 180; return { at: [x + Math.sin(a) * 0.5, z + Math.cos(a) * 0.5, y], face: -yaw }; };
 const STAFF: Extra[] = [
-  { id: 'analyst-1', model: 'waiter', ...seat(11.6, -5.2, 0, U), script: typing(1) }, { id: 'analyst-2', model: 'business-woman-charcoal', ...seat(16.4, -5.2, 0, U), script: typing(3) }, { id: 'analyst-3', model: 'suit-navy', ...seat(14, -8, 180, U), script: typing(2) },
-  { id: 'analyst-4', model: 'man-sweater', ...seat(27.4, -8, 180, U), script: typing(4) }, { id: 'assistant', model: 'business-woman-navy', at: [19.2, -3, U], face: 90, script: [play('clipboard', 14, 95), play('talk-1', 6), go(24.4, -3.1), play('clipboard-write', 9, 20), go(17.2, -2.7), play('phone-text', 8, 180), go(19.2, -3)] },
+  { id: 'analyst-1', model: 'waiter', ...DESK_SEATS[0], script: typing(1) }, { id: 'analyst-2', model: 'business-woman-charcoal', ...DESK_SEATS[1], script: typing(3) }, { id: 'analyst-3', model: 'suit-navy', ...DESK_SEATS[2], script: typing(2) },
+  { id: 'analyst-4', model: 'man-sweater', ...DESK_SEATS[3], script: typing(4) }, { id: 'assistant', model: 'business-woman-navy', at: [19.2, -3, U], face: 90, script: [play('clipboard', 14, 95), play('talk-1', 6), go(24.4, -3.1), play('clipboard-write', 9, 20), go(17.2, -2.7), play('phone-text', 8, 180), go(19.2, -3)] },
   { id: 'runner', model: 'suit-violet-tie', at: [28.4, -2.7, U], face: 270, prop: 'clipboard', script: [go(10.4, -3.1, 1.2), play('talk-2', 8, 20), go(23.2, -2.9, 1.3), play('look-around', 6, 170), go(28.4, -2.7), play('listen', 9, 0)] },
-  { id: 'board-1', model: 'suit-charcoal', at: [35.2, -7.05, U], face: 180, script: sit([['sit-talk', 9], ['sit-table', 12]]) }, { id: 'board-2', model: 'business-woman-charcoal', at: [36.4, -7.4, U], face: 180, script: sit([['sit-table', 14], ['sit-look', 6]]) },
-  { id: 'board-3', model: 'suit-black', at: [37.6, -7.05, U], face: 180, script: sit([['sit-idle', 10], ['sit-talk', 7]]) }, { id: 'board-4', model: 'woman-cardigan', at: [36.9, -2.8, U], face: 0, script: sit([['sit-table', 13], ['sit-idle', 6]]) },
-  { id: 'low-1', model: 'man-sweater', ...seat(6.8, -5.4, 180, L), script: typing(5) }, { id: 'low-2', model: 'business-woman-navy', ...seat(16, -5.4, 180, L), script: typing(2) }, { id: 'low-3', model: 'suit-charcoal', ...seat(33.8, -5.4, 180, L), script: typing(1) },
+  { id: 'board-1', model: 'suit-charcoal', ...BOARD[0], script: sit([['sit-talk', 9], ['sit-table', 12]]) }, { id: 'board-2', model: 'business-woman-charcoal', ...BOARD[1], script: sit([['sit-table', 14], ['sit-look', 6]]) },
+  { id: 'board-3', model: 'suit-black', ...BOARD[2], script: sit([['sit-idle', 10], ['sit-talk', 7]]) }, { id: 'board-4', model: 'woman-cardigan', ...BOARD[3], script: sit([['sit-table', 13], ['sit-idle', 6]]) },
+  { id: 'low-1', model: 'man-sweater', ...DESK_SEATS[4], script: typing(5) }, { id: 'low-2', model: 'business-woman-navy', ...DESK_SEATS[5], script: typing(2) }, { id: 'low-3', model: 'suit-charcoal', ...DESK_SEATS[6], script: typing(1) },
   { id: 'low-4', model: 'woman-cardigan', at: [13.4, -2.8, L], face: 90, prop: 'cup', script: [go(20.2, -3), play('drink', 6, 170), play('look-around', 6, 180), go(6.4, -3.2), play('talk-1', 8, 10), go(13.4, -2.8)] }, { id: 'low-5', model: 'guard-security', at: [22.2, -4.7, L], face: 180, script: [play('guard-stand', 16, 180), play('look-around', 5, 180)] },
 ];
 
@@ -81,12 +79,8 @@ export const mission: MissionDef = {
     ctx.addStatic(createRain({ density: 0.3, opacity: 0.35 }).object, { collide: false, shadow: false });
     ctx.progress(0.7, 'Filling the office');
     // The corner desk in m06-office has its swivel chair turned about five degrees.
-    const chair = new THREE.Matrix4().makeRotationY(0.094).setPosition(...pos(4.2, -5.65, U));
-    const solids = [
-      new Solid([0, 0.435, 0], [0.46, 0.09, 0.46]),
-      new Solid([0, 0.81, -0.29], [0.44, 0.52, 0.06], -0.14),
-      ...[-0.27, 0.27].map(x => new Solid([x, 0.665, 0], [0.06, 0.03, 0.24])),
-    ].map(box => box.place(chair));
+    const chair = new THREE.Matrix4().makeRotationY(Math.PI + 0.094).setPosition(...pos(4.2, -5.65, U));
+    const solids = chairSolids(chair);
     solids.push(new Solid(pos(4.2, -4.7, U + 0.7275), [1.6, 0.035, 0.8]));
     const escape: ActorStep[] = [...flight];
     const [target] = await Promise.all([
