@@ -56,6 +56,8 @@ interface Kill {
   at: number;
   range: number;
   blood: boolean;
+  /** The round took a limb off */
+  torn: boolean;
   /** The moving boat or car the target stood on */
   carrier: THREE.Object3D | null;
   /** When the body reached the ground */
@@ -153,7 +155,10 @@ export class Session implements PlayerWorld {
     const { d, mission } = this;
     this.actors.setGround((x, z, y) => this.groundFn(x, z, y));
     this.actors.onEvent((actor, event) => {
-      if (event === 'limb-fell') return d.audio.play('body-fall', { position: actor.position.clone(), volume: 0.35 });
+      if (event === 'limb-fell') {
+        this.limbFell = this.time;
+        return d.audio.play('gore-drop', { position: actor.position.clone() });
+      }
       if (event === 'escaped' && actor.id === this.runtime?.targetId && this.bleeding) this.bleeding.falls = this.time; // not far
       else if (event === 'escaped' && actor.id === this.runtime?.targetId) this.end(false, `${mission.brief.target.name} got away.`, 0.6);
       else this.setFlag(event);
@@ -383,10 +388,15 @@ export class Session implements PlayerWorld {
       // A passenger is carried every frame by the deck. Start the fall at rest relative to it.
       if (fatal && a.carrier) a.velocity.set(0, 0, 0);
       const walls = this.wallsAround(a.position);
-      if (d.settings.blood && hit.actor.zone !== 'head') this.bleed(a, hit.actor, shot.bullet.velocity.clone().normalize(), fatal);
-      const torn = d.settings.blood && this.tears(hit.actor, shot.bullet.velocity.clone().normalize()) && a.sever(hit.actor, impulse, walls);
-      if (torn) record.severed = tornPart(hit.actor.bone);
-      this.strike(hit.actor, shot.bullet.velocity);
+      const along = shot.bullet.velocity.clone().normalize();
+      const tears = d.settings.blood && this.tears(hit.actor, along);
+      if (d.settings.blood && hit.actor.zone !== 'head') this.bleed(a, hit.actor, along, fatal, tears ? 1.35 : 1);
+      const torn = tears && a.sever(hit.actor, impulse, walls);
+      if (torn) {
+        record.severed = tornPart(hit.actor.bone);
+        d.effects.blood.spurt((at, out) => a.stump(at, out), fatal ? 3.2 : FAILING.most + 1.5, this.landing);
+      }
+      this.strike(hit.actor, shot.bullet.velocity, torn);
       record.fatal = fatal;
       if (fatal) {
         a.kill(hit.actor, impulse, walls, d.settings.blood);
@@ -395,7 +405,7 @@ export class Session implements PlayerWorld {
       this.tape?.record(this.time, true);
       d.ui.hitMarker(isTarget && !fatal ? 'wounded' : a.spec.role, record.severed);
       if (isTarget) {
-        const wound = { shot, target: a, hit: hit.actor, at: this.time, range: record.range, blood: d.settings.blood };
+        const wound = { shot, target: a, hit: hit.actor, at: this.time, range: record.range, blood: d.settings.blood, torn };
         if (fatal) this.settle(wound);
         else if (!this.bleeding) {
           this.raiseAlarm(origin); // empties the radio queue
@@ -423,6 +433,9 @@ export class Session implements PlayerWorld {
     this.shots.push(record);
     if (!this.ending && !this.bleeding && this.rifle.state.rounds === 0 && this.rifle.state.reserve === 0) this.end(false, 'Out of ammunition.', 2.5);
   }
+
+  /** When the torn off limb reached the ground */
+  private limbFell = -1;
 
   /** The contract is done: `wound` is the hit that did it */
   private settle(wound: Omit<Kill, 'fell' | 'watched' | 'still' | 'carrier'>): void {
@@ -472,26 +485,31 @@ export class Session implements PlayerWorld {
     }
   }
 
-  private bleed(a: Actor, hit: ActorHit, direction: THREE.Vector3, dies: boolean): void {
+  /** What a drop of blood lands on */
+  private readonly landing: Cast = (from, to) => {
+    const w = this.collision.raycast(from, to);
+    return w && { point: w.point, normal: w.normal, surface: w.surface, parent: this.vehicle(w.object) ?? this.d.scene };
+  };
+
+  private bleed(a: Actor, hit: ActorHit, direction: THREE.Vector3, dies: boolean, power: number): void {
     const { blood } = this.d.effects;
-    const cast: Cast = (from, to) => {
-      const w = this.collision.raycast(from, to);
-      return w && { point: w.point, normal: w.normal, surface: w.surface, parent: this.vehicle(w.object) ?? this.d.scene };
-    };
     // Look back from behind the body to find where the round came out
     const out = this.actors.raycast(hit.point.clone().addScaledVector(direction, 0.7), hit.point);
     const exit = out?.actorId === a.id ? out.point : hit.point.clone().addScaledVector(direction, 0.2);
     a.bleed(hit.inner ?? hit.point, exit, hit.zone);
-    blood.spray(hit.point, exit, direction, cast);
-    if (dies) blood.pool((p) => a.zonePosition(hit.zone, p), cast);
+    blood.spray(hit.point, exit, direction, this.landing, power);
+    if (dies) blood.pool((p) => a.zonePosition(hit.zone, p), this.landing);
   }
 
   /** What the round throws up where it enters a body */
-  private strike(hit: ActorHit, velocity: THREE.Vector3, blood = this.d.settings.blood): void {
+  private strike(hit: ActorHit, velocity: THREE.Vector3, torn: boolean, blood = this.d.settings.blood): void {
     const { effects, audio } = this.d;
     // The world audio bus applies distance, sound travel time and the replay rate.
-    audio.play('impact', { position: hit.point.clone(), surface: 'fabric' });
-    if (blood && hit.zone === 'head') effects.burst(hit.point, velocity.clone().normalize());
+    audio.play('flesh-hit', { position: hit.point.clone() });
+    if (torn) {
+      audio.play('limb-torn', { position: hit.point.clone() });
+      effects.sever(hit.point, velocity.clone().normalize(), blood);
+    } else if (blood && hit.zone === 'head') effects.burst(hit.point, velocity.clone().normalize());
     else effects.impact(hit.point, hit.normal, 'fabric', 1);
   }
 
@@ -827,8 +845,9 @@ export class Session implements PlayerWorld {
     const sinceHit = cam.time - cam.shot.hit!.time;
     kill.target.showWound(sinceHit);
     if (kill.blood && kill.hit.zone !== 'head') d.effects.blood.replay(sinceHit, cam.struck);
-    if (cam.struck) this.strike(kill.hit, cam.velocity, kill.blood);
+    if (cam.struck) this.strike(kill.hit, cam.velocity, kill.torn, kill.blood);
     if (kill.fell !== null && passed(kill.fell - firedAt)) d.audio.play('body-fall', { position: kill.target.position.clone(), volume: 0.5 });
+    if (kill.torn && passed(this.limbFell - firedAt)) d.audio.play('gore-drop', { position: kill.target.position.clone() });
     if (cam.landed) d.effects.hideBullet();
     else d.effects.showBullet(cam.position, cam.velocity, cam.time);
     d.environment.focus(cam.progress > 0.78 ? this.focusPoint.copy(d.camera.position) : cam.position, 14);
@@ -895,9 +914,9 @@ export class Session implements PlayerWorld {
     return this.killCam !== null;
   }
 
-  killCamInfo(): { range: number; speed: number; elapsed: number; zone?: BodyZone } {
+  killCamInfo(): { range: number; speed: number; elapsed: number; zone?: BodyZone; severed?: string } {
     const cam = this.killCam!;
-    return { range: cam.position.distanceTo(cam.shot.origin), speed: cam.velocity.length(), elapsed: Math.min(cam.time, cam.shot.hit!.time), zone: cam.landed ? this.kill!.hit.zone : undefined };
+    return { range: cam.position.distanceTo(cam.shot.origin), speed: cam.velocity.length(), elapsed: Math.min(cam.time, cam.shot.hit!.time), zone: cam.landed ? this.kill!.hit.zone : undefined, severed: this.kill!.torn ? tornPart(this.kill!.hit.bone) : undefined };
   }
 
   get wind(): THREE.Vector3 {

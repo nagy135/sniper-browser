@@ -276,14 +276,14 @@ export class KillCam {
   private readonly zoneOn = new Flag(this.root, 'has-zone');
   private zone: BodyZone | undefined;
 
-  set(d: { range: number; speed: number; elapsed: number; zone?: BodyZone } | null): void {
+  set(d: { range: number; speed: number; elapsed: number; zone?: BodyZone; severed?: string } | null): void {
     this.on.set(d !== null);
     if (!d) return;
     this.range.set(Math.round(d.range));
     this.speed.set(Math.round(d.speed));
     this.time.set(Math.round(d.elapsed * 100));
     this.zoneOn.set(d.zone !== undefined);
-    if (d.zone !== this.zone) pick(this.root, '.kc-zone').textContent = d.zone ? `${ZONES[d.zone]} shot` : 'In flight';
+    if (d.zone !== this.zone) pick(this.root, '.kc-zone').textContent = d.zone ? (d.severed ? `${d.severed} torn off` : `${ZONES[d.zone]} shot`) : 'In flight';
     this.zone = d.zone;
   }
 }

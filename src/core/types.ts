@@ -440,6 +440,7 @@ export type OneShot =
   | 'shot' | 'shot-suppressed' | 'bolt-open' | 'bolt-close' | 'bolt-cycle' | 'reload' | 'dry-fire' | 'casing' | 'turret-click' | 'zoom'
   | 'scope-in' | 'scope-out' | 'breath-in' | 'breath-out' | 'breath-gasp' | 'heartbeat' | 'cloth' | 'footstep' | 'crawl' | 'range-beep'
   | 'radio-open' | 'radio-close' | 'impact' | 'glass-break' | 'bullet-crack' | 'bullet-fly' | 'body-fall' | 'thunder' | 'ship-horn' | 'dog-bark'
+  | 'flesh-hit' | 'limb-torn' | 'gore-drop'
   | 'alarm' | 'crowd-panic' | 'ui-hover' | 'ui-click' | 'ui-confirm' | 'ui-back' | 'success' | 'fail';
 
 export interface AmbienceConfig {
@@ -555,7 +556,7 @@ export interface Ui {
   /** `part`: what the round took off someone who is still on their feet */
   hitMarker(kind: 'target' | 'wounded' | 'civilian' | 'guard' | 'miss', part?: string): void;
   /** Kill-cam letterbox and data read-out; null hides it */
-  killCam(data: { range: number; speed: number; elapsed: number; zone?: BodyZone } | null): void;
+  killCam(data: { range: number; speed: number; elapsed: number; zone?: BodyZone; severed?: string } | null): void;
   fade(to: number, seconds: number): Promise<void>;
   setProgress(progress: Progress): void;
   setSettings(settings: Settings): void;

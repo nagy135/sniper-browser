@@ -99,7 +99,7 @@ try {
       } else check(settled.y < start.y - 0.6, 'fall never reached the ground');
       run(() => s.killCam, 3);
       check(pos('chest').y > start.y - 0.2, 'replay did not rewind the pose');
-      check(!b.stains.some((mark) => mark.mesh.visible), 'marks visible before impact');
+      check(!b.stains.some((mark) => ('id' in mark ? mark.mesh.getVisibleAt(mark.id) : mark.mesh.visible)), 'marks visible before impact');
       if (t.cloth) check([...t.cloth.growing.keys()].every((p) => p.w === 0), 'stain visible before impact');
       run(() => s.killCam.landed, 8);
       g.step(0, true);

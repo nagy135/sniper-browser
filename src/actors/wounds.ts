@@ -77,7 +77,7 @@ function dress(m: THREE.MeshPhysicalMaterial, wounds: Wounds): void {
         }
         diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.115, 0.004, 0.003 ), blood * 0.94 );
         float lumps = wn( vBind * uWoundScale * 130.0 ) * 0.6 + wn( vBind * uWoundScale * 300.0 ) * 0.4;
-        vec3 flesh = mix( mix( vec3( 0.2, 0.011, 0.008 ), vec3( 0.34, 0.1, 0.07 ), smoothstep( 0.62, 0.8, lumps ) * smoothstep( 0.55, 0.1, pit ) ), vec3( 0.012, 0.0008, 0.0008 ), smoothstep( 0.25, 0.75, pit + 0.35 * ( lumps - 0.5 ) ) );
+        vec3 flesh = mix( mix( vec3( 0.11, 0.006, 0.005 ), vec3( 0.21, 0.06, 0.045 ), smoothstep( 0.62, 0.8, lumps ) * smoothstep( 0.55, 0.1, pit ) ), vec3( 0.012, 0.0008, 0.0008 ), smoothstep( 0.25, 0.75, pit + 0.35 * ( lumps - 0.5 ) ) );
         diffuseColor.rgb = mix( diffuseColor.rgb, flesh, gore );
         float relief = gore * ( 0.006 * lumps - 0.014 * pit );`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
