@@ -21,12 +21,14 @@ First Light opens with Harrow beside the car, with a second stationary opportuni
 Every shot can be seen: a bright tracer head and a vapour trail that drifts with the wind (`core/tracer.ts`), in the scope and from the hip,
 also on a miss. The replay follows the spinning bullet into the target and then cuts to the fall (`core/killcam.ts`).
 The scope is drawn against the 32° a screen covers on a desk, not the 60° of the view without it (`GLASS` in `core/math.ts`), so a person at
-200 m fills about a third of the glass at 20×. Anything new that appears with a shot has to be drawn once in `Effects.warm()`.
+200 m fills about a third of the glass at 20×. Anything new that appears with a shot has to be drawn once in `Effects.warm()`, and code that first
+runs at the hit has to run once there too: the first call costs several times more than the next ones.
 
 ## After the hit
 The shot takes nothing out of the player's hands. The round flies in real time, the target falls in the scope, and the player can keep aiming.
 After the live fall (2.4 to 4 s), the optional replay follows the shot. Click or press Space to skip. When the OS requests reduced motion, new profiles start with replay and motion blur off. Both options remain available in Settings.
 The replay uses recorded movement (`core/tape.ts`). Its camera tests views against the pose at impact, during the fall and at rest.
+After a limb hit it stays on the limb first, then hurries through the seconds the target keeps going and slows down for the collapse.
 The rigid-body simulation (`actors/ragdoll.ts`) inherits the last two animated poses so a swinging hand or foot can carry through the hit.
 
 This is a full-power rifle round, and it shows. A hit on a hand, a forearm or a leg takes it off where the round struck (`actors/sever.ts`):
