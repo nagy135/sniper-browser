@@ -67,7 +67,7 @@ export class ActorImpl implements Actor {
   private alarmT = 0; private alarmDelay = 0; private alarmStage: 'none' | 'wait' | 'startled' | 'act' = 'none'; private source = V(); private reaction: 'cower' | 'run' | 'aim' | 'escape' = 'cower';
   private injury: Flinch | null = null;
   private releasedGrip?: { at: number; duration: number; joints: { bone: THREE.Bone; rotation: THREE.Quaternion }[] };
-  private duckedAt = -Infinity;
+  private duckedAt = -Infinity; /** 0 to 1: a seated bystander folded over the knees */ private cover = 0;
   private readonly motion = new LimbMotion();
   private cloth: Bleeding | null = null;
   private readonly lost: LostLimb[] = [];
@@ -438,7 +438,13 @@ export class ActorImpl implements Actor {
     }
     // Shoulders rise before the hands come up. Let the body unfold into the next clip without moving the hips.
     const since = this.time - this.duckedAt;
-    const duck = since < 1.15 ? (1 - smooth((since - 0.43) / 0.72)) * unhurt : 0;
+    // Seated bystanders stay down and only look up now and then.
+    const hides = this.spec.role === 'civilian' && since > 0.43 && since < Infinity && this.reaction !== 'run' && /^sit/.test(this.current);
+    const look = smooth((since - 4) / 1.5) * smooth((Math.sin(this.time * 0.6 + this.seed) - 0.8) / 0.15);
+    this.cover = approach(this.cover, hides ? 1 - 0.7 * look : 0, dt * 1.5);
+    const folded = smooth(this.cover) * unhurt;
+    if (folded > 0) { const k = folded * (1 + 0.03 * Math.sin(this.time * 23 + this.seed)); bend('Spine', r, -0.2 * k); bend('Spine1', r, -0.2 * k); bend('Spine2', r, -0.16 * k); this.object.updateMatrixWorld(true); }
+    const duck = Math.max(since < 1.15 ? (1 - smooth((since - 0.43) / 0.72)) * unhurt : 0, folded);
     if (duck > 0) {
       const tuck = duck * smooth(since / 0.11) * (1 - 0.65 * smooth((since - 0.12) / 0.28));
       bend('Spine2', r, -0.15 * tuck);
