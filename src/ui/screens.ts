@@ -97,7 +97,7 @@ export const ready = (m: MissionDef): string => `<div class="ready-view">
       <h1 class="display">${esc(m.brief.target.name)}</h1>
       <p class="ready-tell">${esc(m.brief.target.tells[0] ?? m.brief.target.description)}</p>
       <div class="actions">
-        <button class="primary take-rifle" data-act="resume">Click to aim</button>
+        <button class="primary take-rifle" data-act="resume" data-autofocus>Click to aim</button>
         <button class="ready-intel" data-act="intel"><kbd>B</kbd> Briefing</button>
       </div>
     </div>
@@ -237,7 +237,7 @@ export function debrief(r: MissionResult, m: MissionDef | undefined, hasNext: bo
   return `<div class="brief-side"><div class="brief-head"><h1 class="display">${headline}</h1>${reason ? `<p class="lede">${esc(reason)}</p>` : ''}
       ${r.success ? stars(r.rating, 'large') : ''}
       <div class="actions">${next ? '<button class="primary big" data-act="next" data-autofocus>Next mission</button><button class="secondary" data-act="retry">Retry</button>' : '<button class="primary big" data-act="retry" data-autofocus>Retry</button>'}<button class="secondary" data-act="to-missions">Missions</button></div></div></div>
-    <article class="sheet report" aria-label="Report" tabindex="-1">
+    <article class="sheet report" aria-label="Report" tabindex="0">
       <section class="score"><h2>${m ? esc(m.codename) : 'Score'}</h2><ul>${r.breakdown.map((b, i) => `<li style="--i:${i}"><span>${esc(b.label)}<small>${esc(b.value)}</small></span><b>${b.points > 0 ? '+' : b.points < 0 ? '−' : ''}${Math.abs(b.points).toLocaleString('en-US')}</b></li>`).join('')}</ul>
         <p class="total" style="--i:${r.breakdown.length}"><span>Score</span><b data-total="${r.score}">${r.score.toLocaleString('en-US')}</b></p></section>
       <section class="shot"><h3>${shot ? (shot.outcome === 'target' ? 'The shot' : 'Last shot') : 'No shots fired'}</h3>${shot ? plot + table(data) : '<p>You never took the shot.</p>'}</section>

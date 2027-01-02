@@ -11,6 +11,7 @@ export class Input {
   dy = 0;
   wheel = 0;
   locked = false;
+  private releasing: Promise<void> | null = null;
   enabled = false;
   touchpad = false;
   private pressTimer = 0;
@@ -89,7 +90,11 @@ export class Input {
   }
 
   async lock(): Promise<void> {
-    if (this.virtual || this.locked) return;
+    if (this.virtual) return;
+    // A quick second Tab may arrive before the browser finishes releasing
+    // the pointer. Reacquire only after the old lock has really gone.
+    if (this.releasing) await this.releasing;
+    if (this.locked && document.pointerLockElement === this.element) return;
     try {
       // A mouse aims best with raw counts; a touchpad needs the system's acceleration for its short strokes
       await this.requestLock({ unadjustedMovement: !this.touchpad });
@@ -121,7 +126,18 @@ export class Input {
   }
 
   unlock(): void {
-    if (document.pointerLockElement) document.exitPointerLock();
+    this.locked = false;
+    if (document.pointerLockElement !== this.element || this.releasing) return;
+    this.releasing = new Promise((resolve) => {
+      const released = (): void => {
+        if (document.pointerLockElement === this.element) return;
+        document.removeEventListener('pointerlockchange', released);
+        this.releasing = null;
+        resolve();
+      };
+      document.addEventListener('pointerlockchange', released);
+    });
+    document.exitPointerLock();
   }
 
   held(...codes: string[]): boolean {

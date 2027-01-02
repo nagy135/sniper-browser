@@ -101,19 +101,25 @@ export function missionLook(m: MissionDef): StillLook {
   };
 }
 
-/** Picture element: painted still first, photograph on top once it has loaded. */
+/** Show the sky colours immediately. Only paint a landscape if the photograph is missing. */
 export function missionPicture(m: MissionDef, src: string, w = 720, h = 450): HTMLElement {
   const box = document.createElement('div');
   box.className = 'picture';
   box.setAttribute('aria-hidden', 'true');
-  const canvas = document.createElement('canvas');
-  canvas.width = w; canvas.height = h;
-  paintStill(canvas, missionLook(m));
+  const look = missionLook(m);
+  box.style.background = `linear-gradient(${look.sky}, ${look.horizon} 56%, ${look.ground})`;
   const img = new Image();
   img.alt = ''; img.decoding = 'async'; img.draggable = false;
-  img.onload = () => { img.classList.add('ready'); canvas.remove(); };
-  img.onerror = () => img.remove();
+  img.onload = () => img.classList.add('ready');
+  img.onerror = () => {
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(1, 480 / w);
+    canvas.width = Math.round(w * scale);
+    canvas.height = Math.round(h * scale);
+    paintStill(canvas, look);
+    img.replaceWith(canvas);
+  };
   img.src = src;
-  box.append(canvas, img);
+  box.append(img);
   return box;
 }

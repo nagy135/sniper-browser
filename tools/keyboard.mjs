@@ -26,11 +26,26 @@ await check(['--disable-webgl'], async (page) => {
 
 await check([ANGLE, '--enable-gpu'], async (page) => {
   const key = (k) => page.keyboard.press(k);
-  const screen = (s) => page.waitForFunction((s) => document.querySelector('.cb')?.dataset.screen === s, s, { timeout: 5000 });
+  const screen = (s) => page.waitForFunction((s) => {
+    if (document.querySelector('.cb')?.dataset.screen !== s) return false;
+    // Menus and pointer capture change asynchronously. Exercise both directions of the handoff.
+    return s === 'hud' ? document.pointerLockElement === document.querySelector('#view') : !document.pointerLockElement;
+  }, s, { timeout: s === 'ready' ? 90000 : 5000 });
   const focus = async (selector) => assert.equal(await page.evaluate((s) => document.activeElement?.matches(s + ':focus-visible'), selector), true, selector);
   await screen('ready');
+  await focus('.take-rifle');
+  await key('Enter'); await screen('hud');
+  await page.locator('.rounds i').first().waitFor({ state: 'attached' });
+  assert.equal(await page.locator('.rounds .spent').count(), 0);
+  console.log('Enter from a fresh visit takes the rifle without firing');
+  await page.reload();
+  await screen('ready');
+  await focus('.take-rifle');
   assert.equal(await page.locator('.ready-intel kbd').innerText(), 'B');
-  await key('Tab'); await focus('[data-act=missions]');
+  await key('Shift+Tab'); await focus('[data-act=controls]');
+  await key('Enter'); await screen('controls'); await key('Escape'); await focus('[data-act=controls]');
+  await key('Shift+Tab'); await focus('[data-act=settings]');
+  await key('Shift+Tab'); await focus('[data-act=missions]');
   await key('Enter'); await screen('missions');
   await key('ArrowRight'); await key('Tab'); await focus('.panel.on [data-act=start]');
   await key('Tab'); await focus('.panel.on [data-act=brief]');
@@ -62,9 +77,26 @@ await check([ANGLE, '--enable-gpu'], async (page) => {
   await key('Tab'); await screen('hud');
   await key('Tab'); await screen('pause');
   await key('Shift+Tab'); await focus('.aim-hint'); await key('Enter'); await focus('[data-view="0"]');
+  await page.waitForFunction(() => document.querySelector('.aim-card img')?.naturalWidth > 0);
+  await page.locator('.aim-card').waitFor({ state: 'visible' });
   await key('Escape'); await key('Escape'); await screen('hud');
-  assert.equal(await page.evaluate(() => document.pointerLockElement === document.querySelector('#view')), true);
   await page.locator('.rounds i').first().waitFor({ state: 'attached' });
   assert.equal(await page.locator('.rounds .spent').count(), 0);
   console.log('Keyboard navigation, briefing, radio log, scope pictures, pointer capture and return passed');
+
+  if (!process.argv[2]) {
+    for (const width of [1280, 760]) {
+      await page.setViewportSize({ width, height: 360 });
+      await page.goto(base + '/dev-ui.html?screen=debrief');
+      await screen('debrief');
+      await key('Tab'); await key('Tab'); await key('Tab'); await focus('.report');
+      const scroller = width > 900 ? '.report' : '.screen-debrief';
+      const start = await page.locator(scroller).evaluate((el) => el.scrollTop);
+      await key('ArrowDown');
+      await page.waitForFunction(({ start, scroller }) => document.querySelector(scroller).scrollTop > start, { start, scroller }, { timeout: 3000 });
+      await focus('.report');
+      await key('Shift+Tab'); await focus('[data-act=to-missions]');
+    }
+    console.log('Arrow keys scroll the report on both wide and narrow screens');
+  }
 });

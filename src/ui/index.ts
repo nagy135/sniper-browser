@@ -239,10 +239,7 @@ class GameUi implements Ui {
       if (e.code === 'Enter' && document.activeElement?.matches('.dossier')) { take(); if (!e.repeat) this.showAim(0); }
       return;
     }
-    if (this.current === 'ready') {
-      if (e.code === 'KeyB') { take(); if (!e.repeat) this.toggleIntel(true); return; }
-      if (e.code === 'Enter' && document.activeElement === document.body) { take(); if (!e.repeat) this.actions.resume(); return; }
-    }
+    if (this.current === 'ready' && e.code === 'KeyB') { take(); if (!e.repeat) this.toggleIntel(true); return; }
     if (e.code === 'Escape') {
       // The key press that opened the pause menu must not close it again.
       if (e.repeat || (this.current === 'pause' && performance.now() - this.shownAt < 250)) return;

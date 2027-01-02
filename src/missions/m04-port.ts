@@ -200,7 +200,7 @@ export async function buildPort(ctx: MissionContext): Promise<Port> {
   /* containers */
   const spots = [...yard(), ...deckCargo()];
   const cont = createContainers(spots, { near: (s) => s.y === undefined && s.z < -200 && s.z > -386 });
-  ctx.addStatic(cont.object, { collide: false }); ctx.addStatic(cont.proxy, { shadow: false });
+  ctx.addStatic(cont.object, { collide: false }); ctx.addStatic(cont.hulls, { collide: false }); ctx.addStatic(cont.proxy, { shadow: false });
 
   /* quay, cranes, ship */
   const k = new Kit(mats, { concrete: 'concrete', wood: 'wood', rope: 'fabric', rubber: 'fabric', glass: 'glass' });
@@ -244,7 +244,7 @@ export async function buildPort(ctx: MissionContext): Promise<Port> {
   const gg = new THREE.PlaneGeometry(330, 720).rotateX(-Math.PI / 2), uv = gg.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 330, uv.getY(i) * 720);
   const ground = new THREE.Mesh(gg, gm); ground.position.set(QUAY + 165, 0, -290); ground.receiveShadow = true; ground.name = 'ground'; ground.userData.surface = 'concrete';
   ctx.addStatic(ground, { shadow: false });
-  const q = ctx.quality, wet = new WetGround(ground, { field, scale: q === 'low' ? 0.35 : q === 'medium' ? 0.45 : 0.55, reach: 16, spread: 2.1, strength: 1 });
+  const q = ctx.quality, wet = new WetGround(ground, { field, hide: [cont.object], scale: q === 'low' ? 0.35 : q === 'medium' ? 0.45 : 0.55, reach: 16, spread: 2.1, strength: 1 });
 
   /* harbour basin and far shore */
   const water = createWater({ size: [900, 1500], center: [QUAY - 450, -560], level: -3.2, color: '#05090c', roughness: 0.1, waveHeight: 0.12, reflect: false, foam: 0 });

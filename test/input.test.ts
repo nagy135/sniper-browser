@@ -9,6 +9,7 @@ function capture(requestPointerLock: (options?: PointerLockOptions) => void | Pr
   vi.stubGlobal('document', doc);
   vi.stubGlobal('addEventListener', () => {});
   return {
+    doc,
     input: new Input(canvas),
     grant: () => { doc.pointerLockElement = canvas; doc.dispatchEvent(new Event('pointerlockchange')); },
     deny: () => doc.dispatchEvent(new Event('pointerlockerror')),
@@ -36,6 +37,22 @@ describe('taking control of the rifle', () => {
     await input.lock();
     expect(input.locked).toBe(true);
     expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits for a pending release before returning from a quick briefing', async () => {
+    const request = vi.fn(async () => grant());
+    const { input, doc, grant } = capture(request);
+    Object.assign(doc, { exitPointerLock: vi.fn() });
+    grant();
+    input.unlock();
+    const resume = input.lock();
+    expect(input.locked).toBe(false);
+    expect(request).not.toHaveBeenCalled();
+    doc.pointerLockElement = null;
+    doc.dispatchEvent(new Event('pointerlockchange'));
+    await resume;
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(input.locked).toBe(true);
   });
 
   it('keeps the rifle inactive when the browser refuses capture', async () => {

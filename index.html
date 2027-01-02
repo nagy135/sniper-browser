@@ -11,12 +11,32 @@
     <style>
       html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
       #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
+      #startup { position: fixed; inset: 0; z-index: 20; display: grid; place-content: center; text-align: center;
+        background: #101518; color: #e3e5da; font: 16px/1.5 system-ui, sans-serif; }
+      #startup strong { color: #d9ac57; font-size: 13px; letter-spacing: .22em; }
+      #startup p { margin: .5em 1em; }
+      #startup a { color: inherit; text-underline-offset: .25em; }
+      #ui:not(:empty) + #startup:not(.failed), #startup:not(.failed) [role=alert], #startup.failed [role=status] { display: none; }
     </style>
   </head>
   <body>
     <canvas id="view" aria-label="Game view"></canvas>
     <div id="ui"></div>
+    <div id="startup">
+      <strong>COLD BORE</strong>
+      <p role="status">Loading the rifle…</p>
+      <div role="alert"><p>The game couldn’t start.</p><a href="">Try again</a></div>
+    </div>
+    <noscript><style>#startup { display: none; }</style></noscript>
     <noscript style="position:fixed;inset:0;display:grid;place-items:center;color:#fff;font:18px sans-serif">Cold Bore needs JavaScript to run.</noscript>
+    <script>
+      // A failed entry script cannot display its own error.
+      window.addEventListener('error', (event) => {
+        if (event.target instanceof HTMLScriptElement && event.target.type === 'module') {
+          document.getElementById('startup').classList.add('failed');
+        }
+      }, true);
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

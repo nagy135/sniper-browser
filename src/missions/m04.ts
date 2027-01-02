@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { ActorStep, MissionDef, MissionRuntime } from '../core/types';
 import { createForklift, createReachStacker, createVehicle, setNight, setWetness } from '../world';
-import { litRain, lightCone } from './m04-lights';
+import { HULL_LAYER, litRain, lightCone } from './m04-lights';
 import { buildPort, DECK, TOWER } from './m04-port';
 
 /* ---------- sound cover ---------- */
@@ -136,6 +136,15 @@ export const mission: MissionDef = {
     /* baked light on everything that takes it, people included */
     port.field.apply(scene);
 
+    // Keep the detailed stacks out of every depth pass. The environment
+    // reuses its directional lights, so restore their layers on mission exit.
+    const shadowLayers: THREE.Layers[] = [];
+    scene.traverse((light) => {
+      if (!(light instanceof THREE.DirectionalLight || light instanceof THREE.SpotLight) || !light.castShadow) return;
+      const layers = light.shadow.camera.layers;
+      if (!layers.isEnabled(HULL_LAYER)) { layers.enable(HULL_LAYER); shadowLayers.push(layers); }
+    });
+
     /* sound */
     audio.ambience({ rain: 0.85, wind: 0.3, water: 0.25, industrial: 0.45, music: 0.35 }, 2);
     const shipPos = new THREE.Vector3(-64, 36, -300);
@@ -208,7 +217,7 @@ export const mission: MissionDef = {
       },
       onAlarm() { say(difficulty === 'ghost' ? 'They heard it. He is running.' : 'They heard it. He is running for the car, he has to open that door first.', 0.4); audio.play('alarm', { position: new THREE.Vector3(-30, 4, -346), volume: 0.5, delay: 1.5 }); },
       debrief: () => [{ label: 'Sound cover', value: cover }, { label: 'Position', value: place || 'No shot fired' }, { label: 'Horn blasts let pass', value: String(Math.max(0, Math.floor((clock - HORN.first) / HORN.every))) }],
-      dispose() { loops.forEach((l) => l.stop()); rains.forEach((r) => r.dispose()); port.dispose(); },
+      dispose() { shadowLayers.forEach((layers) => layers.disable(HULL_LAYER)); loops.forEach((l) => l.stop()); rains.forEach((r) => r.dispose()); port.dispose(); },
     };
     // Link all shaders in parallel; the first frame would otherwise do it one by one
     ctx.progress(0.85, 'Adjusting to the dark');

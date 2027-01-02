@@ -147,7 +147,8 @@ export class Game implements UiActions {
     Object.assign(this.settings, patch);
     saveSettings(this.settings);
     this.applySettings(quality !== this.settings.quality);
-    if (this.mode === 'paused' && (patch.quality || patch.fov)) this.redraw = true;
+    if ((this.mode === 'paused' || this.mode === 'debrief') &&
+        (patch.quality || patch.fov || patch.motionBlur !== undefined || patch.filmGrain !== undefined)) this.redraw = true;
   }
 
   private applySettings(qualityChanged = true): void {
@@ -273,7 +274,10 @@ export class Game implements UiActions {
 
   private finish(result: MissionResult): void {
     this.mode = 'debrief';
+    // Keep the last picture under the report even if a simulation-only step ended the mission.
+    this.redraw = true;
     this.input.enabled = false;
+    this.input.reset();
     this.input.unlock();
     if (result.success) this.record(result);
     this.m.ui.killCam(null);
@@ -302,11 +306,11 @@ export class Game implements UiActions {
     this.last = now;
     this.fps += (1 / dt - this.fps) * 0.06;
     if (!this.session || this.mode === 'loading') return;
-    if (this.mode === 'play' || this.mode === 'debrief') {
+    if (this.mode === 'play') {
       this.step(dt * this.clockSpeed.value, true);
-      if (!this.automated) this.pipeline.adapt(dt);
-    } else if (this.redraw) this.step(0, true); // resizing clears the canvas behind the pause menu
-    this.redraw = false;
+      // The step may have ended the mission. Adapting resolution clears the canvas.
+      if (!this.automated && this.mode === 'play') this.pipeline.adapt(dt);
+    } else if (this.redraw) this.step(0, true);
     this.input.endFrame();
   };
 
@@ -343,7 +347,7 @@ export class Game implements UiActions {
     audio.setListener(this.camera);
     audio.update(dt);
     this.pipeline.desaturate = kill ? 0.18 : 0;
-    if (kill && s.killCam) {
+    if (kill && s.killCam && this.mode === 'play') {
       const shots = s.killCamInfo();
       ui.killCam(shots);
       this.killCamShown = true;
@@ -353,12 +357,13 @@ export class Game implements UiActions {
       this.killCamShown = false;
     }
     if (!draw) return;
+    this.redraw = false;
     this.pipeline.optics.capture = p.aimBlend < 0.35 && !kill && !this.freeCamera;
     const overlay = kill || this.freeCamera ? null : s.optical ? (p.usingSpotter ? this.m.spotter : this.m.scope) : null;
     this.pipeline.render(dt, {
       showWeapon: !kill && !this.freeCamera && !s.optical && !p.usingSpotter && this.mode !== 'debrief',
       overlay, time: s.time, player: p, rifle: s.rifle.state, mirage: s.mission.env.mirage, wind: s.wind, light: this.lightLevel,
-      blur: kill ? 0.7 : s.optical ? 0 : 0.45, blurClear: kill ? 1.2 : 0, lens: kill ? s.killCam!.lens : this.warmLens,
+      blur: this.mode === 'debrief' || s.optical ? 0 : kill ? 0.7 : 0.45, blurClear: kill ? 1.2 : 0, lens: kill ? s.killCam!.lens : this.warmLens,
     });
   }
 

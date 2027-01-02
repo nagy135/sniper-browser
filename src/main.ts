@@ -37,4 +37,7 @@ async function boot(): Promise<void> {
   hooks.__ready = true;
 }
 
-void boot();
+void boot().catch((error) => {
+  console.error(error);
+  document.getElementById('startup')?.classList.add('failed');
+});

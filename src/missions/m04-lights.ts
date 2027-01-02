@@ -235,6 +235,9 @@ const FIELD_LIGHT = /* glsl */ `
 /* ------------------------------------------------------------------ */
 /* Wet ground                                                          */
 /* ------------------------------------------------------------------ */
+/** Simple cargo hulls visible only to the asphalt mirror and the shadow cameras. */
+export const HULL_LAYER = 1;
+
 export interface WetOptions {
   /** Reflection buffer height relative to the frame buffer */
   scale: number;
@@ -257,6 +260,7 @@ export class WetGround {
 
   constructor(readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>, private readonly o: WetOptions) {
     this.hide = o.hide ?? [];
+    this.mirror.layers.enable(HULL_LAYER);
     this.uniforms = {
       wgMap: { value: this.target.texture }, wgMatrix: { value: new THREE.Matrix4() }, wgProj: { value: new THREE.Vector2(1, 1) }, wgLod: { value: 1 }, wgReach: { value: o.reach }, wgSpread: { value: o.spread },
       wgStrength: { value: o.strength ?? 1 },

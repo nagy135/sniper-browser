@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { SurfaceKind } from '../core/types';
+import { HULL_LAYER } from './m04-lights';
 import { paint, patchSurface, rng, type Rng } from '../world';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -171,11 +172,15 @@ function code(r: Rng): string {
   return `${p}U ${100 + Math.floor(r() * 899)} ${100 + Math.floor(r() * 899)} ${Math.floor(r() * 10)}`;
 }
 
-export interface ContainerYard { object: THREE.Group; proxy: THREE.Mesh; boxes: THREE.Box3[]; dispose(): void }
+export interface ContainerYard { object: THREE.Group; hulls: THREE.Group; proxy: THREE.Mesh; boxes: THREE.Box3[]; dispose(): void }
 /** Instanced containers, split into bins along z so that the scope only draws what it sees. `far` spots skip fine geometry. */
 export function createContainers(spots: ContainerSpot[], o: { seed?: number; bin?: number; near: (s: ContainerSpot) => boolean }): ContainerYard {
   const r = rng(o.seed ?? 4), group = new THREE.Group(); group.name = 'containers';
   const fine = containerGeometry(true), coarse = containerGeometry(false);
+  // Hard edges and paint carry through the rough reflection. Fine ridges,
+  // lettering and door fittings only need drawing in the player's view.
+  const hulls = new THREE.Group(), hull = boxGeometry(BOX.width - 0.05, BOX.height, BOX.length - 0.06);
+  hulls.name = 'cargo hulls';
   const body = patchSurface(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.78, metalness: 0.0 }), {
     macro: 0.3, streaks: 0.55, key: 'container',
     fragmentPars: 'varying vec3 cL;', vertexPars: 'varying vec3 cL;', vertexBegin: 'cL=position;',
@@ -200,13 +205,19 @@ export function createContainers(spots: ContainerSpot[], o: { seed?: number; bin
     g.computeBoundingBox(); boxes.push(g.boundingBox!.clone());
     const id = `${Math.floor(s.z / (o.bin ?? 60))}|${o.near(s) ? 1 : 0}`; const list = bins.get(id) ?? []; list.push({ spot: s, matrix, color, brand }); bins.set(id, list);
   }
-  const owned: { dispose(): void }[] = [fine.body, fine.steel, coarse.body, coarse.steel, body, steel, decal, atlas, quad];
+  const owned: { dispose(): void }[] = [fine.body, fine.steel, coarse.body, coarse.steel, body, steel, decal, atlas, quad, hull];
   for (const [id, list] of bins) {
     const near = id.endsWith('1'), src = near ? fine : coarse;
     for (const [g, m] of [[src.body, body], [src.steel, steel]] as const) {
       const mesh = new THREE.InstancedMesh(g, m, list.length); list.forEach((e, i) => { mesh.setMatrixAt(i, e.matrix); if (m === body) mesh.setColorAt(i, e.color); });
-      mesh.castShadow = m === body; mesh.receiveShadow = true; mesh.computeBoundingSphere(); mesh.name = 'container'; Object.assign(mesh.userData, { surface: 'metal', noCollide: true, bulletproof: false }); group.add(mesh); owned.push(mesh);
+      mesh.receiveShadow = true; mesh.computeBoundingSphere(); mesh.name = 'container'; Object.assign(mesh.userData, { surface: 'metal', noCollide: true, bulletproof: false }); group.add(mesh); owned.push(mesh);
     }
+    const silhouette = new THREE.InstancedMesh(hull, body, list.length);
+    list.forEach((e, i) => { silhouette.setMatrixAt(i, e.matrix); silhouette.setColorAt(i, e.color); });
+    silhouette.layers.set(HULL_LAYER);
+    silhouette.castShadow = silhouette.receiveShadow = true;
+    silhouette.computeBoundingSphere();
+    hulls.add(silhouette); owned.push(silhouette);
     // Lettering: both long sides and the door
     const q = quad.clone(), n = list.length * 3, rect = new Float32Array(n * 4), mesh = new THREE.InstancedMesh(q, decal, n), m = new THREE.Matrix4();
     list.forEach((e, i) => {
@@ -220,5 +231,5 @@ export function createContainers(spots: ContainerSpot[], o: { seed?: number; bin
   }
   const pg = mergeGeometries(proxy.map((g) => g.toNonIndexed()), false)!; const pm = new THREE.MeshBasicMaterial({ visible: false });
   const p = new THREE.Mesh(pg, pm); p.userData.surface = 'metal'; p.name = 'container-stack'; owned.push(pg, pm);
-  return { object: group, proxy: p, boxes, dispose: () => owned.forEach((d) => d.dispose()) };
+  return { object: group, hulls, proxy: p, boxes, dispose: () => owned.forEach((d) => d.dispose()) };
 }
