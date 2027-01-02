@@ -52,7 +52,7 @@ export class Hud {
     this.root = el(`<div class="hud" data-mode="hip" aria-hidden="true">
       <div class="dot"></div>
       <svg class="breath-arc" viewBox="0 0 200 200" fill="none"><path class="track" d="M8 100A92 92 0 0 1 34.900 34.900" pathLength="100"/><path class="fill" d="M8 100A92 92 0 0 1 34.900 34.900" pathLength="100"/></svg>
-      <div class="objective"><p></p><span><kbd>H</kbd>Target <kbd>Tab</kbd>Briefing</span><span class="practice-keys"><kbd>T</kbd>Put everyone back <kbd>Esc</kbd>Menu</span></div>
+      <div class="objective"><p></p><span><kbd>H</kbd>Target <kbd>Tab</kbd>Briefing</span><span class="practice-keys"><kbd>T</kbd>Put everyone back <kbd>1–5</kbd>Head wound <kbd>Esc</kbd>Menu</span></div>
       <div class="target-card"></div>
       <div class="status">
         <div class="status-line"><p class="marker"></p><div class="time"></div></div>

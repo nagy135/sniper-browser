@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { HEAD_LOOKS, setHeadLook } from '../actors/headLooks';
 import { Ballistics, LOAD } from './ballistics';
 import type { Cast } from './blood';
 import { CollisionWorld } from './collision';
@@ -773,6 +774,8 @@ export class Session implements PlayerWorld {
         d.effects.blood.clear();
         this.runtime.reset();
       }
+      // To compare the head wounds on the range until one of them is chosen
+      for (let i = 1; i < HEAD_LOOKS.length; i++) if (this.mission.practice && input.hit(`Digit${i}`)) d.ui.toast(`Head wound ${i}: ${setHeadLook(i).name}`);
       if (input.hit('KeyF')) this.measure();
       if (input.hit('Mouse0') || (player.spaceFires && input.hit('Space'))) {
         if (player.state.usingSpotter) this.measure();

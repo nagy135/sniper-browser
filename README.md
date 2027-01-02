@@ -55,6 +55,7 @@ Choose **Mouse** or **Touchpad** on the opening screen or in Settings. Mouse is 
 | Tab | Briefing |
 | H | Who to look for, while you keep aiming |
 | T | In training: put everyone back |
+| 1 to 5 | In training: choose how a head shot looks |
 | Esc | Pause |
 
 ## Missions

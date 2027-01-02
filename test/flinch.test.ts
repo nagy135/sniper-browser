@@ -135,7 +135,7 @@ describe('nonfatal hits', () => {
       headFit: { halfWidth: 0.1, front: 0.1, back: -0.1, top: 0.2, chest: [] },
     }, {
       ground: () => 0, emit: () => {}, hasFlag: () => false, meta: {},
-      wound: { flesh: material, pieces: [], warm: new THREE.Group(), stains: { spray: material, splash: material, pool: material } },
+      wound: { flesh: material, inside: material, pieces: [], warm: new THREE.Group(), stains: { spray: material, splash: material, pool: material } },
     });
     const scene = new THREE.Scene();
     scene.add(actor.object, actor.dropped);

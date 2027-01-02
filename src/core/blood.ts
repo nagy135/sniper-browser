@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { headLook } from '../actors/headLooks';
 import { clamp, rng } from './math';
 import type { SurfaceKind } from './types';
 
@@ -98,9 +99,9 @@ export class Blood {
   burst(point: THREE.Vector3, direction: THREE.Vector3, kind: 'head' | 'limb' | 'cloth'): void {
     const flight = { floor: point.y - 2 };
     if (kind === 'head') {
-      const exit = point.clone().addScaledVector(direction, 0.14);
-      this.jet(exit, direction, flight, 1.18, 1, Math.random);
-      this.jet(point, direction.clone().negate(), flight, 0.45, 0.15, Math.random);
+      const exit = point.clone().addScaledVector(direction, 0.14), { force, amount, spread, back, drop } = headLook();
+      this.jet(exit, direction, flight, force, amount, Math.random, spread, drop);
+      this.jet(point, direction.clone().negate(), flight, 0.45, back, Math.random, 1, drop);
       this.fragments(exit, direction, flight, kind, 1, Math.random);
     } else {
       if (kind === 'limb') this.jet(point, direction, flight, 0.8, 0.43, Math.random);
@@ -131,13 +132,13 @@ export class Blood {
 
   /** Fast, narrow core with slower sheets breaking up around it. Groups share a heading so
    * the fluid pulls into strings before the individual drops separate and fall. */
-  private jet(at: THREE.Vector3, axis: THREE.Vector3, flight: Flight, force: number, amount: number, rand: () => number): void {
+  private jet(at: THREE.Vector3, axis: THREE.Vector3, flight: Flight, force: number, amount: number, rand: () => number, wide = 1, drop = 1): void {
     const across = new THREE.Vector3().crossVectors(axis, Math.abs(axis.y) < 0.95 ? UP : new THREE.Vector3(1, 0, 0)).normalize();
     const around = new THREE.Vector3().crossVectors(axis, across);
     const v = this.velocity, stream = new THREE.Vector3();
     const aim = (speed: number, spread: number) => {
       const a = rand() * Math.PI * 2;
-      return stream.copy(axis).multiplyScalar(speed).addScaledVector(across, spread * Math.cos(a)).addScaledVector(around, spread * Math.sin(a)).multiplyScalar(force);
+      return stream.copy(axis).multiplyScalar(speed).addScaledVector(across, wide * spread * Math.cos(a)).addScaledVector(around, wide * spread * Math.sin(a)).multiplyScalar(force);
     };
     // These billboards are multiplied by scene light in Effects. Limit the red channel
     // under warm sun and preserve a deep burgundy under blue night lighting.
@@ -149,7 +150,7 @@ export class Blood {
         size: (0.07 + rand() * 0.12) * force, growth: 0.41 + rand() * 0.69, life: fine ? 1 + rand() * 0.8 : 0.44 + rand() * 0.48,
         drag: fine ? 5.4 : 3.9, alpha: fine ? 0.34 : 0.64 });
     }
-    const scale = Math.min(1, Math.sqrt(force));
+    const scale = Math.min(1, Math.sqrt(force)) * drop;
     for (let i = 0; i < 25 * amount; i++) {
       const fast = rand(), width = (0.007 + rand() * 0.01) * scale;
       aim(3 + fast * 6.3, (1.2 + rand() * 3.1) * (1 - 0.4 * fast));
@@ -160,8 +161,8 @@ export class Blood {
         this.add(at, v, flight, REDS[i % 4], width * tail * (0.44 + rand() * 0.88), width * tail * (0.22 + rand() * 0.44), mark);
       }
     }
-    for (let i = 0; i < 135 * amount; i++) {
-      const heavy = rand() ** 4;
+    for (let i = 0; i < 135 * amount / Math.sqrt(drop); i++) {
+      const heavy = rand() ** (drop < 1 ? 7 : 4);
       const mark = i < 10 * amount && flight.cast ? 0.09 + rand() * 0.14 : 0;
       this.add(at, aim(0.65 + 7 * rand() ** 2, rand() * 3.8), flight, REDS[i % 4], (0.0025 + heavy * 0.011) * scale, 0.0012, mark);
     }
@@ -453,7 +454,7 @@ export class Blood {
 /** At scope distances a whole group of drops fits in a pixel. Widen them together
  * so a stream survives downsampling, keeping their actual size in the replay. */
 function beadMaterial(): THREE.MeshStandardMaterial {
-  const m = new THREE.MeshStandardMaterial({ roughness: 0.26 });
+  const m = new THREE.MeshStandardMaterial({ roughness: 0.34, envMapIntensity: 0.45 });
   m.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
       float farDrop = smoothstep(25.0, 480.0, length(cameraPosition - instanceMatrix[3].xyz));
