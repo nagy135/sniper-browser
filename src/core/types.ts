@@ -463,6 +463,8 @@ export interface AudioSystem {
   setVolumes(v: { master: number; effects: number; ambience: number; radio: number }): void;
   /** Positioned sounds arrive late by distance / speed of sound on their own */
   play(name: OneShot, options?: { position?: THREE.Vector3; volume?: number; rate?: number; delay?: number; surface?: SurfaceKind; reverb?: 'open' | 'urban' | 'valley' | 'indoor' }): void;
+  /** Cancel delayed sounds and fade out any already playing. */
+  stop(...names: OneShot[]): void;
   ambience(config: AmbienceConfig, fadeSeconds?: number): void;
   /** Looping positional source; returns a handle */
   loop(name: 'engine' | 'generator' | 'train' | 'music-party' | 'crane' | 'boat' | 'helicopter' | 'machinery', options?: { position?: THREE.Vector3; volume?: number; refDistance?: number }): { move(p: THREE.Vector3): void; volume(v: number): void; stop(): void };

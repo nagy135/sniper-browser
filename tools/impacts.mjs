@@ -85,9 +85,11 @@ try {
       if (mission === 'm07') {
         // The padded bench and the engine cover are above deck level. Look
         // for support under the body, even if the chest is propped up.
+        // Furniture holds the body through a contact, the deck through its height.
         const rag = t.ragdoll;
         const supported = rag.bodies.some((body) => ['pelvis', 'chest', 'belly', 'thighL', 'thighR'].includes(body.name)
           && body.balls.some((ball) => {
+            if (ball.contact?.y > 0.5) return true;
             const p = ball.at.clone().applyQuaternion(body.q).add(body.x);
             const gap = (p.y - rag.ground(p.x, p.z, p.y + 0.4)) * ball.normal.y - ball.r;
             return Math.abs(gap) < 0.05;

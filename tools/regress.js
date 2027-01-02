@@ -14,18 +14,46 @@
   ok('replay starts with the target on its feet', t.zonePosition('head', new V()).y - t.position.y > 1.3); run(1); g.input.set('Mouse0', true); g.step(1 / 60, false); g.input.reset(); ok('a click ends the replay', g.mode === 'debrief', g.mode); ok('and the contract counts', g.progress.completed.range?.rating >= 1);
   await g.debug.start('range'); s = g.session; g.debug.skip(1); s.lookBearing(0, 60); s.fire(); run(2.2, () => s.rifle.state.phase === 'ready' && s.rifle.state.sinceShot > 1.9);
   s.fire(); ok('second shot while first is airborne', s.rifle.state.shotsFired === 2, s.rifle.state);
+  // Cycle only the bolt so two rounds can overlap even on the short range.
+  for (const id of ['p300', 'p500', 'p400', 'sky']) {
+    await g.debug.start('range'); s = g.session; g.debug.skip(1);
+    s.player.kick = () => {}; g.debug.autoShot();
+    const first = s.flights[0].shot;
+    run(0.05); s.rifle.update(0.5); s.rifle.update(1.4);
+    if (id === 'sky') { s.lookBearing(0, 60); s.fire(); }
+    else g.debug.autoShot('chest', id);
+    run(1, () => s.shots.length > 0);
+    ok('no credit with a round outstanding ' + id, s.flights.length === 1 && !s.confirmed() && !s.ending?.success);
+    if (id === 'sky') {
+      run(3.2);
+      ok('no replay until the miss lands', !s.killCam && s.flights.length === 1);
+    }
+    run(6, () => !!s.killCam);
+    const outcomes = s.shots.map((q) => q.outcome).join();
+    if (id === 'p300' || id === 'p500') {
+      ok('guard and target both hit ' + id, outcomes === (id === 'p300' ? 'guard,target' : 'target,guard'), outcomes);
+      ok('collateral always fails ' + id, g.mode === 'debrief' && !s.killCam && s.ending?.success === false, s.ending);
+    } else {
+      ok('second round recorded ' + id, outcomes === (id === 'sky' ? 'target,miss' : 'target,target'), outcomes);
+      ok('clean hit still wins ' + id, s.killCam?.shot === first && s.confirmed()?.success, s.ending);
+    }
+  }
   await g.debug.start('range'); s = g.session; g.changeSettings({ killCam: false }); g.debug.skip(1); g.debug.autoShot(); s.end(false, 'late', 0); run(6);
   ok('airborne round settles before failure', g.progress.completed.range?.rating >= 1 && s.ending?.success === true, s.ending);
   await g.debug.start('range'); s = g.session; g.debug.skip(1); g.debug.autoShot('chest', 'p300'); run(6);
   ok('a fatal hit on a guard fails', !s.actors.get('p300').alive && s.ending?.success === false, s.ending);
   await g.debug.start('range'); s = g.session; g.debug.skip(1);
-  const guard = s.actors.get('p100');
+  const sentry = s.actors.get('p100');
   s.player.state.aimBlend = 1;
-  s.perfectAim(guard);
-  const shin = guard.capsules.filter((c) => c.zone === 'leg')[1];
+  s.perfectAim(sentry);
+  const shin = sentry.capsules.filter((c) => c.zone === 'leg')[1];
   s.lookAt(shin.a.clone().lerp(shin.b, 0.5));
   s.fire(); run(1, () => s.shots.length > 0);
-  ok('a limb hit on a guard fails immediately', s.shots[0]?.outcome === 'guard' && s.shots[0].zone === 'leg' && s.ending?.success === false, s.shots[0]);
+  ok('a leg hit kills the guard and fails immediately', !sentry.alive && s.shots[0]?.zone === 'leg' && s.ending?.success === false, s.shots[0]);
+  await g.debug.start('range'); s = g.session; g.debug.skip(1);
+  const guard = s.actors.get('p100');
+  g.debug.autoShot('R_Hand', 'p100'); run(1, () => s.shots.length > 0);
+  ok('a nonfatal hit on a guard fails immediately', s.shots[0]?.outcome === 'guard' && s.shots[0].zone === 'arm' && s.ending?.success === false, s.shots[0]);
   const chest = guard.zonePosition('chest', new V()).y;
   run(0.3);
   ok('wounded guard flinches and stays alive', guard.alive && guard.alarmed && guard.zonePosition('chest', new V()).y < chest - 0.05);
