@@ -1,6 +1,7 @@
 /** M06: the target tower with two real, furnished floors behind breakable glass. Local origin: left end of the façade at floor level, +X right, -Z into the building. */
 import * as THREE from 'three';
 import { paint, rng } from '../world';
+import { Solid } from '../core/solid';
 import type { MissionContext } from '../core/types';
 import { Batch, glowMaterial, model, mul, ticker, WHITE, type RGB, type V3 } from './city-kit';
 import { TOWER, type Kit06 } from './m06-city';
@@ -38,6 +39,44 @@ const plane = new THREE.PlaneGeometry(1, 1);
 const screen = (b: Batch, x: number, y: number, z: number, w: number, h: number, yaw = 0, key = 'screen'): void => b.add(key, plane, new THREE.Matrix4().makeRotationY((yaw * Math.PI) / 180).scale(new THREE.Vector3(w, h, 1)).setPosition(x, y, z));
 const dark: RGB = [0.035, 0.037, 0.04], steel: RGB = [0.42, 0.43, 0.44], walnut: RGB = [0.2, 0.115, 0.06], /** Cool panels behind the places where Rehn stops, so that her burgundy jacket stands out */ slate: RGB = [0.27, 0.34, 0.35], white: RGB = [0.46, 0.45, 0.42];
 
+/** Local +Z points towards the backrest. The seated clips put the pelvis at the actor origin. */
+export function chairSolids(frame: THREE.Matrix4): Solid[] {
+  return [
+    new Solid([0, 0.435, 0], [0.46, 0.09, 0.46]),
+    new Solid([0, 0.81, 0.29], [0.44, 0.52, 0.06], 0.14),
+    ...[-0.27, 0.27].map(x => new Solid([x, 0.665, 0], [0.06, 0.03, 0.24])),
+    new Solid([0, 0.24, 0], [0.06, 0.32, 0.06]),
+  ].map(box => box.place(frame));
+}
+
+const TABLE_RADIUS = 1.93;
+function boardSeat(x: number, z: number, face: number) {
+  const frame = new THREE.Matrix4().makeRotationY(face * Math.PI / 180).setPosition(TOWER.x + x, TOWER.upper, TOWER.z + z);
+  const solids = chairSolids(frame);
+  // Only the strip of the round top within reach of this chair, tangent to the rim.
+  const table = new THREE.Matrix4().makeRotationY(Math.atan2(x - 36.4, z + 5)).setPosition(TOWER.x + 36.4, TOWER.upper, TOWER.z - 5);
+  solids.push(new Solid([0, 0.725, TABLE_RADIUS - 0.6], [1.2, 0.05, 1.2]).place(table));
+  return { at: [x, z, TOWER.upper] as V3, face, solids };
+}
+
+export const BOARD = [boardSeat(35.2, -7.05, 180), boardSeat(36.4, -7.4, 180), boardSeat(37.6, -7.05, 180), boardSeat(36.9, -2.8, 0)];
+
+// Leave room for the arms to come up from the lap when taking cover.
+const DESK_GAP = 0.74;
+function workstation(x: number, z: number, yaw: number, floor: number) {
+  const sign = yaw === 0 ? 1 : -1, seatZ = z + sign * 0.5;
+  const frame = new THREE.Matrix4().makeRotationY(yaw * Math.PI / 180).setPosition(TOWER.x + x, floor, TOWER.z + seatZ);
+  const solids = chairSolids(frame);
+  solids.push(new Solid([0, 0.7275, -DESK_GAP], [1.6, 0.035, 0.8]).place(frame));
+  return { x, z, yaw, deskZ: seatZ - sign * DESK_GAP, person: { at: [x, seatZ, floor] as V3, face: -yaw, solids } };
+}
+const desks = [
+  workstation(11.6, -5.2, 0, TOWER.upper), workstation(16.4, -5.2, 0, TOWER.upper),
+  workstation(14, -8, 180, TOWER.upper), workstation(27.4, -8, 180, TOWER.upper),
+  workstation(6.8, -5.4, 180, TOWER.lower), workstation(16, -5.4, 180, TOWER.lower), workstation(33.8, -5.4, 180, TOWER.lower),
+];
+export const DESK_SEATS = desks.map(d => d.person);
+
 function chair(b: Batch, x: number, z: number, yaw: number, col: RGB = [0.06, 0.065, 0.075]): void {
   b.with(x, 0, z, yaw, () => {
     for (let i = 0; i < 5; i++) { const a = (i / 5) * 6.283; b.bar('iMetal', [0, 0.1, 0], [Math.cos(a) * 0.29, 0.05, Math.sin(a) * 0.29], 0.035, steel); b.lathe('iFabric', Math.cos(a) * 0.29, 0, Math.sin(a) * 0.29, [[0.001, 0], [0.028, 0.025], [0.001, 0.05]], 6, dark); }
@@ -47,14 +86,16 @@ function chair(b: Batch, x: number, z: number, yaw: number, col: RGB = [0.06, 0.
   });
 }
 /** Desk, person sits at local +Z looking to -Z */
-function desk(b: Batch, x: number, z: number, yaw: number, seed: number, chairs = true): void {
+function desk(b: Batch, x: number, z: number, yaw: number, seed: number): void {
   const r = rng(seed + 3);
+  const occupied = desks.find(d => d.x === x && d.z === z);
+  if (occupied) { yaw = occupied.yaw; z = occupied.deskZ; }
   b.with(x, 0, z, yaw, () => {
     b.box('iWood', 0, 0.71, 0, 1.6, 0.035, 0.8, r() < 0.5 ? [0.55, 0.42, 0.28] : white, ''); for (const s of [-1, 1]) { b.box('iMetal', s * 0.74, 0, 0, 0.05, 0.71, 0.7, [0.55, 0.55, 0.55], 'tb'); } b.box('iFabric', 0, 0.45, -0.39, 1.6, 0.72, 0.03, [[0.1, 0.17, 0.19], [0.2, 0.2, 0.19], [0.24, 0.15, 0.1]][seed % 3] as RGB, '');
     const n = r() < 0.6 ? 2 : 1; for (let i = 0; i < n; i++) b.with(n === 2 ? (i - 0.5) * 0.62 : -0.25, 0.745, -0.16, (i - 0.5) * (n === 2 ? -14 : 0), () => { b.box('iMetal', 0, 0, 0, 0.2, 0.012, 0.16, steel, 'b'); b.box('iMetal', 0, 0, -0.02, 0.035, 0.2, 0.025, steel, 'b'); b.box('iFabric', 0, 0.13, 0, 0.57, 0.35, 0.03, dark, ''); screen(b, 0, 0.305, 0.017, 0.55, 0.325); });
-    b.box('iFabric', 0, 0.746, 0.16, 0.42, 0.018, 0.13, dark, 'b'); if (r() < 0.7) b.box('iWall', 0.55, 0.746, 0.1, 0.21, 0.02 + r() * 0.05, 0.3, [0.8, 0.8, 0.76], 'b'); if (r() < 0.6) b.lathe('iWall', -0.62, 0.746, 0.12, [[0.035, 0], [0.04, 0.09], [0.033, 0.09]], 10, r() < 0.5 ? [0.7, 0.68, 0.62] : [0.4, 0.09, 0.06]);
+    b.box('iFabric', 0, 0.746, occupied ? 0.28 : 0.16, 0.42, 0.018, 0.13, dark, 'b'); if (r() < 0.7) b.box('iWall', 0.55, 0.746, 0.1, 0.21, 0.02 + r() * 0.05, 0.3, [0.8, 0.8, 0.76], 'b'); if (r() < 0.6) b.lathe('iWall', -0.62, 0.746, 0.12, [[0.035, 0], [0.04, 0.09], [0.033, 0.09]], 10, r() < 0.5 ? [0.7, 0.68, 0.62] : [0.4, 0.09, 0.06]);
     if (r() < 0.45) lamp(b, 0.66, 0.746, -0.18); b.box('iMetal', 0.52, 0.06, 0.05, 0.4, 0.55, 0.55, [0.5, 0.5, 0.5], '');
-    if (chairs) chair(b, 0, 0.95, r() * 16 - 8);
+    chair(b, 0, occupied ? DESK_GAP : 0.95, occupied ? 0 : r() * 16 - 8);
   });
 }
 function lamp(b: Batch, x: number, y: number, z: number): void { b.lathe('iMetal', x, y, z, [[0.08, 0], [0.08, 0.015], [0.01, 0.02], [0.01, 0.38]], 10, dark); b.lathe('warm', x, y + 0.34, z, [[0.1, 0], [0.065, 0.15]], 14, [0.6, 0.36, 0.16], true); }
@@ -101,9 +142,10 @@ function upperFloor(b: Batch): void {
   b.box('iWall', 18.2, 0, -9.9, 0.8, 1.15, 0.7, [0.6, 0.6, 0.6], 'b'); b.box('iFabric', 18.2, 1.15, -9.9, 0.7, 0.12, 0.6, [0.1, 0.1, 0.11], 'b');
   // Meeting room
   partition(b, 31.4, -0.3, -8.4, [-1.4, -2.8]); b.box('iWood', 36.2, 0, -8.4, 9.6, H, 0.12, walnut, 'tb'); for (let i = 0; i < 24; i++) b.box('iWood', 31.6 + i * 0.4, 0, -8.32, 0.04, H, 0.04, mul(walnut, 0.6), 'tb');
-  b.box('iMetal1', 36.4, 1.05, -8.28, 3, 1.72, 0.06, dark, ''); screen(b, 36.4, 1.91, -8.24, 2.9, 1.62, 0, 'screen3'); b.lathe('iWood', 36.4, 0.7, -5, [[2.35, 0], [2.4, 0.02], [2.4, 0.05], [0, 0.05]], 40, [0.4, 0.26, 0.15]); for (const x of [35.1, 37.7]) b.box('iMetal', x, 0, -5, 0.5, 0.7, 0.5, dark, 'tb');
-  for (const [x, z, yaw] of [[35.2, -7.5, 180], [36.4, -7.85, 180], [37.6, -7.5, 180], [39.3, -5.2, 90], [36.9, -2.35, 0], [38.2, -2.9, 30]]) chair(b, x, z, yaw as number, [0.14, 0.13, 0.12]);
-  for (const [x, z] of [[35.4, -6.4], [36.4, -6.6], [37.5, -6.4], [36.9, -3.4]]) { b.box('iFabric', x, 0.755, z, 0.32, 0.015, 0.22, dark, ''); b.lathe('iGlass', x + 0.3, 0.755, z, [[0.03, 0], [0.034, 0.12]], 10, [0.5, 0.52, 0.52]); b.box('iWall', x - 0.32, 0.755, z, 0.21, 0.01, 0.29, [0.8, 0.8, 0.77], ''); }
+  b.box('iMetal1', 36.4, 1.05, -8.28, 3, 1.72, 0.06, dark, ''); screen(b, 36.4, 1.91, -8.24, 2.9, 1.62, 0, 'screen3'); b.lathe('iWood', 36.4, 0.7, -5, [[TABLE_RADIUS - 0.05, 0], [TABLE_RADIUS, 0.02], [TABLE_RADIUS, 0.05], [0, 0.05]], 40, [0.4, 0.26, 0.15]); for (const x of [35.1, 37.7]) b.box('iMetal', x, 0, -5, 0.5, 0.7, 0.5, dark, 'tb');
+  for (const { at: [x, z], face } of BOARD) chair(b, x, z, face, [0.14, 0.13, 0.12]);
+  for (const [x, z, yaw] of [[39.3, -5.2, 90], [38.2, -2.9, 30]]) chair(b, x, z, yaw, [0.14, 0.13, 0.12]);
+  for (const [x, z] of [[35.4, -6.1], [36.4, -6.6], [37.5, -6.1], [36.9, -3.4]]) { b.box('iFabric', x, 0.755, z, 0.32, 0.015, 0.22, dark, ''); b.lathe('iGlass', x + 0.3, 0.755, z, [[0.03, 0], [0.034, 0.12]], 10, [0.5, 0.52, 0.52]); b.box('iWall', x - 0.32, 0.755, z, 0.21, 0.01, 0.29, [0.8, 0.8, 0.77], ''); }
   for (const x of [35, 36.4, 37.8]) { b.bar('iMetal', [x, H, -5], [x, 2.3, -5], 0.012, dark, 3); b.lathe('warm', x, 2.1, -5, [[0.17, 0], [0.13, 0.16], [0.02, 0.2]], 18, [0.75, 0.5, 0.26]); } plant(b, 40.2, -7.6, 1.8, 5); blind(b, 25, 0.3); blind(b, 26, 0.42);
   stairs(b, true);
 }
