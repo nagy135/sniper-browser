@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { HeadFit } from './assets';
 import { HEAD_WOUND as WOUND } from './headWound';
+import { SEE_THROUGH, SEEN_THROUGH } from './wounds';
 
 type Vec = THREE.Vector3;
 const V = (x = 0, y = 0, z = 0): Vec => new THREE.Vector3(x, y, z);
@@ -105,11 +106,11 @@ export function cuttable<T extends THREE.Material>(material: T, toHead: THREE.Ma
   const u = closed(toHead);
   known.set(material, u);
   material.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, u);
+    Object.assign(s.uniforms, u, { uSeeThrough: SEE_THROUGH });
     s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nuniform mat4 uHead; varying vec3 vHead;${HEADER}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>${SHAPE}`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', /* glsl */ `#include <common>
-        varying vec3 vHead;${HEADER}
+        varying vec3 vHead; uniform vec4 uSeeThrough;${HEADER}
         float hash3( vec3 p ) { return fract( sin( dot( p, vec3( 12.9898, 78.233, 37.719 ) ) ) * 43758.5453 ); }
         float noise3( vec3 p ) {
           vec3 i = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2.0 * f );
@@ -117,7 +118,7 @@ export function cuttable<T extends THREE.Material>(material: T, toHead: THREE.Ma
             mix( mix( hash3( i + vec3( 0, 0, 1 ) ), hash3( i + vec3( 1, 0, 1 ) ), f.x ), mix( hash3( i + vec3( 0, 1, 1 ) ), hash3( i + vec3( 1, 1, 1 ) ), f.x ), f.y ), f.z );
         }
         float bloody = 0.0;`)
-      .replace('#include <map_fragment>', /* glsl */ `#include <map_fragment>
+      .replace('#include <map_fragment>', /* glsl */ `#include <map_fragment>${SEEN_THROUGH}
         if ( uCutAt.w > 0.5 ) {
           float spread = 1.0 - exp( ( 1.0 - uCutAt.w ) * 30.0 ); // nothing has gone anywhere yet when the bullet arrives
           float rim = flapAt( vHead ) - cutField( vHead );

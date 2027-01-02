@@ -36,6 +36,14 @@ All recordings are CC0 1.0 (public domain dedication); the licence was read on e
 - Avatars and motion clips: **Microsoft Rocketbox Avatar Library**, Copyright (c) Microsoft Corporation, MIT licence, https://github.com/microsoft/Microsoft-Rocketbox, licence text in `public/assets/characters/LICENSE.md`. Converted to GLB by `tools/characters`. National flags, unit patches and agency lettering were removed from the uniforms.
 - Accessories, hand props, procedural poses and falls: made for this project (`src/actors`).
 
+## Anatomy
+`public/assets/anatomy/anatomy.glb`, the body seen in the replay, is adapted from two sources by `tools/anatomy`: parts selected, joined, simplified, smoothed, moved into one body, coloured and given baked shading; some neck vessels added. Both need to be credited, which the Settings screen does too.
+
+| Used for | Source | Author | Licence |
+|---|---|---|---|
+| Skeleton, organs, vessels, brain | [BodyParts3D 4.0](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/lic.html) | BodyParts3D, © The Database Center for Life Science licensed under CC Attribution 4.0 International | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Lungs | [HRA 3D reference organs, united male v1.10](https://doi.org/10.48539/HBM833.WZWN.425) | Kristen Browne and Heidi Schlehlein, 2026 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+
 ## Weapon
 | Asset | Source | Author | Licence |
 |---|---|---|---|

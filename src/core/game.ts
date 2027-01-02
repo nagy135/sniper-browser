@@ -235,10 +235,12 @@ export class Game implements UiActions {
     const lens = { distance: 1, range: 1, bokeh: 2 };
     const cool = this.effects.warm(this.camera, this.scene);
     for (const view of ['hip', 'scope', 'spotter', 'kill', 'hip'] as const) {
+      const close = view === 'kill' ? session.rehearse(this.camera) : null;
       p.usingSpotter = view === 'spotter';
       p.aimBlend = view === 'scope' || view === 'spotter' ? 1 : 0;
       this.warmLens = view === 'kill' ? lens : null;
       this.step(1 / 60, true);
+      close?.();
       await breathe();
     }
     cool();

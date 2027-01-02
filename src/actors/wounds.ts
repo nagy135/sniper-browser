@@ -22,6 +22,10 @@ export interface Wounds {
 const four = (n: number) => Array.from({ length: n }, () => new THREE.Vector4(0, 0, 0, 0));
 export const unhurt = (): Wounds => ({ points: four(4), holes: { value: [0, 0, 0, 0] }, scale: { value: 1 }, cutAt: four(2), cutNormal: four(2), cutLimb: four(2) });
 const CLEAN = unhurt();
+/** Everybody within w metres of this place, in the space of the camera, turns to glass. Only the replay does that (core/xray.ts). */
+export const SEE_THROUGH = { value: new THREE.Vector4(0, 0, 0, 0) };
+export const SEEN_THROUGH = /* glsl */ `
+  if ( uSeeThrough.w > 0.0 && distance( - vViewPosition, uSeeThrough.xyz ) < uSeeThrough.w ) discard;`;
 const tints = new WeakMap<THREE.Material, THREE.Color>();
 
 const NOISE = /* glsl */ `
@@ -55,15 +59,15 @@ function dress(m: THREE.MeshPhysicalMaterial, wounds: Wounds, head = false): voi
   const cut = m.onBeforeCompile;
   m.onBeforeCompile = (s, renderer) => {
     if (head) cut.call(m, s, renderer);
-    Object.assign(s.uniforms, uniformsOf(wounds));
+    Object.assign(s.uniforms, uniformsOf(wounds), head ? {} : { uSeeThrough: SEE_THROUGH });
     if (tint) s.uniforms.uTint = { value: tint };
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>\nvarying vec3 vBind; attribute vec4 aLimb; varying vec4 vLimb;${tint ? '\nattribute float aCloth; varying float vCloth;' : ''}`)
       .replace('#include <uv_vertex>', `#include <uv_vertex>\nvBind = position; vLimb = aLimb;${tint ? '\nvCloth = aCloth;' : ''}`);
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform vec4 uWounds[4]; uniform float uHoles[4]; uniform float uWoundScale; uniform vec4 uLimbAt[2]; uniform vec4 uLimbNormal[2]; uniform vec4 uCutLimb[2];
+      .replace('#include <common>', `#include <common>\nuniform vec4 uWounds[4]; uniform float uHoles[4]; uniform float uWoundScale; uniform vec4 uLimbAt[2]; uniform vec4 uLimbNormal[2]; uniform vec4 uCutLimb[2];${head ? '' : ' uniform vec4 uSeeThrough;'}
         varying vec3 vBind; varying vec4 vLimb;${tint ? '\nuniform vec3 uTint; varying float vCloth;' : ''}${NOISE}`)
-      .replace('#include <map_fragment>', `#include <map_fragment>
+      .replace('#include <map_fragment>', `#include <map_fragment>${head ? '' : SEEN_THROUGH}
         ${tint ? 'diffuseColor.rgb *= mix(vec3(1.0), uTint, smoothstep(0.35, 0.65, vCloth));' : ''}
         float blood = 0.0, gore = 0.0, pit = 0.0;
         for ( int i = 0; i < 2; i ++ ) if ( uLimbAt[ i ].w != 0.0 ) {

@@ -59,6 +59,8 @@ try {
         check(place().distanceTo(torn) > 0.4 && place().y < torn.y - 0.5, 'the hand never fell');
         run(() => s.killCam, 6);
         check(!limbs.visible || !limbs.parent?.visible, 'the loose hand shows before the hit');
+        run(() => s.killCam.inside !== null, 8);
+        check(s.xray.found.some((f) => f.label === 'Hand bones'), 'the replay does not show the hand');
         run(() => s.killCam.time - shot.flightTime >= 0.25, 12);
         check(limbs.visible, 'no loose hand in the replay');
         run(() => g.mode === 'debrief', 10);
@@ -106,7 +108,11 @@ try {
       run(() => s.killCam.landed, 8);
       g.step(0, true);
       const since = () => s.killCam.time - shot.flightTime;
-      run(() => since() >= 0.29, 3);
+      // With blood the picture first stops for the look inside the body
+      check(s.killCam.inside === null || blood, 'looked inside with blood off');
+      if (blood) check(s.killCam.inside !== null && s.xray.found.length, 'no organ named in the replay');
+      run(() => since() >= 0.29, 3 + (s.xray.passage?.total ?? 0));
+      check(!s.xray.root.visible && t.object.visible, 'the body stayed glass');
       const drift = pos('chest').distanceTo(live);
       check(drift < 0.16, 'live and replay poses diverged by ' + drift.toFixed(3) + ' m');
       if (blood && zone === 'chest') check(b.beads.visible, 'missing replay spray');

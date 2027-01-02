@@ -555,6 +555,14 @@ export interface Progress {
 
 export type Screen = 'ready' | 'title' | 'missions' | 'briefing' | 'loading' | 'hud' | 'pause' | 'debrief' | 'settings' | 'controls' | 'none';
 
+export interface KillCamInfo {
+  range: number; speed: number; elapsed: number; zone?: BodyZone; severed?: string;
+  /** What the round went through, in that order. `x` and `y` are shares of the picture. */
+  organs?: { label: string; x: number; y: number; on: boolean }[];
+  /** The body is see-through at the moment */
+  inside?: boolean;
+}
+
 export interface Ui {
   mount(root: HTMLElement, actions: UiActions, missions: MissionDef[], settings: Settings, progress: Progress): void;
   show(screen: Screen, data?: { mission?: MissionDef; result?: MissionResult; hasNext?: boolean; previousBest?: number; campaignStars?: number }): void;
@@ -567,7 +575,7 @@ export interface Ui {
   /** `severed`: what the round took off */
   hitMarker(kind: 'target' | 'wounded' | 'standing' | 'civilian' | 'guard' | 'miss', zone?: BodyZone, severed?: string): void;
   /** Kill-cam letterbox and data read-out; null hides it */
-  killCam(data: { range: number; speed: number; elapsed: number; zone?: BodyZone; severed?: string } | null): void;
+  killCam(data: KillCamInfo | null): void;
   fade(to: number, seconds: number): Promise<void>;
   setProgress(progress: Progress): void;
   setSettings(settings: Settings): void;

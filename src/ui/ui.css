@@ -217,6 +217,8 @@ html { font-size: clamp(13px, min(5px + 0.7vw, 5px + 1.25vh), 34px); }
 .cb .settings legend, .cb .keys h2 { font-size: 1.25rem; font-weight: 640; padding-bottom: .4rem; }
 .cb #set-difficulty .pending { color: #f3cb7d; }
 .cb .settings fieldset + fieldset { margin-top: 1.5rem; }
+.cb .credit { max-width: 60rem; padding: 0 var(--edge) 2rem; font-size: .8rem; color: var(--bone-soft); }
+.cb .credit a { color: inherit; white-space: nowrap; }
 .cb .row { display: flex; align-items: center; justify-content: space-between; gap: 1.5rem; min-height: 2.75rem; padding: .3rem 0; border-top: 1px solid rgb(227 229 218 / .16); }
 .cb label.row { cursor: pointer; }
 .cb .row small { display: block; color: var(--bone-soft); }
@@ -491,6 +493,17 @@ html { font-size: clamp(13px, min(5px + 0.7vw, 5px + 1.25vh), 34px); }
 .cb .killcam dd { font-size: 1.35rem; font-weight: 620; min-width: 5.3em; }
 .cb .kc-zone { font-size: 1.15rem; font-weight: 580; color: var(--bone-soft); }
 .cb .has-zone .kc-zone { color: #f3cb7d; }
+/* Names of what the round goes through. The point sits on the path, the line leads to the name. */
+.cb .kc-organs { position: absolute; inset: 0; }
+.cb .kc-organs li { position: absolute; left: 0; top: 0; width: 0; height: 0; opacity: 0; transition: opacity .25s; }
+.cb .kc-organs li.on { opacity: 1; }
+.cb .kc-organs li { --rise: calc((15 + var(--lift) * 2.5) * 1vh); }
+.cb .kc-organs i { position: absolute; left: 0; bottom: 0; width: 1px; height: var(--rise); background: linear-gradient(to top, transparent, rgb(227 229 218 / .85) 18%); transform: scaleY(0); transform-origin: bottom; transition: transform .3s var(--ease); }
+.cb .kc-organs b { position: absolute; left: 0; bottom: var(--rise); padding: .1em 0 .2em .55em; border-left: 1px solid rgb(227 229 218 / .85); font-size: clamp(1.1rem, 2.3vw, 1.9rem); font-weight: 640; line-height: 1.1; white-space: nowrap; color: var(--bone); text-shadow: 0 0 .5em #000, 0 0 .15em #000; }
+.cb .kc-organs .under i { bottom: auto; top: 0; transform-origin: top; background: linear-gradient(to bottom, transparent, rgb(227 229 218 / .85) 18%); }
+.cb .kc-organs .under b { bottom: auto; top: var(--rise); padding: .2em 0 .1em .55em; }
+.cb .kc-organs .on i { transform: none; }
+@media (prefers-reduced-motion: reduce) { .cb .kc-organs li, .cb .kc-organs i { transition: none; } }
 @media (max-width: 720px) {
   .cb .killcam .bar { font-size: clamp(10px, 2.8vw, 13px); padding: 0 3vw; }
   .cb .killcam .bottom { min-height: 4em; }

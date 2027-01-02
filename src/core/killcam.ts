@@ -5,6 +5,7 @@ import { clamp, lerp, smooth } from './math';
 import { STEP, type Shot } from './shot';
 import type { Tape } from './tape';
 import type { Actor, BodyZone } from './types';
+import { SCAN, type XRay } from './xray';
 
 /** The body comes to rest before the picture ends, seconds */
 const HOLD = 0.7;
@@ -16,6 +17,9 @@ const CLOSE_UP = 1.2;
 const RUN = 1.45;
 const RAMP = 0.35;
 const SETTLE = 1.2;
+/** What the look inside the body shows from top to bottom, metres */
+const INSIDE: Record<BodyZone, number> = { head: 0.34, neck: 0.36, chest: 0.42, abdomen: 0.44, pelvis: 0.46, arm: 0.36, leg: 0.42 };
+const INSIDE_FOV = 30;
 
 /**
  * The replay: follows the round from the muzzle to the target, holds on the impact and stays with the fall. It starts once
@@ -55,12 +59,16 @@ export class KillCam {
   private readonly endCamera = new THREE.Vector3();
   private readonly focus = new THREE.Vector3();
   private endReady = false;
+  /** Seconds into the look inside the body. Time stands still meanwhile. */
+  private looked = 0;
+  private readonly insideFrom = new THREE.Vector3();
+  private readonly insideAt = new THREE.Vector3();
 
   /** All times are on the tape clock. A recording may run on past the end of this shot's replay. */
   constructor(
     readonly shot: Shot, private readonly tape: Tape, private readonly firedAt: number, private readonly target: Actor, private readonly zone: BodyZone,
     private readonly world: CollisionWorld, range: number, private readonly others: readonly Actor[] = [], private readonly carrier: THREE.Object3D | null = null,
-    fell: number | null = null,
+    fell: number | null = null, private readonly xray: XRay | null = null,
   ) {
     if (shot.hit?.kind === 'actor') this.wound = contactFor(shot.hit.actor.inner ?? shot.hit.actor.point);
     this.duration = clamp(2.3 + range / 460, 2.6, 4.8);
@@ -78,7 +86,7 @@ export class KillCam {
   }
 
   get showBullet(): boolean {
-    return this.after < 0.115;
+    return this.after < 0.115 && !(this.landed && this.xray);
   }
 
   get wake(): number {
@@ -97,6 +105,11 @@ export class KillCam {
     return clamp(this.time / this.flightTime, 0, 1);
   }
 
+  /** The body is glass: the seconds since the round touched it, or null */
+  get inside(): number | null {
+    return this.landed && this.looked < (this.xray?.passage?.total ?? 0) ? this.looked : null;
+  }
+
   /** A click ends the replay, but not the one that was meant for the rifle */
   get skippable(): boolean {
     return this.real > 0.35;
@@ -110,6 +123,7 @@ export class KillCam {
 
   /** Simulation time scale for this frame */
   timeScale(): number {
+    if (this.inside !== null) return 0;
     if (this.landed && this.after < CONTACT) return 0.018;
     if (this.landed && this.fall) {
       // The ramps contribute half their duration each at cruise speed.
@@ -300,6 +314,7 @@ export class KillCam {
       best = c.cost;
       this.endCamera.copy(c.eye);
     }
+    if (this.xray) { sample(impact - BEFORE_CUT); this.prepareInside(); }
     sample(now);
     this.endReady = true;
   }
@@ -311,10 +326,12 @@ export class KillCam {
     this.spinTime += realDt * smooth(0, 4, this.gap);
     // Land on the exact moment of the hit, whatever the frame rate
     this.time = flying ? Math.min(this.time + dt, this.flightTime) : this.time + dt;
+    if (!flying && this.inside !== null) this.looked += realDt;
+    const inside = this.inside !== null;
     // Show the point of contact for one frame before the loose limb and debris appear.
-    this.struck = this.wound ? !flying && this.after === 0 && realDt > 0 : flying && this.landed;
-    if (!flying) this.after += realDt;
-    const touching = this.wound && this.landed && !this.after;
+    this.struck = this.wound || this.xray ? !flying && !inside && this.after === 0 && realDt > 0 : flying && this.landed;
+    if (!flying && !inside) this.after += realDt;
+    const touching = inside || (this.wound && this.landed && !this.after);
     this.tape.show(Math.min(this.until, this.firedAt + this.time - (touching ? BEFORE_CUT : 0)));
     const p = this.progress;
     this.shot.replay(this.time, this.position, this.velocity);
@@ -322,46 +339,92 @@ export class KillCam {
     this.right.set(-this.forward.z, 0, this.forward.x).normalize();
     camera.near = 0.015;
     if (!this.endReady && p >= 0.62) this.prepareEnd();
-    if (!this.landed || this.after < CONTACT) {
-      this.follow(camera);
-    } else {
-      const close = this.limb ? 1 - smooth(CLOSE_UP, this.fall ? 1.65 : 2, this.after) : this.zone === 'head' ? 1 - smooth(0.85, 1.95, this.after) : 0;
-      const middle = this.target.zonePosition('chest', this.look).lerp(this.target.zonePosition('pelvis', this.hips), 0.45);
-      if (this.zone === 'head' && close > 0) middle.lerp(this.target.zonePosition('head', this.hips), close);
-      if (this.carrier) this.carrier.worldToLocal(middle);
-      // Pan relative to the runner so smoothing cannot leave the camera
-      // metres behind when the tape speeds up. Hold the actual strike
-      // point at centre until the limb has separated.
-      const travel = this.movement();
-      middle.sub(travel);
-      if (this.limb) middle.lerp(this.impact, close);
-      travel.multiplyScalar(1 - close);
-      if (this.after - realDt < CONTACT) this.targetPoint.copy(middle);
-      else this.targetPoint.lerp(middle, 1 - Math.exp(-realDt * lerp(4, 9, smooth(0.6, 1.5, this.after))));
-      camera.position.copy(this.endCamera);
-      if (this.limb && close) {
-        const distance = this.endCamera.distanceTo(this.impact);
-        if (distance > 2.1) camera.position.lerp(this.impact, close * (1 - 2.1 / distance));
-      }
-      camera.position.add(travel);
-      this.focus.copy(this.targetPoint).add(travel);
-      if (this.carrier) {
-        this.carrier.localToWorld(camera.position);
-        this.carrier.localToWorld(this.focus);
-      }
-      camera.up.set(0, 1, 0);
-      camera.lookAt(this.focus);
-      this.lens.distance = camera.position.distanceTo(this.focus);
-      // Maintain a readable silhouette inside the letterbox even in the
-      // office, where the nearest wall may force the camera in close.
-      const height = lerp(2.62, this.limb ? 1.5 : 0.96, close);
-      camera.fov = clamp(2 * Math.atan2(height * 0.5, this.lens.distance) * 180 / Math.PI, 14, 65);
-      this.lens.range = this.lens.distance * 0.9;
-      this.lens.bokeh = this.zone === 'head' ? 1.1 : 2.4;
-    }
+    if (inside) this.lookInside(camera, realDt);
+    else if (!this.landed || (this.after < CONTACT && !this.xray)) this.follow(camera);
+    else this.stay(camera, realDt);
     camera.updateProjectionMatrix();
     const still = this.fall ? this.time - this.flightTime >= this.fall + SETTLE : this.firedAt + this.time > this.until + HOLD;
     if ((still && this.after > 2.5) || this.after > LONGEST + (this.fall ? 3 : 0)) this.finished = true;
+  }
+
+  /** The view that stays with the fall */
+  private stay(camera: THREE.PerspectiveCamera, realDt: number): void {
+    const close = this.limb ? 1 - smooth(CLOSE_UP, this.fall ? 1.65 : 2, this.after) : this.zone === 'head' ? 1 - smooth(0.85, 1.95, this.after) : 0;
+    const middle = this.target.zonePosition('chest', this.look).lerp(this.target.zonePosition('pelvis', this.hips), 0.45);
+    if (this.zone === 'head' && close > 0) middle.lerp(this.target.zonePosition('head', this.hips), close);
+    if (this.carrier) this.carrier.worldToLocal(middle);
+    // Pan relative to the runner so smoothing cannot leave the camera
+    // metres behind when the tape speeds up. Hold the actual strike
+    // point at centre until the limb has separated.
+    const travel = this.movement();
+    middle.sub(travel);
+    if (this.limb) middle.lerp(this.impact, close);
+    travel.multiplyScalar(1 - close);
+    if (this.after - realDt < CONTACT) this.targetPoint.copy(middle);
+    else this.targetPoint.lerp(middle, 1 - Math.exp(-realDt * lerp(4, 9, smooth(0.6, 1.5, this.after))));
+    camera.position.copy(this.endCamera);
+    if (this.limb && close) {
+      const distance = this.endCamera.distanceTo(this.impact);
+      if (distance > 2.1) camera.position.lerp(this.impact, close * (1 - 2.1 / distance));
+    }
+    camera.position.add(travel);
+    this.focus.copy(this.targetPoint).add(travel);
+    if (this.carrier) {
+      this.carrier.localToWorld(camera.position);
+      this.carrier.localToWorld(this.focus);
+    }
+    camera.up.set(0, 1, 0);
+    camera.lookAt(this.focus);
+    this.lens.distance = camera.position.distanceTo(this.focus);
+    // Maintain a readable silhouette inside the letterbox even in the
+    // office, where the nearest wall may force the camera in close.
+    const height = lerp(2.62, this.limb ? 1.5 : 0.96, close);
+    camera.fov = clamp(2 * Math.atan2(height * 0.5, this.lens.distance) * 180 / Math.PI, 14, 65);
+    this.lens.range = this.lens.distance * 0.9;
+    this.lens.bokeh = this.zone === 'head' ? 1.1 : 2.4;
+  }
+
+  /** Where the look inside the body is taken from: beside the path and a little ahead of the round, with a clear view */
+  private prepareInside(): void {
+    const { passage, origin, dir } = this.xray!, middle = this.insideAt.copy(origin).addScaledVector(dir, (passage!.from + passage!.to) / 2);
+    const end = this.endCamera.clone();
+    this.carrier?.localToWorld(end);
+    const flank = Math.sign(this.right.dot(end.sub(middle))) || this.side, eye = new THREE.Vector3();
+    const wanted = INSIDE[this.zone] / 2 / Math.tan((INSIDE_FOV * Math.PI) / 360);
+    let best = Infinity;
+    [flank, -flank].forEach((side, s) => [62, 46, 80, 30, 104].forEach((angle, a) => [9, 24, -3].forEach((rise, r) => {
+      const t = (angle * Math.PI) / 180, e = (rise * Math.PI) / 180;
+      eye.copy(this.forward).setY(0).normalize().multiplyScalar(-Math.cos(t) * Math.cos(e)).addScaledVector(this.right, side * Math.sin(t) * Math.cos(e));
+      eye.y += Math.sin(e);
+      const wall = this.world.raycast(middle, eye.clone().multiplyScalar(wanted + 0.1).add(middle));
+      const room = Math.min(wanted, (wall?.distance ?? Infinity) - 0.1), cost = 8 * (1 - room / wanted) + 0.7 * s + 0.3 * a + 0.25 * r;
+      if (cost >= best) return;
+      best = cost;
+      this.insideFrom.copy(eye).multiplyScalar(Math.max(room, 0.25));
+    })));
+    this.xray!.face(eye.copy(middle).add(this.insideFrom));
+  }
+
+  /** Swing from the round to the side of the body, drift while it crosses, and hand over to the view of the fall */
+  private lookInside(camera: THREE.PerspectiveCamera, realDt: number): void {
+    const t = this.looked, { total } = this.xray!.passage!, middle = this.insideAt;
+    const offset = new THREE.Vector3().copy(this.insideFrom).applyAxisAngle(camera.up, (this.insideFrom.dot(this.right) > 0 ? -1 : 1) * 0.2 * (t / total - 0.4));
+    const fov = (360 / Math.PI) * Math.atan(INSIDE[this.zone] / 2 / offset.length());
+    const swing = (from: THREE.Vector3, look: THREE.Vector3, angle: number, k: number) => {
+      // Round the body, never through it
+      const a = new THREE.Spherical().setFromVector3(from.sub(middle)), b = new THREE.Spherical().setFromVector3(offset);
+      const turn = Math.atan2(Math.sin(b.theta - a.theta), Math.cos(b.theta - a.theta));
+      camera.position.setFromSphericalCoords(a.radius * (b.radius / a.radius) ** k, lerp(a.phi, b.phi, k), a.theta + turn * k).add(middle);
+      camera.up.set(0, 1, 0);
+      camera.lookAt(look.lerp(middle, k));
+      camera.fov = lerp(angle, fov, k);
+    };
+    const away = smooth(total - SCAN.close - 0.25, total, t);
+    if (away > 0) { this.stay(camera, realDt); swing(camera.position.clone(), this.focus.clone(), camera.fov, 1 - away); }
+    else { this.follow(camera); swing(camera.position.clone(), this.look.clone(), camera.fov, smooth(0.04, SCAN.open + 0.25, t)); }
+    this.lens.distance = camera.position.distanceTo(middle);
+    this.lens.range = 2;
+    this.lens.bokeh = 0.4;
   }
 
   /** A high, sunward orbit, then tuck in behind the bullet. Keep the nose and the

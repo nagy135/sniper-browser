@@ -43,6 +43,7 @@ try {
   await film('replay', 's.killCam');
   await film('flight', 's.killCam.progress > 0.5');
   await film('impact', 's.killCam.landed');
+  for (const s of [0.5, 1, 1.5, 2.4]) await film(`inside the body, ${s} s`, `s.killCam.inside >= ${s}`);
   for (const s of [0.9, 1.6, 2.3, 3]) await film(`replay, ${s} s after the impact`, `s.killCam.after >= ${s}`);
 } catch (e) { console.log(e.message.split('\n')[0]); process.exitCode = 1; }
 if (tiles.length) {

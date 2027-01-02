@@ -123,6 +123,7 @@ export const loading = (m: MissionDef | undefined): string => `<div class="load-
     <p class="load-label" aria-live="polite"></p></div>`;
 
 /* ---- settings ---- */
+const CC_BY = '<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>';
 type Key = keyof Settings;
 type Pointer = Settings['pointer'];
 type Row = { only?: Pointer } & (
@@ -181,7 +182,8 @@ const row = (r: Row): string => {
   return `<label class="${cls}"><span>${r.label}${r.note ? `<small>${r.note}</small>` : ''}</span><input type="checkbox" role="switch" class="switch" name="${r.k}"></label>`;
 };
 
-export const settings = (): string => `${topbar('Settings')}<form class="settings">${GROUPS.map((col) => `<div>${col.map((g) => `<fieldset><legend>${g.name}</legend>${g.rows.map(row).join('')}</fieldset>`).join('')}</div>`).join('')}</form>`;
+export const settings = (): string => `${topbar('Settings')}<form class="settings">${GROUPS.map((col) => `<div>${col.map((g) => `<fieldset><legend>${g.name}</legend>${g.rows.map(row).join('')}</fieldset>`).join('')}</div>`).join('')}</form>
+  <p class="credit">Anatomy in the replay, adapted: BodyParts3D, © The Database Center for Life Science, and HRA reference organs, Browne and Schlehlein. Both ${CC_BY}.</p>`;
 
 const KEYS: [string, [keys: string[], action: string, only?: Pointer][]][] = [
   ['Rifle', [

@@ -6,6 +6,8 @@ import type { Effects } from './effects';
 import type { Environment } from './environment';
 import type { Input } from './input';
 import { KillCam } from './killcam';
+import { SCAN, XRay } from './xray';
+import { loadAnatomy } from '../actors/anatomy';
 import { windFactor } from './hold';
 import { DEG, bearingToVector, bearingToYaw, clamp, noise1, vectorToBearing } from './math';
 import { Player, type PlayerWorld } from './player';
@@ -14,7 +16,7 @@ import { effect, lethal, score, tornPart } from './score';
 import { Shot, type ShotHit } from './shot';
 import { Tape } from './tape';
 import type {
-  Actor, ActorHit, ActorSystem, AudioSystem, BodyZone, Difficulty, HudState, MissionContext, MissionDef, MissionResult, MissionRuntime, RangeReading, Settings, ShotRecord, Ui, WeaponView,
+  Actor, ActorHit, ActorSystem, AudioSystem, BodyZone, Difficulty, HudState, KillCamInfo, MissionContext, MissionDef, MissionResult, MissionRuntime, RangeReading, Settings, ShotRecord, Ui, WeaponView,
 } from './types';
 
 export interface SessionDeps {
@@ -209,7 +211,10 @@ export class Session implements PlayerWorld {
       },
     };
     this.objective = mission.brief.objectives[0] ?? '';
-    this.runtime = await mission.build(ctx);
+    // The replay can do without the look inside the body
+    const [runtime, anatomy] = await Promise.all([mission.build(ctx), loadAnatomy().catch((e: unknown) => console.warn('[anatomy]', e))]);
+    this.runtime = runtime;
+    if (anatomy && !this.disposed) d.scene.add((this.xray = new XRay(anatomy, d.effects.bullet)).root);
     this.rifle.equip(mission.shooter);
     this.player.spawn(mission.shooter, this);
     // Bake static shadows without actors or moving objects.
@@ -452,6 +457,7 @@ export class Session implements PlayerWorld {
   }
 
   /** When the torn off limb reached the ground */
+  private xray: XRay | null = null;
   private limbFell = -1;
   /** When the last round struck something */
   private landed = -Infinity;
@@ -860,8 +866,18 @@ export class Session implements PlayerWorld {
     const firedAt = at - shot.hit!.time;
     this.d.ui.subtitle('', '', 0);
     this.d.effects.tracer.clear();
-    this.killCam = new KillCam(shot, tape, firedAt, target, hit.zone, this.collision, range,
-      this.actors.all().filter((o) => o !== target && o.visible), kill.carrier, kill.fell);
+    const others = this.actors.all().filter((o) => o !== target && o.visible);
+    const xray = kill.blood ? this.xray : null;
+    if (xray) {
+      // The body as it was when the round touched it
+      tape.show(at - 1e-6);
+      target.showWound(-1e-3);
+      (kill.carrier ?? target.object).updateWorldMatrix(true, true);
+      target.object.updateWorldMatrix(true, true);
+      const near = others.filter((o) => o.object.position.distanceTo(target.object.position) < 2.6).map((o) => o.object);
+      xray.begin(target.object, hit, hit.point, shot.bullet.velocity, near, 1 / this.mission.env.exposure);
+    }
+    this.killCam = new KillCam(shot, tape, firedAt, target, hit.zone, this.collision, range, others, kill.carrier, kill.fell, xray);
     this.killCam.sunDirection.copy(this.d.environment.sunDirection);
     this.broken = this.broken.filter((b) => b.object.userData.onMend && b.at >= firedAt);
     for (const b of this.broken) (b.object.userData.onMend as ((p: THREE.Vector3) => void) | undefined)?.(b.point);
@@ -888,18 +904,26 @@ export class Session implements PlayerWorld {
     // when several ticks of the recorded run pass in a single frame.
     const steps = kill.torn ? Math.max(1, Math.ceil(dt * 60)) : 1;
     for (let i = 0; i < steps; i++) {
-      const before = cam.time;
+      const before = cam.time, looked = cam.inside ?? 0;
       cam.update(realDt / steps, dt / steps, d.camera);
       const passed = (moment: number) => moment > before && moment <= cam.time;
       for (const b of this.broken) if (passed(b.at - firedAt)) this.shatter(b.object, b.point, b.normal);
       const sinceHit = cam.time - cam.shot.hit!.time;
-      kill.target.showWound(sinceHit);
-      if (kill.blood && kill.hit.zone !== 'head') d.effects.blood.replay(sinceHit, cam.struck);
+      const inside = cam.inside, through = this.xray?.passage;
+      kill.target.showWound(inside === null ? sinceHit : -1e-3);
+      if (through) {
+        if (inside !== null) {
+          this.xray!.show(inside, d.camera, cam.spinTime);
+          if (looked < SCAN.open && inside >= SCAN.open) d.audio.play('flesh-hit', { volume: 0.8, rate: 0.55 });
+        } else if (cam.landed) this.xray!.end();
+      }
+      if (kill.blood && kill.hit.zone !== 'head') d.effects.blood.replay(inside === null ? sinceHit : -1e-3, cam.struck);
       if (passed(cam.shot.hit!.time)) {
         d.audio.stop('bullet-fly');
-        this.strikeSound(kill.hit, kill.torn);
+        if (!through) this.strikeSound(kill.hit, kill.torn);
       }
       // The picture waits until the opening has been seen
+      if (cam.struck && through) this.strikeSound(kill.hit, kill.torn);
       if (cam.struck) this.strike(kill.hit, cam.velocity, kill.torn, kill.blood);
       if (kill.fell !== null && passed(kill.fell - firedAt)) {
         d.audio.play('body-fall', { position: kill.target.zonePosition('chest', new THREE.Vector3()), volume: 0.5 });
@@ -975,9 +999,24 @@ export class Session implements PlayerWorld {
     return this.killCam !== null;
   }
 
-  killCamInfo(): { range: number; speed: number; elapsed: number; zone?: BodyZone; severed?: string } {
-    const cam = this.killCam!;
-    return { range: cam.position.distanceTo(cam.shot.origin), speed: cam.velocity.length(), elapsed: Math.min(cam.time, cam.shot.hit!.time), zone: cam.landed ? this.kill!.hit.zone : undefined, severed: this.kill!.torn ? tornPart(this.kill!.hit.bone) : undefined };
+  /** The body before the loading screen goes: compiles and uploads what the replay shows inside it. */
+  rehearse(camera: THREE.Camera): () => void {
+    const all = this.actors.all(), body = [this.actors.get(this.runtime.targetId), ...all].find((a) => a?.visible);
+    if (!this.xray || !body) return () => {};
+    const from = camera.getWorldPosition(new THREE.Vector3()), at = body.zonePosition('chest', new THREE.Vector3());
+    body.object.updateWorldMatrix(true, true);
+    this.xray.begin(body.object, { zone: 'chest' }, at, at.clone().sub(from), [], 1);
+    this.xray.show(1.4, camera, 0);
+    return () => this.xray!.end();
+  }
+
+  killCamInfo(): KillCamInfo {
+    const cam = this.killCam!, inside = cam.inside, point = new THREE.Vector3();
+    const organs = this.xray?.found.map(({ label, at, when }) => {
+      point.copy(at).project(this.d.camera);
+      return { label, x: point.x * 0.5 + 0.5, y: 0.5 - point.y * 0.5, on: inside !== null && inside >= when && inside < this.xray!.passage!.total - SCAN.close };
+    });
+    return { organs: this.kill!.blood ? organs : undefined, inside: inside !== null,  range: cam.position.distanceTo(cam.shot.origin), speed: cam.velocity.length(), elapsed: Math.min(cam.time, cam.shot.hit!.time), zone: cam.landed ? this.kill!.hit.zone : undefined, severed: this.kill!.torn ? tornPart(this.kill!.hit.bone) : undefined };
   }
 
   get wind(): THREE.Vector3 {

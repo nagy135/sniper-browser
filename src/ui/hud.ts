@@ -1,5 +1,5 @@
 /** In-mission read-outs. update() runs every frame: it compares quantised numbers and touches the DOM only on change. */
-import type { BodyZone, HudState, MissionDef, Stance } from '../core/types';
+import type { BodyZone, HudState, KillCamInfo, MissionDef, Stance } from '../core/types';
 import { CARTRIDGE, HEART, WIND_ARROW, stanceIcon } from './art';
 import { Cell, Flag, clock, compass, el, esc, pick } from './util';
 
@@ -271,22 +271,35 @@ export class KillCam {
       </dl>
       <p class="kc-zone">In flight</p>
     </div>
+    <ul class="kc-organs"></ul>
   </div>`);
+  private readonly organs = pick(this.root, '.kc-organs');
+  private tags: { item: HTMLElement; on: Flag }[] = [];
+  private named = '';
   private readonly range = new Cell(pick(this.root, '.kc-range'), (k) => `${k.toLocaleString('en-US')} m`);
   private readonly speed = new Cell(pick(this.root, '.kc-speed'), (k) => `${k} m/s`);
   private readonly time = new Cell(pick(this.root, '.kc-time'), (k) => `${(k / 100).toFixed(2)} s`);
   private readonly on = new Flag(this.root, 'on');
   private readonly zoneOn = new Flag(this.root, 'has-zone');
-  private zone: BodyZone | undefined;
+  private line = 'In flight';
 
-  set(d: { range: number; speed: number; elapsed: number; zone?: BodyZone; severed?: string } | null): void {
+  set(d: KillCamInfo | null): void {
     this.on.set(d !== null);
     if (!d) return;
     this.range.set(Math.round(d.range));
     this.speed.set(Math.round(d.speed));
     this.time.set(Math.round(d.elapsed * 100));
     this.zoneOn.set(d.zone !== undefined);
-    if (d.zone !== this.zone) pick(this.root, '.kc-zone').textContent = d.zone ? (d.severed ? `${d.severed} torn off` : `${ZONES[d.zone]} shot`) : 'In flight';
-    this.zone = d.zone;
+    const organs = d.organs ?? [], list = organs.map((o) => o.label).join(', ');
+    if (list !== this.named) {
+      this.named = list;
+      this.tags = organs.map((o) => { const item = el(`<li><i></i><b></b></li>`); pick(item, 'b').textContent = o.label; return { item, on: new Flag(item, 'on') }; });
+      this.organs.replaceChildren(...this.tags.map((t) => t.item));
+    }
+    // One above the path, the next below it, so that neighbours do not cover each other
+    organs.forEach((o, i) => { const { item, on } = this.tags[i]; on.set(o.on); if (o.on) { item.style.translate = `${(o.x * 100).toFixed(2)}vw ${(o.y * 100).toFixed(2)}vh`; item.style.setProperty('--lift', String(i)); item.classList.toggle('under', i % 2 === 1); } });
+    // A torn off hand needs no word about its bones
+    const told = d.zone && !d.inside ? organs.filter((o) => !d.severed || !/bone/i.test(o.label)).map((o) => o.label).join(', ') : '', text = d.zone ? (d.severed ? `${d.severed} torn off` : `${ZONES[d.zone]} shot`) : 'In flight', line = told ? `${text}: ${told.toLowerCase()}` : text;
+    if (line !== this.line) pick(this.root, '.kc-zone').textContent = this.line = line;
   }
 }
