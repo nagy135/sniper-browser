@@ -246,10 +246,11 @@ export class Hud {
     }));
   }
 
-  hit(kind: 'target' | 'wounded' | 'civilian' | 'guard' | 'miss', part?: string): void {
+  hit(kind: 'target' | 'wounded' | 'civilian' | 'guard' | 'miss', zone?: BodyZone, severed?: string): void {
+    const where = severed ? `${severed} torn off` : zone ? `${ZONES[zone]} hit` : 'Hit';
     // A new element restarts the animation without a forced layout, which took 2 ms of the frame of the hit
     const marker = document.createElement('p');
-    marker.textContent = { target: 'Target down', wounded: part ? `${part} torn off` : 'Hit, still moving', civilian: 'Civilian hit', guard: 'Guard hit', miss: 'Miss' }[kind];
+    marker.textContent = { target: `${where}, target down`, wounded: `${where}, still moving`, civilian: 'Civilian hit', guard: 'Guard hit', miss: 'Miss' }[kind];
     marker.className = `marker on ${kind}`;
     this.marker.replaceWith(marker);
     this.marker = marker;

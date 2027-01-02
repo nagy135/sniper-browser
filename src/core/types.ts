@@ -553,8 +553,8 @@ export interface Ui {
   /** A timestamp also saves this transmission in the current mission’s radio log. */
   subtitle(speaker: string, text: string, seconds: number, at?: number): void;
   toast(text: string, tone?: 'neutral' | 'good' | 'bad'): void;
-  /** `part`: what the round took off someone who is still on their feet */
-  hitMarker(kind: 'target' | 'wounded' | 'civilian' | 'guard' | 'miss', part?: string): void;
+  /** `severed`: what the round took off */
+  hitMarker(kind: 'target' | 'wounded' | 'civilian' | 'guard' | 'miss', zone?: BodyZone, severed?: string): void;
   /** Kill-cam letterbox and data read-out; null hides it */
   killCam(data: { range: number; speed: number; elapsed: number; zone?: BodyZone; severed?: string } | null): void;
   fade(to: number, seconds: number): Promise<void>;

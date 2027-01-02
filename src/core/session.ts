@@ -404,7 +404,7 @@ export class Session implements PlayerWorld {
         if (d.settings.blood && hit.actor.zone === 'head') this.stainWall(a, hit.actor.point, impulse.clone().normalize());
       } else a.flinch(hit.actor, impulse, true);
       this.tape?.record(this.time, true);
-      d.ui.hitMarker(isTarget && !fatal ? 'wounded' : a.spec.role, record.severed);
+      d.ui.hitMarker(isTarget && !fatal ? 'wounded' : a.spec.role, hit.actor.zone, record.severed);
       if (isTarget) {
         const wound = { shot, target: a, hit: hit.actor, at: this.time, range: record.range, blood: d.settings.blood, torn };
         if (fatal) this.settle(wound);
