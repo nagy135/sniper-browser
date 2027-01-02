@@ -318,9 +318,9 @@ export class Game implements UiActions {
     this.fps += (1 / dt - this.fps) * 0.06;
     if (!this.session || this.mode === 'loading') return;
     if (this.mode === 'play') {
+      // Before drawing: a new resolution clears the canvas, which would otherwise show as a black frame.
+      if (!this.automated) this.pipeline.adapt(dt);
       this.step(dt * this.clockSpeed.value, true);
-      // The step may have ended the mission. Adapting resolution clears the canvas.
-      if (!this.automated && this.mode === 'play') this.pipeline.adapt(dt);
     } else if (this.redraw) this.step(0, true);
     this.input.endFrame();
   };

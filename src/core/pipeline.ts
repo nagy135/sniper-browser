@@ -198,6 +198,9 @@ export class Pipeline {
   private quality: Quality = 'high';
   private dynamicScale = 1;
   private frameTimes: number[] = [];
+  /** Smooth measurements in a row, and how many it takes to try a higher resolution. Doubles each time the last one proved too much. */
+  private smooth = 0;
+  private patience = 1;
   motionBlur = true;
   filmGrain = true;
   private grainBase = 0.3;
@@ -263,6 +266,8 @@ export class Pipeline {
     this.ao.setQualityMode(q === 'ultra' ? 'High' : q === 'high' ? 'Medium' : 'Performance');
     this.multisample(q === 'low' ? 0 : q === 'medium' ? 2 : 4);
     this.dynamicScale = 1;
+    this.smooth = 0;
+    this.patience = 1;
     this.resize();
   }
 
@@ -307,8 +312,14 @@ export class Pipeline {
     const median = this.frameTimes[this.frameTimes.length >> 1];
     this.frameTimes.length = 0;
     const previous = this.dynamicScale;
-    if (median > 1 / 48) this.dynamicScale = Math.max(0.6, this.dynamicScale - (median > 1 / 32 ? 0.2 : 0.1));
-    else if (median < 1 / 58 && this.dynamicScale < 1) this.dynamicScale = Math.min(1, this.dynamicScale + 0.05);
+    if (median > 1 / 48) {
+      this.dynamicScale = Math.max(0.6, this.dynamicScale - (median > 1 / 32 ? 0.2 : 0.1));
+      this.smooth = 0;
+      this.patience = Math.min(16, this.patience * 2);
+    } else if (median < 1 / 58 && this.dynamicScale < 1 && ++this.smooth >= this.patience) {
+      this.dynamicScale = Math.min(1, this.dynamicScale + 0.05);
+      this.smooth = 0;
+    }
     if (previous !== this.dynamicScale) this.resize();
   }
 
